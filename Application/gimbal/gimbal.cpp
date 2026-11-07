@@ -23,7 +23,7 @@
 #include "FreeRTOS.h"
 #include "main.h"
 #include "task.h"
-#include "algorithm/lqi_controller.h"
+#include "../../Modules/algorithm/LQI/lqi_controller.h"
 #include "log/bsp_log.h"
 #include "rc/rc.h"
 #include "safety/safety.h"
@@ -31,6 +31,7 @@
 #include "GimbalConfig.hpp"
 #include "RobotCommand.hpp"
 #include "RobotConfig.hpp"
+#include "algorithm/LADRC/ladrc.h"
 #include "chassis/ChassisConfig.h"
 #include "communication/interboard.h"
 #include "message_center/message_center.h"
@@ -68,11 +69,14 @@ namespace
 	 */
 	chassis::Mode SelectChassisMode(const rc::RC_Data_s& remote, bool outputEnabled)
 	{
-		if (!outputEnabled) return chassis::Mode::Disabled;
+		if (!outputEnabled)
+			return chassis::Mode::Disabled;
 
 		// TODO: 在这里实现模式触发，例如：
 		// if (remote.switch_left == rc::Left_Switch_e::UP) return chassis::Mode::Spin;
-		// if (跟随云台条件) return chassis::Mode::FollowGimbal;
+		if (remote.switch_left == rc::Left_Switch_e::DOWN &&
+			remote.switch_right == rc::Right_Switch_e::UP)
+			return chassis::Mode::FollowGimbal;
 		// if (直接速度入口) return chassis::Mode::Direct;
 		(void)remote;
 		return chassis::Mode::NoFollow;
@@ -85,25 +89,31 @@ namespace
 	//单轴反馈数据结构体
 	struct AxisFeedback
 	{
-		uint16_t raw_angle{};
-		float    total_angle_deg{};
-		float    speed_dps{};
-		float    torque_nm{};
-		uint32_t angle_epoch{};
-		uint32_t last_update_tick{};
-		bool     angle_initialized{};
+		uint16_t raw_angle{};         //原始角度值
+		float    total_angle_deg{};   //总角度
+		float    speed_dps{};         //速度
+		float    torque_nm{};         //扭矩
+		uint32_t angle_epoch{};       //角度版本
+		uint32_t last_update_tick{};  //上次更新时刻
+		bool     angle_initialized{}; //角度初始化标志
 	};
 
 	/** @brief 角度目标在失联或重新使能时会同步到当前反馈。 */
 	MotorAngleTarget          yawTarget{};                    //yaw的目标
 	MotorAngleTarget          aim_pitchTarget{};              //aimpitch的目标
 	MotorAngleTarget          folding_pitchTarget{};          //foldingpitch的目标
+
 	LQIController             yawLqi{};                       //yaw的lqi
 	LQIController             aim_pitchLqi{};                 //aimpitch的lqi
 	LQIController             folding_pitchLqi{};             //foldingpitch的lqi
+
+	LADRCInstance             yawLadrc{};//yaw的ladrc
+	LADRCInstance             aim_pitchLadrc{};//小pitch的ladrc
+	LADRCInstance             folding_pitchLadrc{};//note:暂缓
+	
 	AxisFeedback              yawControlFeedback{};           //yaw的控制反馈
-	AxisFeedback              aimControlFeedback{};				//
-	AxisFeedback              foldingControlFeedback{};
+	AxisFeedback              aimControlFeedback{};				//aimpitch的控制反馈
+	AxisFeedback              foldingControlFeedback{};			//foldingpitch的控制反馈
 	float                     yawControlTargetSpeedDps{};     //位置模式下为摇杆给定的目标角度变化率，仅诊断。
 	float                     aimControlTargetSpeedDps{};
 	float						foldingControlTargetSpeedDps{};
@@ -547,11 +557,16 @@ namespace
 					if (chassisSafetyPublisher != nullptr)
 					{
 						chassis::SafetyState state{};
-						if (outputEnabled) state.flags |= chassis::kSafetyOutputEnabled;
-						if (rcOnline) state.flags |= chassis::kSafetyRcOnline;
-						if (eStopped) state.flags |= chassis::kSafetyEStopped;
-						if (bothDown) state.flags |= chassis::kSafetyBothDown;
-						if (runRequested) state.flags |= chassis::kSafetyRunRequested;
+						if (outputEnabled)
+							state.flags |= chassis::kSafetyOutputEnabled;
+						if (rcOnline)
+							state.flags |= chassis::kSafetyRcOnline;
+						if (eStopped)
+							state.flags |= chassis::kSafetyEStopped;
+						if (bothDown)
+							state.flags |= chassis::kSafetyBothDown;
+						if (runRequested)
+							state.flags |= chassis::kSafetyRunRequested;
 						state.sequence = ++chassisSafetySequence;
 						(void)PubPushMessage(chassisSafetyPublisher, &state);
 					}
@@ -588,6 +603,7 @@ namespace
 			DMMotorTask();
 			PublishYawControlSnapshot(); //todo:read
 			PublishAimPitchControlSnapshot();
+			PublishFoldingPitchControlSnapshot();//todo
 
 			const uint32_t next = now + 1U;
 			if (static_cast<int32_t>(next - osKernelGetTickCount()) > 0)

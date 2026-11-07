@@ -12,8 +12,8 @@
 #include "fdcan.h"
 #include "main.h"
 #include "yawonetest.hpp"
-#include "algorithm/lqi.h"
-#include "algorithm/lqi_config.h"
+#include "../../Modules/algorithm/LQI/lqi.h"
+#include "algorithm/LQI/lqi_config.h"
 #include "motor/angle_target.h"
 
 /**
@@ -122,8 +122,8 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
 // FoldingPitch 尚无实测零点和行程，保留未标定配置；启用前必须补齐。
-inline constexpr uint16_t kFoldingPitchBottomDeg =0;
-inline constexpr uint16_t kFoldingPitchTopDeg = 29;
+inline constexpr uint16_t kFoldingPitchBottomDeg =290;
+inline constexpr uint16_t kFoldingPitchTopDeg = 0;
 
 inline constexpr MotorAngleLimits kFoldingPitchAngleLimits{
 	.calibrated = true,

@@ -37,7 +37,6 @@ namespace buzzer_tasks
 		BuzzerOn();
 		osDelay(TimeMs);
 		BuzzerOff();
-		osDelay(OffTimeMs);
 	}
 
 	void StartBuzzerTask(void* argument)

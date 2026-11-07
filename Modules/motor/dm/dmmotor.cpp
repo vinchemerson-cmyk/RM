@@ -226,12 +226,8 @@ void DMMotorTask()
 {
 	if (motorcount == 0U)
 	{
-		cycle = 0U;
 		return;
 	}
-	if (++cycle < DM_TASK_CYCLE) //电机控制分频
-		return;
-	cycle              = 0U;
 	const uint32_t now = osKernelGetTickCount();
 	for (uint8_t i = 0U; i < motorcount; ++i)
 	{
@@ -259,6 +255,7 @@ void DMMotorTask()
 		const bool active = motor.stop_flag == MOTOR_ENABLE && !motor.enable_pending && fresh && feedback.state ==
 							DM_STATE_ENABLE;
 		// ,发送控制帧,未见有效反馈时发送零转矩，故障不自动清错或恢复。
-		if (!SendControl(motor, active)) motor.stop_flag = MOTOR_STOP;
+		if (!SendControl(motor, active))
+			motor.stop_flag = MOTOR_STOP;
 	}
 }

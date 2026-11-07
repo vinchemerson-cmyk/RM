@@ -1,0 +1,137 @@
+// RM Infantry H723 — current-state task and interrupt topology.
+// Scope: working tree 2026-10-31. Derived from docs/architecture/system-model.evidence.md.
+// Green = gimbal-board role, orange = chassis-board role, blue = both roles, gray/red = not active.
+
+digraph TaskTopology {
+    graph [
+        rankdir=TB,
+        newrank=true,
+        compound=true,
+        fontname="Microsoft YaHei",
+        fontsize=20,
+        labelloc=t,
+        label="RM Infantry H723 任务与中断边界（当前工作树）\n实线 = 已装配的数据/控制路径；虚线 = 读取、门控或当前未创建路径",
+        bgcolor="#ffffff",
+        pad="0.3",
+        nodesep="0.30",
+        ranksep="0.55"
+    ];
+    node [
+        fontname="Microsoft YaHei",
+        fontsize=10,
+        shape=box,
+        style="rounded,filled",
+        fillcolor="#e3f2fd",
+        color="#546e7a",
+        penwidth=1.2,
+        margin="0.10,0.05"
+    ];
+    edge [
+        fontname="Microsoft YaHei",
+        fontsize=8,
+        color="#607d8b",
+        arrowsize=0.6,
+        penwidth=1.0
+    ];
+
+    subgraph cluster_isr {
+        label="中断上下文（ISR / DMA）";
+        fontsize=13;
+        style="rounded,dashed";
+        color="#b0bec5";
+        isr_uart5 [label="UART5 DMA+Idle\nDBUS 18 字节帧", fillcolor="#fff8e1"];
+        isr_fdcan1 [label="FDCAN1 RX FIFO0/1\n云台: DM 反馈 + 板间\n底盘: DJI 轮反馈", fillcolor="#fff8e1"];
+        isr_fdcan2 [label="FDCAN2 RX FIFO0/1\n云台: DJI 发射反馈\n底盘: 板间", fillcolor="#fff8e1"];
+        isr_spi2 [label="SPI2 DMA\nBMI088 采样完成", fillcolor="#fff8e1"];
+        isr_usb [label="USB CDC OUT\n仅重新准备接收", fillcolor="#fff8e1"];
+    }
+
+    subgraph cluster_tasks {
+        label="FreeRTOS 任务";
+        fontsize=13;
+        style="rounded";
+        color="#90a4ae";
+
+        t_default [label="defaultTask\nNormal / 1ms 循环\nMX_USB_DEVICE_Init()"];
+        t_rc [label="RCTask\nAboveNormal / 1ms 轮询\n仅检查在线超时", fillcolor="#e8f5e9"];
+        t_safety [label="SafetyTask\nAboveNormal / 1ms\n急停/解锁判定"];
+        t_imu [label="ImuTask\nAboveNormal / ~2ms (500Hz)\nBMI088 + 姿态估计"];
+        t_interboard [label="InterboardTask\nAboveNormal / 2ms\n心跳 + 话题桥"];
+        t_gimbal [label="GimbalTask\nHigh / 1ms\nLQI 位置环；DM TX 500Hz", fillcolor="#e8f5e9"];
+        t_shoot [label="ShootTask\nHigh / 1ms\n摩擦轮 + 拨弹状态机", fillcolor="#ffebee"];
+        t_uart7 [label="EncoderSerialTask\nNormal / 10ms\nUART7 CSV 遥测"];
+        t_usb [label="UsbSerialTask\nNormal / ~10ms\nUSB CDC 姿态文本"];
+    }
+
+    subgraph cluster_absent {
+        label="已实现但当前未创建 / 禁用";
+        fontsize=13;
+        style="rounded,dashed";
+        color="#b0bec5";
+        t_chassis [label="ChassisTask\nHigh / 1ms\n四轮运动学 + 速度 PI\nInit() 配置校验失败，未创建", fillcolor="#ffe0b2", style="rounded,filled,dashed"];
+        t_heater [label="Bmi088HeaterTask\nBelowNormal / ~1.3s\n未接入 InfantryInit()", fillcolor="#eeeeee", style="rounded,filled,dashed"];
+        t_buzzer [label="BuzzerTask\nNormal / 1s\nENABLE_BUZZER=false", fillcolor="#eeeeee", style="rounded,filled,dashed"];
+    }
+
+    subgraph cluster_shared {
+        label="共享状态 / 服务";
+        fontsize=13;
+        style="rounded";
+        color="#90a4ae";
+        rc_snapshot [label="rc::Snapshot\n临界区复制", fillcolor="#f3e5f5"];
+        safety_state [label="Safety state\narmed / offline / e_stopped", fillcolor="#f3e5f5"];
+        msg_center [label="Message Center\n最新值邮箱话题", fillcolor="#f3e5f5"];
+        motor_feedback [label="Motor feedback\nDM / DJI 反馈结构", fillcolor="#f3e5f5"];
+        ib_queue [label="Interboard RX queue\n16 帧消息队列", fillcolor="#f3e5f5"];
+        can_bsp [label="CAN BSP\nFDCAN1/2/3 注册、过滤、路由", fillcolor="#eceff1"];
+        usart_bsp [label="USART BSP\nUART5 RX / UART7 TX", fillcolor="#eceff1"];
+        usb_dev [label="USB OTG HS CDC\nCDC_Transmit_HS()", fillcolor="#eceff1"];
+    }
+
+    // Interrupt ingest and startup.
+    t_default -> usb_dev [label="MX_USB_DEVICE_Init()"];
+    isr_uart5 -> rc_snapshot [label="解析 DBUS"];
+    isr_spi2 -> t_imu [label="释放信号量"];
+    isr_fdcan1 -> can_bsp [label="排空 FIFO / 按 FilterIndex 路由"];
+    isr_fdcan2 -> can_bsp [label="排空 FIFO / 按 FilterIndex 路由"];
+    isr_usb -> usb_dev [label="重启接收", style=dashed];
+
+    // Remote and safety fan-out.
+    t_rc -> rc_snapshot [label="IsOnline 读取", style=dashed];
+    rc_snapshot -> t_safety [label="拨杆 + 摇杆 + 在线"];
+    rc_snapshot -> t_gimbal [label="右摇杆"];
+    rc_snapshot -> t_shoot [label="左右拨杆"];
+    t_safety -> safety_state [label="更新"];
+    safety_state -> t_gimbal [label="ShouldOutput()", style=dashed];
+    safety_state -> t_shoot [label="ShouldOutput()", style=dashed];
+    safety_state -> t_chassis [label="ShouldOutput() 恒 false（无 RC）", style=dashed];
+
+    // CAN feedback.
+    can_bsp -> motor_feedback [label="反馈回调"];
+    motor_feedback -> t_gimbal [label="DM 反馈副本"];
+    motor_feedback -> t_shoot [label="DJI 反馈副本"];
+    motor_feedback -> t_chassis [label="DJI 轮反馈（未注册）", style=dashed];
+
+    // Control output.
+    t_gimbal -> can_bsp [label="DM MIT 帧 / 500Hz"];
+    t_shoot -> can_bsp [label="DJI 0x200 / 1kHz；当前 Init 失败"];
+    t_chassis -> can_bsp [label="DJI 0x200 / 1kHz", style=dashed];
+
+    // Interboard.
+    isr_fdcan1 -> ib_queue [label="云台板: 入队", style=dashed];
+    isr_fdcan2 -> ib_queue [label="底盘板: 入队", style=dashed];
+    ib_queue -> t_interboard [label="任务取出"];
+    t_interboard -> msg_center [label="话题发布/订阅", dir=both];
+    t_interboard -> can_bsp [label="心跳/话题帧 2ms 轮询"];
+
+    // Telemetry.
+    t_imu -> t_usb [label="最新姿态"];
+    t_uart7 -> usart_bsp [label="UART7 DMA TX"];
+    t_usb -> usb_dev [label="CDC 发送"];
+
+    // Current-state caveats kept inside the diagram so the task map is not read as a working chain.
+    note_blocked [shape=note, style="filled", fillcolor="#fff3cd", color="#d39e00", fontsize=9,
+        label="当前启动链：云台板 shoot::Init() 因 0x201 反馈 ID 重复进入 Error_Handler；\n调度器未启动。底盘板 chassis::Init() 返回 false，但继续启动 IMU/UART7/USB。"];
+    note_blocked -> t_shoot [style=dashed, arrowhead=none, color="#d39e00"];
+    note_blocked -> t_chassis [style=dashed, arrowhead=none, color="#d39e00"];
+}

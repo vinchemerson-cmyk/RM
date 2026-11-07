@@ -2,7 +2,7 @@
 #pragma once
 #include "fdcan.h"
 #include "shoot_control.h"
-#include "algorithm/pid.h"
+#include "../../Modules/algorithm/PID/pid.h"
 
 namespace shoot
 {

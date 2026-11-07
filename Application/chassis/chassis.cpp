@@ -124,7 +124,7 @@ namespace
 	 * @note FollowGimbal 仍缺少云台 yaw 输入；Spin 已实现连续自旋 + 正弦调速。
 	 */
 	bool ModeTargets(const chassis::Command& command, chassis::Mode mode, float dt,
-					 SpinOscillator& spin, float& vx, float& vy, float& yaw)
+					 SpinOscillator&         spin, float&           vx, float&  vy, float& yaw)
 	{
 		vx = vy = yaw = 0.0F;
 		if (mode != chassis::Mode::Spin)
@@ -137,12 +137,13 @@ namespace
 			case chassis::Mode::NoFollow:
 			case chassis::Mode::Direct:
 				// Direct 复用直通速度接口，后续若需要独立限幅/坐标系再拆分。
-				vx  = static_cast<float>(command.com_vx_mmps) / 1000.0F;
+				vx = static_cast<float>(command.com_vx_mmps) / 1000.0F;
 				vy  = static_cast<float>(command.com_vy_mmps) / 1000.0F;
 				yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
 				return true;
 			case chassis::Mode::FollowGimbal:
 				// TODO: 需要云台 yaw 反馈/目标角度，当前命令未携带，先停机。
+
 				return false;
 			case chassis::Mode::Spin:
 				if (!spin.active)
@@ -151,9 +152,9 @@ namespace
 					spin.active = true;
 				}
 				// 连续自旋：偏置保证方向不变，正弦只调制速度；平移仍来自命令。
-				vx  = static_cast<float>(command.com_vx_mmps) / 1000.0F;
-				vy  = static_cast<float>(command.com_vy_mmps) / 1000.0F;
-				yaw = kSpinBiasDps + kSpinAmplitudeDps * std::sin(spin.phase);
+				vx         = static_cast<float>(command.com_vx_mmps) / 1000.0F;
+				vy         = static_cast<float>(command.com_vy_mmps) / 1000.0F;
+				yaw        = kSpinBiasDps + kSpinAmplitudeDps * std::sin(spin.phase);
 				spin.phase = std::fmod(spin.phase + kTwoPi * kSpinFrequencyHz * dt, kTwoPi);
 				return true;
 			default:
@@ -261,7 +262,7 @@ namespace
 
 			// 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
 			bool allowed = timingValid && commandFresh && safetyAllows && modeReady &&
-						   !txFault && FeedbackReady(now);//fixme:一轮掉线不应影响其他轮
+						   !txFault && FeedbackReady(now); //fixme:一轮掉线不应影响其他轮
 
 			std::array<float, chassis::kWheelCount> target{};
 			if (allowed)
@@ -299,7 +300,7 @@ namespace
 
 	bool ValidateConfiguration()
 	{
-		if (!chassis::ControlPeriodTicks(kChassisControlPeriodS, osKernelGetTickFreq(), periodTicks) )
+		if (!chassis::ControlPeriodTicks(kChassisControlPeriodS, osKernelGetTickFreq(), periodTicks))
 			return false;
 		for (float sign : {kChassisForwardSign, kChassisLeftSign, kChassisYawSign})
 			if (sign != 1.0F && sign != -1.0F) return false;

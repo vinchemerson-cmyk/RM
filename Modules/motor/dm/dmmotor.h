@@ -9,7 +9,7 @@
 using DmCan                            = CAN_<canConfig::Fdcan>;
 using DmCanInstance                    = DmCan::Instance;
 inline constexpr uint8_t DM_MOTOR_CNT  = 6U;
-inline constexpr uint8_t DM_TASK_CYCLE = 2U; // 上层1ms调用，2次分频。
+
 
 enum DMMotor_Type_e
 {

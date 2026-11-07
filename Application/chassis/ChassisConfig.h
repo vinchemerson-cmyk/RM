@@ -7,7 +7,7 @@
 #include "chassis_control.h"
 #include "fdcan.h"
 #include "stm32h7xx_hal_fdcan.h"
-#include "algorithm/pid.h"
+#include "../../Modules/algorithm/PID/pid.h"
 #include "motor/dji/dji.h"
 #include "rc/rc.h"
 

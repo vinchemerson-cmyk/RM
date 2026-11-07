@@ -6,6 +6,7 @@
 #include "Robot.h"
 #include "RobotConfig.hpp"
 #include "FreeRTOS.h"
+#include "BUZZER/BUZZER.h"
 #include "chassis/chassis.h"
 
 static_assert(configTICK_RATE_HZ == 1000U, "Remote and motor timing requires 1ms RTOS ticks");
@@ -119,4 +120,5 @@ void InfantryInit(void)
 
 
 	initialized = true;
+	Buzzer_Task();
 }

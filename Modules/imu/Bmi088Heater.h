@@ -6,7 +6,7 @@
 #ifndef INFANTRY_H723_BMI088_HEATER_H
 #define INFANTRY_H723_BMI088_HEATER_H
 
-#include "algorithm/pid.h"
+#include "../algorithm/PID/pid.h"
 
 namespace bmi088Heater
 {

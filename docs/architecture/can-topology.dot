@@ -1,0 +1,105 @@
+// RM Infantry H723 — current-state FDCAN topology.
+// Scope: working tree 2026-10-31. Controller modes come from Core/Inc/board_can_config.h.
+// The physical harness is not proven by code; only the logical controller mapping is evidenced.
+
+digraph CanTopology {
+    graph [
+        rankdir=TB,
+        newrank=true,
+        compound=true,
+        fontname="Microsoft YaHei",
+        fontsize=20,
+        labelloc=t,
+        label="RM Infantry H723 FDCAN 拓扑（当前工作树）\n每块板独立选择 FDCAN1/2/3 模式；板间端口在两板上编号不同",
+        bgcolor="#ffffff",
+        pad="0.3",
+        nodesep="0.32",
+        ranksep="0.55"
+    ];
+    node [
+        fontname="Microsoft YaHei",
+        fontsize=10,
+        shape=box,
+        style="rounded,filled",
+        fillcolor="#e3f2fd",
+        color="#546e7a",
+        penwidth=1.2,
+        margin="0.10,0.05"
+    ];
+    edge [
+        fontname="Microsoft YaHei",
+        fontsize=8,
+        color="#607d8b",
+        arrowsize=0.6,
+        penwidth=1.0
+    ];
+
+    subgraph cluster_gimbal {
+        label="云台板固件（INFANTRY_BOARD_GIMBAL=1）";
+        fontsize=13;
+        style="rounded";
+        color="#66bb6a";
+
+        g_can1 [label="FDCAN1\nFD（no BRS）\nPD0 / PD1\n过滤器 8", fillcolor="#c8e6c9"];
+        g_can2 [label="FDCAN2\nClassic 1 Mbit/s\nPB5 / PB6\n过滤器 4", fillcolor="#c8e6c9"];
+        g_can3 [label="FDCAN3\nFD（no BRS）\nPD12 / PD13\n空闲", fillcolor="#eeeeee", style="rounded,filled,dashed"];
+
+        g_link [label="板间端点\nINFANTRY_INTERBOARD_FDCAN=1\nTX 0x301 / RX 0x302\n100ms 心跳", fillcolor="#fff9c4"];
+        g_yaw [label="DM4310 yaw\nMIT master 2\n反馈 0x206", fillcolor="#bbdefb"];
+        g_pitch [label="DM4310 aim pitch\nMIT master 1\n反馈 0x205", fillcolor="#bbdefb"];
+        g_folding [label="DM4310 folding pitch\n未注册（kEnableFoldingPitch=false）", fillcolor="#eeeeee", style="rounded,filled,dashed"];
+
+        g_left [label="M3508 左摩擦轮\n反馈 0x201\n命令 0x200", fillcolor="#bbdefb"];
+        g_right [label="M3508 右摩擦轮\n反馈 0x202\n命令 0x200", fillcolor="#bbdefb"];
+        g_feeder [label="M2006 拨弹盘\n反馈 0x201（与左轮重复）\nDJI 驱动拒绝注册", fillcolor="#ffcdd2"];
+    }
+
+    subgraph cluster_chassis {
+        label="底盘板固件（INFANTRY_BOARD_GIMBAL=0）";
+        fontsize=13;
+        style="rounded";
+        color="#ffa726";
+
+        c_can1 [label="FDCAN1\nClassic 1 Mbit/s\n过滤器 8\n底盘轮电机", fillcolor="#ffe0b2"];
+        c_can2 [label="FDCAN2\nFD（no BRS）\n过滤器 4\n板间端口", fillcolor="#ffe0b2"];
+        c_can3 [label="FDCAN3\nClassic 1 Mbit/s\n空闲", fillcolor="#eeeeee", style="rounded,filled,dashed"];
+
+        c_link [label="板间端点\nINFANTRY_INTERBOARD_FDCAN=2\nTX 0x302 / RX 0x301\n100ms 心跳", fillcolor="#fff9c4"];
+        c_wheels [label="4x M3508/M2006\nFL / FR / BL / BR\n反馈 ID、减速比、方向未配置\n当前未注册", fillcolor="#eeeeee", style="rounded,filled,dashed"];
+    }
+
+    pbus_fd [shape=diamond, style="filled", fillcolor="#fff3e0", color="#ef6c00",
+        label="物理 CAN FD 总线\n云台 FDCAN1 ↔ 底盘 FDCAN2"];
+
+    // Gimbal CAN1: DM MIT + interboard share one FD backend.
+    g_can1 -> g_yaw [label="MIT 8B / 500Hz"];
+    g_can1 -> g_pitch [label="MIT 8B / 500Hz"];
+    g_can1 -> g_link [label="FD 单帧 / 2ms 轮询"];
+    g_can1 -> g_folding [label="禁用", style=dashed];
+
+    // Gimbal CAN2: classic DJI bus.
+    g_can2 -> g_left [label="0x200 / 1kHz"];
+    g_can2 -> g_right [label="0x200 / 1kHz"];
+    g_can2 -> g_feeder [label="0x200 / Init 失败", style=dashed, color="#c62828"];
+
+    // Chassis buses.
+    c_can1 -> c_wheels [label="0x200 / 1kHz（任务未创建）", style=dashed];
+    c_can2 -> c_link [label="FD 单帧 / 2ms 轮询"];
+
+    // Physical board-to-board bus.
+    g_link -> pbus_fd [dir=none, color="#ef6c00", penwidth=1.5];
+    pbus_fd -> c_link [dir=none, color="#ef6c00", penwidth=1.5];
+
+    // Notes make current-state caveats explicit.
+    note_share [shape=note, style="filled", fillcolor="#fff8e1", color="#f9a825", fontsize=9,
+        label="共享总线：云台 FDCAN1 同时承载 DM MIT 帧和板间 FD 帧；\n两者使用同一个 CAN_<Fdcan> 注册表与过滤器分配。"];
+    note_share -> g_can1 [style=dashed, arrowhead=none, color="#f9a825"];
+
+    note_wire [shape=note, style="filled", fillcolor="#fff8e1", color="#f9a825", fontsize=9,
+        label="接线未由代码证明：板卡表只说明控制器编号与模式；\n实际收发器、线束、终端电阻和 BRS 能力仍需上板确认。"];
+    note_wire -> pbus_fd [style=dashed, arrowhead=none, color="#f9a825"];
+
+    note_id [shape=note, style="filled", fillcolor="#ffebee", color="#c62828", fontsize=9,
+        label="当前阻塞：左摩擦轮与拨弹盘都声明 0x201；\nDJI 驱动拒绝重复反馈 ID，shoot::Init() 进入 Error_Handler。"];
+    note_id -> g_feeder [style=dashed, arrowhead=none, color="#c62828"];
+}

@@ -78,13 +78,15 @@ add_executable(${CMAKE_PROJECT_NAME}
         Modules/imu/ImuTask.h
         Modules/imu/Bmi088Heater.cpp
         Modules/imu/Bmi088Heater.h
-        Modules/algorithm/pid.cpp
-        Modules/algorithm/pid.h
-        Modules/algorithm/lqi_config.h
-        Modules/algorithm/lqi.h
-        Modules/algorithm/lqi.cpp
-        Modules/algorithm/lqi_controller.h
-        Modules/algorithm/lqi_controller.cpp
+        Modules/algorithm/PID/pid.cpp
+        Modules/algorithm/PID/pid.h
+        Modules/algorithm/LQI/lqi_config.h
+        Modules/algorithm/LQI/lqi.h
+        Modules/algorithm/LQI/lqi.cpp
+        Modules/algorithm/LQI/lqi_controller.h
+        Modules/algorithm/LQI/lqi_controller.cpp
+        Modules/algorithm/LADRC/ladrc.h
+        Modules/algorithm/LADRC/ladrc.cpp
         Modules/communication/usb_serial_task.cpp
         Modules/communication/usb_serial_task.h
         Modules/communication/uart_serial_task.cpp

@@ -1,6 +1,6 @@
 #pragma once
 /** @file dji_controller.h @brief DJI专用控制设置、运行PID与初始化配置。 */
-#include "algorithm/pid.h"
+#include "../../algorithm/PID/pid.h"
 #include "motor/motor_common.h"
 
 /**
