@@ -14,7 +14,7 @@
 #include "yawonetest.hpp"
 #include "../../Modules/algorithm/LQI/lqi.h"
 #include "algorithm/LQI/lqi_config.h"
-#include "motor/angle_target.h"
+#include "motor/target.h"
 
 /**
  *@brief 重复遥控指令对照测试：默认关闭，不改变 DBUS 解析和安全状态。
@@ -148,6 +148,17 @@ static_assert(!kEnableAimPitch || !kAimPitchPositionMode ||
 inline constexpr float kYawTargetRateDps          = 120.0F; // 与 pitch 一致。
 inline constexpr float kAimPitchTargetRateDps     = 120.0F;
 inline constexpr float kFoldingPitchTargetRateDps = 120.0F;
+
+// 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使枪口在俯视图中逆时针转动。
+// 必须实测该符号以及 ImuConfig.hpp 的安装矩阵，两者使用同一右手坐标系。
+inline constexpr float kYawMotorToHeadingSign = 1.0F;
+inline constexpr float kYawStickToHeadingSign = 1.0F;
+inline constexpr float kYawMaxTargetLeadDeg = 30.0F;
+inline constexpr uint32_t kYawImuTimeoutMs = 20U;
+inline constexpr uint32_t kYawEncoderTimeoutMs = 20U;
+static_assert(kYawMotorToHeadingSign == 1.0F || kYawMotorToHeadingSign == -1.0F);
+static_assert(kYawStickToHeadingSign == 1.0F || kYawStickToHeadingSign == -1.0F);
+static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTargetLeadDeg < 180.0F);
 
 /** @brief 备用 yaw 速度测试参数；当前位置模式不使用这两个参数。 */
 inline constexpr float kYawSpeedTestMaxDps       = 60.0F;

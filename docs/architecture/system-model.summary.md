@@ -1,5 +1,7 @@
 # System Model Summary — RM Infantry H723
 
+> Historical snapshot: this model records 2026-10-31. Current IMU yaw stabilization and chassis follow behavior (2026-11-08) is documented in [imu-yaw-follow.md](../imu-yaw-follow.md); current board assembly is in [dual-board-isolation.md](../dual-board-isolation.md).
+
 > Current-state architecture of the working tree on branch `全向`, evidence date **2026-10-31**.
 > Skill: `system-modeler` + `c4model` for C4 views; `graphviz` for the task and FDCAN views.
 > Canonical model: [`system-model.structurizr.dsl`](system-model.structurizr.dsl) · Evidence: [`system-model.evidence.md`](system-model.evidence.md)

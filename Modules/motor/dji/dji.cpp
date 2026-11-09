@@ -32,7 +32,7 @@
 #include "FreeRTOS.h"
 #include "main.h"
 #include "task.h"
-#include "motor/angle_target.h"
+#include "motor/target.h"
 
 
 namespace

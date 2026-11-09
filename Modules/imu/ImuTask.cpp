@@ -4,6 +4,8 @@
  */
 
 #include "ImuTask.h"
+#include "ImuConfig.hpp"
+#include "RobotConfig.hpp"
 
 #include "cmsis_os2.h"
 #include "FreeRTOS.h"
@@ -68,8 +70,13 @@ namespace imu
 											  : static_cast<float>(now - previousTick) / static_cast<float>(
 													tickFrequency);
 					previousTick          = now;
-					AttitudeSample sample = estimator.Update(motion.acceleration_mps2,
-															 motion.angular_velocity_rad_s, dt_s);
+					const auto& rotation = InfantryInitialization::ENABLE_GIMBAL
+						? kGimbalSensorToBody : kChassisSensorToBody;
+					const auto& bias = InfantryInitialization::ENABLE_GIMBAL
+						? kGimbalGyroBiasRadS : kChassisGyroBiasRadS;
+					for (unsigned i = 0; i < 3U; ++i) motion.angular_velocity_rad_s[i] -= bias[i];
+					AttitudeSample sample = estimator.Update(Rotate(rotation, motion.acceleration_mps2),
+						Rotate(rotation, motion.angular_velocity_rad_s), dt_s);
 					sample.tick = now;
 					Publish(sample);
 				}

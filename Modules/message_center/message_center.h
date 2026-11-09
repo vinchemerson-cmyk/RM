@@ -26,6 +26,7 @@ extern "C" {
 	{
 		/* 用数组模拟FIFO队列 */
 		void*   queue[QUEUE_SIZE];
+		uint32_t publish_tick[QUEUE_SIZE]; // 本板采样/发布时间；与数据一起复制。
 		uint8_t data_len;
 		uint8_t front_idx;
 		uint8_t back_idx;
@@ -77,6 +78,8 @@ extern "C" {
  * @return uint8_t 返回值为0说明没有新的消息(消息队列为空),为1说明获取到了新的消息
  */
 	uint8_t SubGetMessage(Subscriber_t* sub, void* data_ptr);
+	/** @brief 同时读取消息的本板时间戳，避免把任务取消息的时间当成到达时间。 */
+	uint8_t SubGetMessageWithTick(Subscriber_t* sub, void* data_ptr, uint32_t* tick);
 
 	/**
  * @brief 发布者给所有订阅了话题的订阅者推送消息
@@ -86,6 +89,8 @@ extern "C" {
  * @return uint8_t 新消息成功推送给几个订阅者
  */
 	uint8_t PubPushMessage(Publisher_t* pub, void* data_ptr);
+	/** @brief 使用指定本板时间戳发布；板间接收使用 ISR 到达 tick。 */
+	uint8_t PubPushMessageAt(Publisher_t* pub, void* data_ptr, uint32_t tick);
 
 #ifdef __cplusplus
 }

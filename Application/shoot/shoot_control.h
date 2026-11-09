@@ -8,29 +8,29 @@ namespace shoot
 	//扳机状态
 	enum class Trigger : uint8_t
 	{
-		Stop,//触发
-		Single,//单发
-		Continuous//持续
+		Stop,      //触发
+		Single,    //单发
+		Continuous //持续
 	};
 
 	enum class FeederState : uint8_t
 	{
-		Idle,//闲置的
-		Single,//单发
-		Continuous,//连发
-		Reversing,//反转
-		Fault//失败
+		Idle,       //闲置的
+		Single,     //单发
+		Continuous, //连发
+		Reversing,  //反转
+		Fault       //失败
 	};
 
 	/** @brief 所有速度、角度均为电机转子轴单位，反馈方向在电机驱动中归一化。 */
 	struct ControlConfig
 	{
 		//摩擦轮参数
-		bool     enable_feeder{true};                // 测试双摩擦轮时可单独禁止拨弹。
-		float    wheel_speed_dps{36000.0F};          // 转子目标转速 6000 RPM
-		float    wheel_acceleration_dps2{12000.0F};  //转子加速度
+		bool     enable_feeder{true};               // 测试双摩擦轮时可单独禁止拨弹。
+		float    wheel_speed_dps{36000.0F};         // 转子目标转速 6000 RPM
+		float    wheel_acceleration_dps2{12000.0F}; //转子加速度
 		float    wheel_ready_tolerance_dps{500.0F}; //转子与目标速度容忍误差
-		uint32_t wheel_ready_hold_ms{200U};          //就绪容忍时长
+		uint32_t wheel_ready_hold_ms{200U};         //就绪容忍时长
 
 		//拨弹与单发完成参数
 		float feeder_speed_dps{12960.0F};       // 36:1 减速后拨盘 60 RPM
@@ -100,10 +100,10 @@ namespace shoot
 				output.wheels_enabled = true;
 
 				//wheel_speed_限幅
-				wheel_speed_          = std::fmin(config_.wheel_speed_dps,
-												  wheel_speed_ + config_.wheel_acceleration_dps2 * dt_s);
+				wheel_speed_ = std::fmin(config_.wheel_speed_dps,
+										 wheel_speed_ + config_.wheel_acceleration_dps2 * dt_s);
 
-				output.wheel_speed_dps  = wheel_speed_;
+				output.wheel_speed_dps = wheel_speed_;
 
 				//速度是否达标
 				const bool speedReached = wheel_speed_ >= config_.wheel_speed_dps &&
@@ -113,7 +113,7 @@ namespace shoot
 										  wheel_ready_tolerance_dps;
 				if (!speedReached)
 					ready_tracking_ = false;
-				else if (!ready_tracking_)//速度达标
+				else if (!ready_tracking_) //如果速度达标
 				{
 					ready_tracking_ = true;
 					ready_since_    = now;
@@ -172,10 +172,12 @@ namespace shoot
 					reverse_attempts_ = 0U;
 					stall_tracking_   = false;
 				}
+				//是否转动(应当转动,因为可能涉及堵转
 				const bool moving = state_ == FeederState::Continuous ||
 									(state_ == FeederState::Single &&
 									 std::fabs(target_angle_ - input.feeder_angle_deg) > config_.
 									 single_done_tolerance_deg);
+				//是否堵转
 				const bool stalled = moving && std::fabs(input.feeder_speed_dps) < config_.stall_speed_dps &&
 									 std::abs(static_cast<int32_t>(input.feeder_current_raw)) >= config_.
 									 stall_current_raw;
@@ -213,13 +215,12 @@ namespace shoot
 			}
 
 		private:
-
 			//拨弹盘异常后复位
 			void CancelFeeder(Trigger trigger)
 			{
-				state_            = FeederState::Idle;//初始化空闲状态
-				fire_armed_       = false;//safetyoff
-				previous_trigger_ = trigger;//上一次触发状态
+				state_            = FeederState::Idle; //初始化空闲状态
+				fire_armed_       = false;             //safetyoff
+				previous_trigger_ = trigger;           //上一次触发状态
 				reverse_attempts_ = 0U;
 				stall_tracking_   = false;
 				target_angle_     = 0.0F;

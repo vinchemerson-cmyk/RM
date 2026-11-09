@@ -1,8 +1,9 @@
 # 双板隔离与板间控制架构（当前实现）
 
 > 工程：RoboMaster 步兵 H723（`infantry`）
-> 分支：`全向`　核对日期：2026-11-01
+> 分支：`全向`　更新日期：2026-11-08
 > 本文描述当前代码的实际装配与控制链路，不是待实施计划。构建验证见第 8 节；尚未烧录实车。
+> 惯性稳枪、跟随控制、标定和失效行为详见 [imu-yaw-follow.md](imu-yaw-follow.md)。
 
 ## 1. 一句话结论
 
@@ -47,8 +48,8 @@
 
 | 字段 | 类型 | 单位/含义 |
 |---|---|---|
-| `com_vx_mmps` | int16 | 车体前向速度，mm/s（m/s × 1000） |
-| `com_vy_mmps` | int16 | 车体左向速度，mm/s |
+| `com_vx_mmps` | int16 | 前向速度，mm/s；跟随模式相对枪口，其余相对车体 |
+| `com_vy_mmps` | int16 | 左向速度，mm/s；坐标同 vx |
 | `com_yaw_ddps` | int16 | 车体偏航角速度，0.1 °/s（°/s × 10） |
 | `mode` | uint8 | `chassis::Mode` |
 | `reserved` | uint8 | 发送方置 0，显式填充 |
@@ -76,12 +77,17 @@
 
 安全状态超时：`kSafetyTimeoutMs = 100ms`。
 
-### 4.3 时序
+### 4.3 云台跟随反馈（topic 3，12 字节）
+
+`gimbal/yaw_follow` 携带编码器相对偏角、枪口惯性航向角速度、传感器年龄、有效标志和业务版本。底盘结合本板 IMU 在本板计算跟随角速度。布局与时效规则见 [imu-yaw-follow.md](imu-yaw-follow.md)。
+
+### 4.4 时序
 
 - 心跳 100ms；300ms 无有效链路帧判离线。
-- 云台板 `GimbalTask` 每 10 个 tick（1kHz 下 10ms）发布一次命令和安全状态。
-- 底盘板 1kHz 任务每周期 `SubGetMessage()` 取最新值。
+- 云台板 `GimbalTask` 约每 10ms 在控制/发送后发布命令、安全和跟随反馈。
+- 底盘板 1kHz 任务每周期 `SubGetMessageWithTick()` 取最新值和本板 ISR 到达时间。
 - 命令或安全状态超过 100ms 未刷新，底盘立即撤输出。
+- 跟随另需有效的两板 IMU/yaw 编码器和已投入的 yaw 闭环，使用更严格的传感器时效检查。
 
 ## 5. 数据流
 
@@ -89,9 +95,9 @@
 
 `gimbal.cpp` 在 `GimbalTask` 内：
 
-1. 读取 RC，按 `kChassisForward/Left/YawChannel` 归一化、去死区，映射到 `kChassisMotionLimits`。
-2. `outputEnabled = kChassisOutputMode && safety::ShouldOutput()`；`runRequested = 左拨杆 == kChassisRunSwitch`。
-3. `SelectChassisMode()` 当前返回 `NoFollow`；Spin/FollowGimbal/Direct 的切换条件仍为注释状态。
+1. 读取 RC，NoFollow 保留通道 1/0/2；FollowGimbal 使用左摇杆 3/2 平移，右摇杆瞄准。
+2. 输出许可同时要求正常控制模式、周期有效、遥控在线和 `safety::ShouldOutput()`；运行请求允许左 MIDDLE 或有效跟随手势。
+3. 左 DOWN、右 UP 选择 `FollowGimbal`；其余有输出许可时选择 `NoFollow`。Spin/Direct 尚无遥控触发入口。
 4. 量化后 `PubPushMessage(chassis/command)`；同时把输出许可、RC 在线、急停、双 DOWN、运行请求打包为 `SafetyState` 发布。
 5. 只有 `interboard::RegisterTxTopic()` 和 `PubRegister()` 都成功的主题才会发布；失败只记录日志。
 
@@ -101,7 +107,7 @@
 
 `chassis.cpp` 的 `Task()` 每周期：
 
-1. `SubGetMessage()` 读取命令和安全状态，记录本地到达 tick。
+1. `SubGetMessageWithTick()` 读取命令、安全和跟随状态，保留桥接层记录的本地 ISR 到达 tick。
 2. `commandFresh` / `safetyFresh` 分别检查 100ms 超时。
 3. 安全状态必须同时满足：
    - 置位 `OutputEnabled | RcOnline | RunRequested`；
@@ -110,7 +116,7 @@
    - `Disabled`：停机；
    - `NoFollow` / `Direct`：使用命令中的 vx/vy/yaw；
    - `Spin`：平移仍用命令，yaw = `kSpinBiasDps + kSpinAmplitudeDps*sin(2π·f·t)`；
-   - `FollowGimbal`：尚未实现，返回 false 并停机。
+   - `FollowGimbal`：相对偏角跟随、枪口角速度前馈、底盘 IMU 速度修正，并转换枪口坐标平移。
 5. 任一条件失败（时间异常、命令/安全超时、模式未实现、CAN 入队失败、四轮反馈未就绪）→ `StopWheels()`。
 6. 发送四轮速度目标并发布轮速快照。
 
@@ -153,14 +159,15 @@ cmake --build build/Debug-Chassis --parallel
 
 - `CMakeLists.txt` 使用 C++20，并 vendored `Middlewares/Third_Party/CMSIS-DSP-1.18.0`；Kalman 滤波器头文件已加入工程，但尚未接入控制回路。
 - 本次核对使用 `build/verify-gimbal` / `build/verify-chassis` 完成链接验证；未烧录、未接实车、未验证 CAN 波形、UART7 接线或 DR16 行为。
+- 2026-11-08 稳枪/跟随集成使用 `build/imu-follow-gimbal` / `build/imu-follow-chassis` 完成两板 Debug 链接，`build/imu-follow-tests` 完成 7 组主机测试；验证内容见跟随说明。
 
 ## 9. 已知问题与风险
 
 | 问题 | 影响 | 处理方向 |
 |---|---|---|
 | 折叠 pitch 已启用，但零点/方向/限位未实测 | 0..29° 的 min/max 可能不可用，控制目标可能被拒绝或越界 | 先核对 `zero_raw`、方向与行程，再启用运动 |
-| 折叠 pitch 快照未发布，UART7 第二个 provider 无效 | 折叠/yaw 数据不会打印；UART7 只输出 aim pitch | 需要多轴诊断时扩展任务或轮询切换 provider |
-| `FollowGimbal` 模式未实现 | 底盘收到 mode=2 会停机 | 在命令中补充云台 yaw 反馈/目标后再实现 |
+| UART7 第二个 provider 无效 | 三轴快照均已发布，UART7 仍只输出首个 aim pitch provider | 需要多轴诊断时扩展任务或轮询切换 provider |
+| 惯性 yaw 的安装方向和零偏尚未实测 | 稳枪和跟随的方向、漂移及增益仍需实车标定 | 按跟随说明核对 IMU 矩阵、编码器零点及控制方向 |
 | 安全状态只由云台板产生 | 板间链路中断或云台任务停摆时，底盘在 100ms 后停机 | 这是当前失效安全策略；如需本地降级，需另行设计 |
 | 未做实物验证 | 电机方向、CAN 时序、轮速 PI、UART7 接线均未确认 | 按 `ChassisConfig.h`/`GimbalConfig.hpp` 逐项上板核对 |
 

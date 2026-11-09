@@ -1,4 +1,4 @@
-/** @file chassis.cpp @brief 四全向轮控制与快照接口；当前被注释的初始化校验见Init说明。 */
+/** @file chassis.cpp @brief 底盘模式、云台跟随、四全向轮解算与速度闭环。 */
 #include "chassis.h"
 #include <cmath>
 #include "bsp_log.h"
@@ -11,6 +11,7 @@
 #include "message_center/message_center.h"
 #include "RobotConfig.hpp"
 #include "dsp/fast_math_functions.h"
+#include "imu/ImuTask.h"
 
 namespace
 {
@@ -24,10 +25,12 @@ namespace
 
 	std::array<ChassisSingleMotor, chassis::kWheelCount> wheels{}; // 轮序始终为FL/FR/BL/BR。
 	chassis::WheelVelocityPlanner                        planner{}; // 车体斜坡、全向轮逆解及统一轮速限幅。
+	chassis::YawFollower                                 yawFollower{};
 	osThreadId_t                                         taskHandle{}; // RTOS任务句柄，不是电机指针；非空表示创建任务成功。
 	bool                                                 registrationAttempted{}; // 记录是否开始占用驱动静态池；部分失败后禁止自动重复注册。
 	Subscriber_t*                                        commandSubscriber{}; // 底盘速度指令订阅者；仅启用板间通信且注册成功时非空。
 	Subscriber_t*                                        safetySubscriber{}; // 云台板转发的安全状态订阅者。
+	Subscriber_t*                                        followSubscriber{};
 	uint32_t                                             periodTicks{}; // 绝对调度周期，单位tick；原设计由ValidateConfiguration赋值。
 	constexpr osThreadAttr_t                             taskAttrs{
 		.name = "ChassisTask", .stack_size = 2048U, .priority = osPriorityHigh, // 栈大小单位为字节。
@@ -39,8 +42,7 @@ namespace
 		// now-sample先按uint32_t求差，允许正常计数回绕；调用方仍须区分从未收到数据。
 		// 比较“tick差*1000”和“毫秒上限*tick频率”，避免默认tick必然等于1ms。
 		// 乘法前提升为uint64_t，减少长时间差乘1000时的整数溢出风险。
-		return static_cast<uint64_t>(now - sample) * 1000U <
-			   static_cast<uint64_t>(timeoutMs) * osKernelGetTickFreq();
+		return angleMath::Fresh(now, sample, timeoutMs, osKernelGetTickFreq());
 	}
 
 	/** @brief 为一轮生成速度PI配置；仅填写参数，不注册、不使能、不发CAN。 */
@@ -66,6 +68,7 @@ namespace
 	void StopWheels()
 	{
 		planner.Reset();                                           // 避免恢复输出时继续追逐停机前的车体目标。
+		yawFollower.Reset();
 		for (auto& wheel : wheels) DJI_Motor_Disable(wheel.motor); // 驱动允许空指针。
 	}
 
@@ -121,14 +124,16 @@ namespace
 	/**
 	 * @brief 按底盘模式生成 planner 输入。
 	 * @return true 表示该模式当前已实现；false 时调用方必须停机。
-	 * @note FollowGimbal 仍缺少云台 yaw 输入；Spin 已实现连续自旋 + 正弦调速。
+	 * @note 只在安全、时效及轮反馈均通过后调用，不在停机期间累积控制状态。
 	 */
 	bool ModeTargets(const chassis::Command& command, chassis::Mode mode, float dt,
-					 SpinOscillator&         spin, float&           vx, float&  vy, float& yaw)
+					 SpinOscillator& spin, const chassis::YawFollowState& follow,
+					 float chassisRateDps, float& vx, float& vy, float& yaw)
 	{
 		vx = vy = yaw = 0.0F;
 		if (mode != chassis::Mode::Spin)
 			spin.active = false;
+		if (mode != chassis::Mode::FollowGimbal) yawFollower.Reset();
 
 		switch (mode)
 		{
@@ -142,9 +147,15 @@ namespace
 				yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
 				return true;
 			case chassis::Mode::FollowGimbal:
-				// TODO: 需要云台 yaw 反馈/目标角度，当前命令未携带，先停机。
-
-				return false;
+			{
+				const float relativeYaw = static_cast<float>(follow.relative_yaw_cdeg) / 100.0F;
+				return chassis::GimbalToChassis(relativeYaw,
+					static_cast<float>(command.com_vx_mmps) / 1000.0F,
+					static_cast<float>(command.com_vy_mmps) / 1000.0F, vx, vy) &&
+					yawFollower.Update(kChassisFollowConfig, relativeYaw,
+					static_cast<float>(follow.world_yaw_rate_ddps) / 10.0F,
+					chassisRateDps, dt, yaw);
+			}
 			case chassis::Mode::Spin:
 				if (!spin.active)
 				{
@@ -199,11 +210,15 @@ namespace
 
 		chassis::Command     lastCommand{};
 		chassis::SafetyState lastSafety{};
+		chassis::YawFollowState lastFollow{};
 		SpinOscillator       spin{};
 		uint32_t             lastCommandTick = 0U;
 		uint32_t             lastSafetyTick  = 0U;
 		bool                 commandSeen     = false;
 		bool                 safetySeen      = false;
+		uint32_t             lastFollowTick{}, chassisImuEpoch{};
+		bool                 followSeen{};
+		chassis::Mode        previousMode = chassis::Mode::Disabled;
 
 		for (;;)
 		{
@@ -225,24 +240,31 @@ namespace
 
 			chassis::Command command{};
 			//更新命令值
-			if (commandSubscriber != nullptr && SubGetMessage(commandSubscriber, &command) != 0U)
+			if (commandSubscriber != nullptr && SubGetMessageWithTick(commandSubscriber, &command, &lastCommandTick) != 0U)
 			{
 				lastCommand     = command;
-				lastCommandTick = now;
 				commandSeen     = true;
 			}
 			chassis::SafetyState safety{};
-			if (safetySubscriber != nullptr && SubGetMessage(safetySubscriber, &safety) != 0U)
+			if (safetySubscriber != nullptr && SubGetMessageWithTick(safetySubscriber, &safety, &lastSafetyTick) != 0U)
 			{
 				lastSafety     = safety;
-				lastSafetyTick = now;
 				safetySeen     = true;
 			}
+			chassis::YawFollowState follow{};
+			if (followSubscriber != nullptr && SubGetMessageWithTick(followSubscriber, &follow, &lastFollowTick) != 0U)
+			{
+				lastFollow = follow;
+				followSeen = true;
+			}
+			imu::AttitudeSample attitude{};
+			const bool imuAvailable = imu::Latest(&attitude);
+			const uint32_t feedbackNow = osKernelGetTickCount();
 
 			const bool commandFresh = commandSeen &&
-									  Fresh(now, lastCommandTick, chassis::kCommandTimeoutMs);
+									  Fresh(feedbackNow, lastCommandTick, chassis::kCommandTimeoutMs);
 			const bool safetyFresh = safetySeen &&
-									 Fresh(now, lastSafetyTick, chassis::kSafetyTimeoutMs);
+										 Fresh(feedbackNow, lastSafetyTick, chassis::kSafetyTimeoutMs);
 			constexpr std::uint16_t kRequiredSafety =
 				chassis::kSafetyOutputEnabled | chassis::kSafetyRcOnline | chassis::kSafetyRunRequested;
 			constexpr std::uint16_t kForbiddenSafety =
@@ -255,19 +277,43 @@ namespace
 			if (safetyFresh && !(lastSafety.flags & chassis::kSafetyRunRequested))
 				txFault = false;
 
-			// 模式分发：NoFollow/Direct 已实现；FollowGimbal/Spin 目前返回 false。
 			float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
 			const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
-			const bool modeReady   = ModeTargets(lastCommand, commandMode, dt, spin, vx, vy, yaw);
+			if (commandMode != previousMode)
+			{
+				StopWheels();
+				spin.active = false;
+				previousMode = commandMode;
+			}
+			bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow,
+				angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq())) &&
+				imuAvailable && attitude.heading_valid &&
+				Fresh(feedbackNow, attitude.tick, kChassisFollowImuTimeoutMs);
+			if (imuAvailable && attitude.reference_epoch != chassisImuEpoch)
+			{
+				chassisImuEpoch = attitude.reference_epoch;
+				if (commandMode == chassis::Mode::FollowGimbal)
+				{
+					followReady = false; // 参考系重建时撤输出一周期，并从零重新建立斜坡。
+					StopWheels();
+				}
+			}
 
 			// 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
-			bool allowed = timingValid && commandFresh && safetyAllows && modeReady &&
-						   !txFault && FeedbackReady(now); //fixme:一轮掉线不应影响其他轮
+			bool allowed = timingValid && commandFresh && safetyAllows &&
+				!txFault && FeedbackReady(feedbackNow) &&
+				(commandMode != chassis::Mode::FollowGimbal || followReady);
+			if (allowed) allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
+				attitude.heading_rate_dps, vx, vy, yaw);
 
 			std::array<float, chassis::kWheelCount> target{};
 			if (allowed)
 				allowed = planner.Update(vx, vy, yaw, dt, target); // 返回输出轴°/s；计算失败同样进入停机分支。
-			if (!allowed) StopWheels();
+			if (!allowed)
+			{
+				StopWheels();
+				spin.active = false;
+			}
 			else
 			{
 				for (unsigned i = 0; i < chassis::kWheelCount; ++i)
@@ -300,6 +346,7 @@ namespace
 
 	bool ValidateConfiguration()
 	{
+		if (!kChassisFollowConfig.IsValid()) return false;
 		if (!chassis::ControlPeriodTicks(kChassisControlPeriodS, osKernelGetTickFreq(), periodTicks))
 			return false;
 		for (float sign : {kChassisForwardSign, kChassisLeftSign, kChassisYawSign})
@@ -335,10 +382,7 @@ bool chassis::Init()
 	// 必须在RTOS初始化完成、调度器启动前调用；注册失败后也不自动重试，避免重复占用静态池。
 	if (registrationAttempted || osKernelGetState() != osKernelReady)
 		return false;
-	// 注意：配置校验入口当前被注释，
-	// kChassisHardwareConfirmed=false
-	// 不会在这里阻止注册。
-	// 因而Init不再具备“硬件未确认就零注册”的原保证；本次注释工作不改变你的该处代码状态。
+	// 注册电机前验证调度、运动学和控制参数。
 	if (!ValidateConfiguration())
 	{
 		LOGERROR("[chassis] hardware/configuration incomplete; no motors registered");
@@ -367,6 +411,14 @@ bool chassis::Init()
 			return false;
 		}
 		safetySubscriber = SubRegister(kSafetyTopicName, sizeof(SafetyState));
+		if (!interboard::RegisterRxTopic(kYawFollowTopicId, kYawFollowTopicName,
+			sizeof(YawFollowState), kYawFollowRxMaxAgeMs))
+		{
+			LOGERROR("[chassis] yaw follow RX topic registration failed");
+			return false;
+		}
+		followSubscriber = SubRegister(kYawFollowTopicName, sizeof(YawFollowState));
+		if (followSubscriber == nullptr) return false;
 		if (safetySubscriber == nullptr)
 		{
 			LOGERROR("[chassis] safety subscriber registration failed");

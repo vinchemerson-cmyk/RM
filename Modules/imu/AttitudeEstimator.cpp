@@ -6,6 +6,7 @@
 #include "AttitudeEstimator.h"
 
 #include <cmath>
+#include "algorithm/angle_math.h"
 
 namespace
 {
@@ -26,6 +27,7 @@ void imu::AttitudeEstimator::Reset()
 {
 	quaternion_  = {1.0F, 0.0F, 0.0F, 0.0F};
 	initialized_ = false;
+	previous_yaw_deg_ = heading_deg_ = 0.0F;
 }
 
 void imu::AttitudeEstimator::Initialize(const std::array<float, 3>& acceleration)
@@ -40,23 +42,38 @@ void imu::AttitudeEstimator::Initialize(const std::array<float, 3>& acceleration
 	// 仅靠重力无法确定绝对航向，因此初始 yaw 设为零。
 	quaternion_    = {cr * cp, sr * cp, cr * sp, -sr * sp};
 	initialized_   = true;
+	if (++reference_epoch_ == 0U) ++reference_epoch_;
 }
 
-imu::AttitudeSample imu::AttitudeEstimator::EulerAngles() const
+imu::AttitudeSample imu::AttitudeEstimator::Sample(const std::array<float, 3>& angularVelocity)
 {
 	const float w            = quaternion_[0];
 	const float x            = quaternion_[1];
 	const float y            = quaternion_[2];
 	const float z            = quaternion_[3];
-	const float sinPitch     = 2.0F * (w * y - z * x);
-	const float clampedPitch = sinPitch < -1.0F ? -1.0F : (sinPitch > 1.0F ? 1.0F : sinPitch);
+	const float sinPitch     = 2.0F * (w * y - z * x);//<-四元数转欧拉角
+	const float clampedPitch = sinPitch < -1.0F ? -1.0F : (sinPitch > 1.0F ? 1.0F : sinPitch);//<-钳制pitch
 
 	AttitudeSample result{};
 	result.roll_deg = std::atan2(2.0F * (w * x + y * z),
 								 1.0F - 2.0F * (x * x + y * y)) * kRadToDeg;
 	result.pitch_deg = std::asin(clampedPitch) * kRadToDeg;
+	//计算 Yaw 与“连续航向角”
 	result.yaw_deg   = std::atan2(2.0F * (w * z + x * y),
 								1.0F - 2.0F * (y * y + z * z)) * kRadToDeg;
+	heading_deg_ += angleMath::Wrap180(result.yaw_deg - previous_yaw_deg_);
+	previous_yaw_deg_ = result.yaw_deg;
+	result.heading_deg = heading_deg_;
+	result.reference_epoch = reference_epoch_;
+	for (unsigned i = 0; i < 3U; ++i) result.body_rate_dps[i] = angularVelocity[i] * kRadToDeg;
+	const float roll = result.roll_deg * angleMath::kDegToRad;
+	const float cosPitch = std::cos(result.pitch_deg * angleMath::kDegToRad);
+	if (std::fabs(cosPitch) > 0.2F)
+	{
+		result.heading_rate_dps = (std::sin(roll) * result.body_rate_dps[1] +
+			std::cos(roll) * result.body_rate_dps[2]) / cosPitch;
+		result.heading_valid = std::isfinite(result.heading_deg) && std::isfinite(result.heading_rate_dps);
+	}
 	result.valid = true;
 	return result;
 }
@@ -80,7 +97,7 @@ imu::AttitudeSample imu::AttitudeEstimator::Update(
 		if (norm < kMinimumGravity || norm > kMaximumGravity)
 			return {};
 		Initialize(acceleration);
-		return EulerAngles();
+		return Sample(angularVelocity);
 	}
 
 	if (!std::isfinite(dt_s) || dt_s <= 0.0F || dt_s > 0.05F)
@@ -132,5 +149,5 @@ imu::AttitudeSample imu::AttitudeEstimator::Update(
 	const float inverseLength = 1.0F / std::sqrt(lengthSquared);
 	for (float& component : quaternion_)
 		component *= inverseLength;
-	return EulerAngles();
+	return Sample(angularVelocity);
 }

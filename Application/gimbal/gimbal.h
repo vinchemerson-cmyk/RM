@@ -5,11 +5,12 @@
  * 数据流 (每个控制周期, 约 1kHz):
  *   DT7 遥控器 -> UART5 中断解析 (rc 模块)
  *     -> GimbalTask 读取右摇杆归一化值 ([-1, 1])
- *     -> 按位置/速度模式计算两轴目标，LQI 输出转矩 (N·m)
+ *     -> yaw 使用枪口 IMU 航向/角速度，pitch 使用编码器，LQI 输出转矩 (N·m)
  *     -> DMMotorSetMITTorque() 设置目标，DMMotorTask() 发送 MIT 帧。
  *
  * @note 输入: 遥控器右摇杆。右摇杆水平 -> yaw, 右摇杆垂直 -> pitch。
- * @note 两轴使用 LQI 位置控制，摇杆推动角度目标；当前 Manual 模式使用手填 K。
+ * @note yaw 松杆保持惯性航向；右摇杆推动航向目标，IMU 重置或重新使能时对齐当前朝向。
+ *       pitch 保留编码器位置控制；当前 Manual 模式使用手填 K。
  *       原 GM6020 增益数值迁入 DM 后必须重新整定。
  * @note 安全: 遥控失联、急停或反馈超时时停止该轴并清除 MIT 目标。
  *       当前pitch/yaw均为位置模式；pitch进入端点保护区时仅接受手动向零位退回。
@@ -38,7 +39,7 @@ namespace gimbal
      */
 	void Update();
 
-	/** @brief 读取三轴实时反馈并汇总为云台控制快照。 */
+	/** @brief 汇总三轴反馈；yaw 使用最近控制周期的 IMU 目标/反馈。 */
 	serialTasks::GimbalControlSnapshot GetEncoderSnapshot();
 	/** @brief 同一控制周期目标/反馈/输出快照，供 UART 诊断。 */
 	serialTasks::AxisSnapshot GetYawControlSnapshot();

@@ -5,6 +5,7 @@
 #ifndef INFANTRY_H723_CHASSISCONFIG_H
 #define INFANTRY_H723_CHASSISCONFIG_H
 #include "chassis_control.h"
+#include "chassis_follow.h"
 #include "fdcan.h"
 #include "stm32h7xx_hal_fdcan.h"
 #include "../../Modules/algorithm/PID/pid.h"
@@ -131,6 +132,15 @@ static_assert(kSpinBiasDps + kSpinAmplitudeDps <= kChassisMotionLimits.max_yaw_d
  inline constexpr unsigned kChassisForwardChannel    = 1U;
  inline constexpr unsigned kChassisLeftChannel       = 0U;
  inline constexpr unsigned kChassisYawChannel        = 2U;
+
+// 跟随时右摇杆瞄准，左摇杆平移；平移方向相对枪口，在底盘板转换坐标。
+inline constexpr unsigned kChassisFollowForwardChannel = 3U;
+inline constexpr unsigned kChassisFollowLeftChannel = 2U;
+inline constexpr chassis::FollowConfig kChassisFollowConfig{};
+inline constexpr uint32_t kChassisFollowImuTimeoutMs = 20U;
+static_assert(kChassisFollowForwardChannel < rc::CHANNEL_COUNT && kChassisFollowLeftChannel < rc::CHANNEL_COUNT);
+static_assert(kChassisFollowConfig.max_yaw_dps <= kChassisMotionLimits.max_yaw_dps);
+static_assert(kChassisFollowConfig.acceleration_dps2 <= kChassisMotionLimits.yaw_acceleration_dps2);
 
 // 右手系规定目标vx前正、vy左正、yaw逆时针正；下面的Sign只修正遥控输入方向。
 // 三个系数相互独立，+1保留通道符号，-1反转；不能用它们补偿单轮电机安装错误。

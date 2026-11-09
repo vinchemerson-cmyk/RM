@@ -110,15 +110,19 @@ add_executable(${CMAKE_PROJECT_NAME}
         Modules/motor/dji/dji_controller.cpp
         Modules/motor/dji/dji.h
         Modules/motor/motor_common.h
-        Modules/motor/angle_target.h
         Application/chassis/chassis.cpp
         Application/chassis/chassis.h
         Modules/motor/dm/dmmotor.h
         Modules/motor/dm/dmmotor.cpp
         Application/chassis/chassis_control.h
-        Modules/motor/speed_target.h
+        Modules/motor/target.h
         Application/chassis/ChassisConfig.h
         Application/RobotCommand.hpp
+        Application/remote_command.h
+        Application/gimbal/yaw_control.h
+        Application/chassis/chassis_follow.h
+        Modules/algorithm/angle_math.h
+        Modules/imu/ImuConfig.hpp
         Modules/algorithm/KalmanFilter/kalmanFilter.hpp
 )
 

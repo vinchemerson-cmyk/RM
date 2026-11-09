@@ -110,7 +110,7 @@ void InfantryInit(void)
 			//serialTasks::CreateEncoderSerialTask(gimbal::GetAimPitchControlSnapshot);
 			//serialTasks::CreateEncoderSerialTask(gimbal::GetFoldingPitchMotorFeedbackSnapshot);
 			serialTasks::CreateAxisSerialTask(gimbal::GetAimPitchControlSnapshot);
-			serialTasks::CreateAxisSerialTask( gimbal::GetYawControlSnapshot);
+			//serialTasks::CreateAxisSerialTask( gimbal::GetYawControlSnapshot);
 		}
 		else
 		{
@@ -120,5 +120,4 @@ void InfantryInit(void)
 
 
 	initialized = true;
-	Buzzer_Task();
 }

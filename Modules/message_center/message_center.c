@@ -10,6 +10,7 @@
 #include "string.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "cmsis_os2.h"
 
 /* message_center是fake head node,是方便链表编写的技巧,这样就不需要处理链表头的特殊情况 */
 static Publisher_t message_center = {
@@ -101,6 +102,11 @@ Subscriber_t* SubRegister(char* name, uint8_t data_len)
 /** @brief 从订阅队列取出最早的一条消息；队列空时返回 0。 */
 uint8_t SubGetMessage(Subscriber_t* sub, void* data_ptr)
 {
+	return SubGetMessageWithTick(sub, data_ptr, NULL);
+}
+
+uint8_t SubGetMessageWithTick(Subscriber_t* sub, void* data_ptr, uint32_t* tick)
+{
 	taskENTER_CRITICAL();
 	if (sub->temp_size == 0)
 	{
@@ -108,6 +114,7 @@ uint8_t SubGetMessage(Subscriber_t* sub, void* data_ptr)
 		return 0;
 	}
 	memcpy(data_ptr, sub->queue[sub->front_idx], sub->data_len);
+	if (tick != NULL) *tick = sub->publish_tick[sub->front_idx];
 	sub->front_idx = (sub->front_idx + 1) % QUEUE_SIZE; // 队列头索引增加
 	sub->temp_size--;                                   // pop一个数据,长度减1
 	taskEXIT_CRITICAL();
@@ -116,6 +123,11 @@ uint8_t SubGetMessage(Subscriber_t* sub, void* data_ptr)
 
 /** @brief 将消息复制给每个订阅者；队列满时覆盖最早的消息。 */
 uint8_t PubPushMessage(Publisher_t* pub, void* data_ptr)
+{
+	return PubPushMessageAt(pub, data_ptr, osKernelGetTickCount());
+}
+
+uint8_t PubPushMessageAt(Publisher_t* pub, void* data_ptr, uint32_t tick)
 {
 	Subscriber_t* iter = pub->first_subs; // 局部变量避免不同任务发布时互相覆盖遍历位置
 	taskENTER_CRITICAL();
@@ -130,6 +142,7 @@ uint8_t PubPushMessage(Publisher_t* pub, void* data_ptr)
 		}
 		// 将Pub的数据复制到队列的尾部(最新)
 		memcpy(iter->queue[iter->back_idx], data_ptr, pub->data_len);
+		iter->publish_tick[iter->back_idx] = tick;
 		iter->back_idx = (iter->back_idx + 1) % QUEUE_SIZE; // 队列尾部前移
 		iter->temp_size++;                                  // 入队,size+1
 

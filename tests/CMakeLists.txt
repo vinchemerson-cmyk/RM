@@ -1,0 +1,19 @@
+cmake_minimum_required(VERSION 3.22)
+project(infantry_control_tests LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+enable_testing()
+add_executable(control_tests control_tests.cpp
+    ../Modules/imu/AttitudeEstimator.cpp
+    ../Modules/algorithm/LQI/lqi_controller.cpp)
+target_include_directories(control_tests PRIVATE ../Application ../Modules ../BSP)
+target_compile_options(control_tests PRIVATE -Wall -Wextra -Werror)
+foreach(suite estimator target follow freshness remote coupled)
+    add_test(NAME ${suite} COMMAND control_tests ${suite})
+endforeach()
+
+# Exercise the real C queue implementation; stubs supply only RTOS time/critical-section glue.
+add_executable(message_center_tests message_center_tests.cpp ../Modules/message_center/message_center.c)
+target_include_directories(message_center_tests PRIVATE stubs ../Modules)
+target_compile_options(message_center_tests PRIVATE -Wall -Wextra -Werror)
+add_test(NAME message_center_timestamps COMMAND message_center_tests)

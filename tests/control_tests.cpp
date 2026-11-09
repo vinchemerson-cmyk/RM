@@ -1,0 +1,300 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include "imu/AttitudeEstimator.h"
+#include "imu/ImuConfig.hpp"
+#include "algorithm/LQI/lqi_controller.h"
+#include "chassis/chassis_control.h"
+#include "chassis/chassis_follow.h"
+#include "gimbal/yaw_control.h"
+#include "motor/angle_target.h"
+#include "remote_command.h"
+#include "communication/interboard_wire.h"
+
+namespace
+{
+    void Check(bool condition, const char* message)
+    {
+        if (!condition) { std::fprintf(stderr, "%s\n", message); std::exit(1); }
+    }
+    void Near(float actual, float expected, float tolerance, const char* message)
+    {
+        if (!std::isfinite(actual) || std::fabs(actual - expected) > tolerance)
+        {
+            std::fprintf(stderr, "%s: actual=%g expected=%g tolerance=%g\n", message,
+                         static_cast<double>(actual), static_cast<double>(expected), static_cast<double>(tolerance));
+            std::exit(1);
+        }
+    }
+    constexpr float kGravity = 9.79140F;
+    std::array<float, 3> Gravity(float roll, float pitch)
+    {
+        roll *= angleMath::kDegToRad;
+        pitch *= angleMath::kDegToRad;
+        return {-kGravity * std::sin(pitch), kGravity * std::cos(pitch) * std::sin(roll),
+                kGravity * std::cos(pitch) * std::cos(roll)};
+    }
+    // Independent rigid-body projection of a world vertical rotation into gun body axes.
+    std::array<float, 3> VerticalRotation(float roll, float pitch, float rateDps)
+    {
+        auto gravity = Gravity(roll, pitch);
+        for (float& axis : gravity) axis *= rateDps * angleMath::kDegToRad / kGravity;
+        return gravity;
+    }
+
+    void Estimator()
+    {
+        for (float roll : {-35.0F, 0.0F, 30.0F})
+            for (float pitch : {-55.0F, 0.0F, 60.0F})
+                for (float rate : {-45.0F, 45.0F})
+                {
+                    imu::AttitudeEstimator estimator;
+                    const auto acceleration = Gravity(roll, pitch);
+                    const auto gyro = VerticalRotation(roll, pitch, rate);
+                    auto sample = estimator.Update(acceleration, gyro, 0.0F);
+                    Check(sample.valid && sample.heading_valid && sample.reference_epoch != 0U, "Tilted IMU initializes");
+                    Near(sample.roll_deg, roll, 0.002F, "Roll from gravity");
+                    Near(sample.pitch_deg, pitch, 0.002F, "Pitch from gravity");
+                    Near(sample.heading_rate_dps, rate, 0.002F, "Body gyro projects to heading rate");
+                    auto combinedGyro = gyro;
+                    combinedGyro[1] += 40 * angleMath::kDegToRad * std::cos(roll * angleMath::kDegToRad);
+                    combinedGyro[2] -= 40 * angleMath::kDegToRad * std::sin(roll * angleMath::kDegToRad);
+                    imu::AttitudeEstimator combined;
+                    Near(combined.Update(acceleration, combinedGyro, 0).heading_rate_dps, rate, 0.003F,
+                         "Simultaneous gun pitch motion does not become heading rate");
+                    for (int i = 0; i < 5000; ++i) sample = estimator.Update(acceleration, gyro, 0.002F);
+                    Near(sample.heading_deg, rate * 10.0F, 0.12F, "Continuous heading crosses wrap without jumps");
+                    Check(std::fabs(sample.yaw_deg) <= 180.0F, "Euler yaw remains wrapped");
+                    const auto epoch = sample.reference_epoch;
+                    estimator.Reset();
+                    sample = estimator.Update(acceleration, gyro, 0.0F);
+                    Check(sample.reference_epoch != epoch, "Reset changes heading reference epoch");
+                    Near(sample.heading_deg, 0.0F, 0.002F, "Reset establishes new zero");
+                    Check(!estimator.Update(acceleration, gyro, 0.051F).valid, "Long sampling gap invalidates estimator");
+                    Check(estimator.Update(acceleration, gyro, 0.0F).reference_epoch != sample.reference_epoch,
+                          "Sampling gap creates a new reference");
+                }
+        imu::AttitudeEstimator estimator;
+        auto sample = estimator.Update(Gravity(0.0F, 85.0F), {}, 0.0F);
+        Check(sample.valid && !sample.heading_valid, "Near vertical keeps attitude but rejects heading control");
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        Check(!estimator.Update({0, 0, kGravity}, {nan, 0, 0}, 0.002F).valid, "NaN gyro invalidates sample");
+        Check(!estimator.Update({}, {}, 0.0F).valid, "No gravity cannot initialize");
+        const imu::Rotation mounting{{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}};
+        Check(imu::ValidRotation(mounting), "Proper mounting rotation accepted");
+        auto reflected = mounting;
+        reflected[2][2] = -1;
+        Check(!imu::ValidRotation(reflected), "Reflection rejected");
+        const auto rotated = imu::Rotate(mounting, {1, 2, 3});
+        Near(rotated[0], 2, 0, "Mounting swaps X");
+        Near(rotated[1], -1, 0, "Mounting reverses Y");
+    }
+
+    void Target()
+    {
+        gimbal::InertialYawTarget target;
+        Check(target.Update(179, 1, 1, 120, 30, 0.01F), "First target update accepted");
+        Near(target.Target(), 179, 0, "Enable anchors target without joystick jump");
+        target.Update(179, 1, 1, 120, 30, 0.01F);
+        Near(target.Target(), 180.2F, 0.001F, "Joystick advances heading across wrap");
+        target.Update(181, 1, 0, 120, 30, 0.01F);
+        Near(target.Target(), 180.2F, 0.001F, "Released joystick holds world target while chassis turns");
+        for (int i = 0; i < 1000; ++i) target.Update(181, 1, 1, 120, 30, 0.01F);
+        Near(target.Target(), 211, 0.001F, "Blocked actuator cannot accumulate multi-turn target");
+        target.Update(-1, 2, 1, 120, 30, 0.01F);
+        Near(target.Target(), -1, 0, "IMU reinitialization anchors without chasing old heading");
+        Check(!target.Update(0, 2, 0, 120, 30, 0.1F) && !target.Ready(), "Scheduling gap resets target");
+        Check(target.Update(27, 2, 0, 120, 30, 0.01F), "Target recovers after data restored");
+        Near(target.Target(), 27, 0, "Recovery anchors to current heading");
+        Check(!target.Update(0, 0, 0, 120, 30, 0.01F), "Zero epoch rejected");
+    }
+
+    void Follow()
+    {
+        const chassis::FollowConfig config;
+        for (float sign : {-1.0F, 1.0F})
+        {
+            chassis::YawFollower follower;
+            float previous = 0.0F, output = 0.0F;
+            for (int i = 0; i < 1000; ++i)
+            {
+                Check(follower.Update(config, sign * 40, 0, 0, 0.001F, output), "Follow update succeeds");
+                Check(std::fabs(output) <= config.max_yaw_dps, "Follow speed remains bounded");
+                Check(std::fabs(output - previous) <= config.acceleration_dps2 * 0.001F + 0.00001F,
+                      "Follow acceleration remains bounded");
+                previous = output;
+            }
+            Near(output, sign * config.max_yaw_dps, 0.001F, "Chassis turns toward actual gun direction");
+            follower.Reset();
+            follower.Update(config, sign * 359, 0, 0, 0.001F, output);
+            Near(output, 0, 0, "Angle wrapping and deadband suppress center jitter");
+            follower.Update(config, sign * 359 + sign * 0.5F, 0, 0, 0.001F, output);
+            Near(output, 0, 0, "Small wrap-crossing error stays inside deadband");
+            Check(!follower.Update(config, 40, 0, 0, 0.1F, output), "Follow rejects scheduling gap");
+            Near(output, 0, 0, "Invalid follow update clears output");
+        }
+        chassis::YawFollower follower;
+        float output = 0;
+        for (int i = 0; i < 1000; ++i) follower.Update(config, 0, 3, 3, 0.001F, output);
+        Near(output, 3, 0.001F, "Actual gun rate feedforward allows coordinated aiming");
+        for (int i = 0; i < 1000; ++i) follower.Update(config, 0, 0, 2, 0.001F, output);
+        Check(output < 0, "Chassis IMU rate feedback damps unwanted rotation");
+        float vx = 0, vy = 0;
+        Check(chassis::GimbalToChassis(90, 1, 0, vx, vy), "Gun frame translation converts");
+        Near(vx, 0, 0.00001F, "Gun forward at 90 deg has no chassis X component");
+        Near(vy, 1, 0.00001F, "Gun forward at 90 deg moves chassis left");
+        chassis::GimbalToChassis(-90, 0, 1, vx, vy);
+        Near(vx, 1, 0.00001F, "Gun left at -90 deg moves chassis forward");
+    }
+
+    void Freshness()
+    {
+        chassis::YawFollowState state{};
+        state.flags = chassis::kYawFollowRequiredFlags;
+        state.version = chassis::kYawFollowVersion;
+        state.encoder_age_ms = state.imu_age_ms = 2;
+        Check(chassis::FollowFeedbackFresh(state, 0), "Fresh sensor state accepted");
+        Check(chassis::FollowFeedbackFresh(state, 17), "Source age plus receipt age below boundary accepted");
+        Check(!chassis::FollowFeedbackFresh(state, 18), "Exact age boundary rejected including transport margin");
+        for (uint8_t flag : {chassis::kYawFollowEncoderValid, chassis::kYawFollowInertialValid, chassis::kYawFollowStabilized})
+        {
+            state.flags = chassis::kYawFollowRequiredFlags & ~flag;
+            Check(!chassis::FollowFeedbackFresh(state, 0), "Every source/actuator validity flag is required");
+        }
+        state.flags = chassis::kYawFollowRequiredFlags;
+        state.version++;
+        Check(!chassis::FollowFeedbackFresh(state, 0), "Wrong protocol version rejected");
+        state.version = chassis::kYawFollowVersion;
+        state.encoder_age_ms = UINT16_MAX;
+        Check(!chassis::FollowFeedbackFresh(state, UINT32_MAX), "Age arithmetic never wraps fresh");
+        state.encoder_age_ms = 0;
+        state.relative_yaw_cdeg = 18001;
+        Check(!chassis::FollowFeedbackFresh(state, 0), "Out-of-range relative angle rejected");
+        Check(angleMath::Fresh(3, UINT32_MAX - 2, 10, 1000), "Tick wrapping remains fresh");
+        Check(!angleMath::Fresh(10, 0, 10, 1000), "Exact timeout stops feedback");
+        Check(!angleMath::Fresh(1, 0, 10, 0), "Missing tick frequency rejected");
+        Check(angleMath::AgeMs(1, 0, 2000) == 1U, "Fractional millisecond age rounds up");
+        Check(angleMath::AgeMs(100000, 0, 1000) == UINT16_MAX, "Long ages saturate");
+        Near(MotorEncoderDelta(8190, 2) * (360.0F / 8192.0F), 4 * (360.0F / 8192.0F), 0,
+             "Absolute encoder relative angle crosses zero correctly");
+        const float beforeSpanWrap = 12.499F;
+        const float wirePositionAfterWrap = -12.499F;
+        const float continuousAfterWrap = wirePositionAfterWrap + 25.0F;
+        const auto beforeRaw = MotorRawAngleFromRadians(beforeSpanWrap);
+        const auto afterRaw = MotorRawAngleFromRadians(continuousAfterWrap);
+        Near(MotorEncoderDelta(beforeRaw, afterRaw) * (360.0F / 8192.0F),
+             0.002F * angleMath::kRadToDeg, 0.05F,
+             "MIT 25-rad protocol wrap does not create a false chassis alignment jump");
+
+        // The actual board payload fits one FD frame and two classic fragments.
+        state.relative_yaw_cdeg = -4500;
+        state.encoder_age_ms = state.imu_age_ms = 2;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&state);
+        interboard::wire::Frame frame{};
+        interboard::wire::PayloadView view{};
+        Check(interboard::wire::EncodeFd(chassis::kYawFollowTopicId, 5, bytes, sizeof(state), frame) &&
+              frame.length == 16 && interboard::wire::DecodeFd(frame, view), "12-byte follow payload fits a 16-byte FD frame");
+        chassis::YawFollowState decoded{};
+        std::memcpy(&decoded, view.bytes, sizeof(decoded));
+        Check(decoded.relative_yaw_cdeg == -4500 && chassis::FollowFeedbackFresh(decoded, 0),
+              "Follow payload survives actual wire codec");
+        interboard::wire::ClassicAssembly assembly;
+        bool complete = false;
+        interboard::wire::EncodeClassic(3, 5, 0, bytes, 6, frame);
+        frame.received_tick = 100;
+        Check(assembly.Accept(frame, sizeof(state), 5, complete) && !complete, "Classic first fragment accepted");
+        interboard::wire::EncodeClassic(3, 5, 1, bytes + 6, 6, frame);
+        frame.received_tick = 102;
+        Check(assembly.Accept(frame, sizeof(state), 5, complete) && complete, "Classic follow payload assembles");
+        std::memcpy(&decoded, assembly.bytes.data(), sizeof(decoded));
+        Check(decoded.relative_yaw_cdeg == -4500, "Classic payload retains signed relative angle");
+    }
+
+    void Remote()
+    {
+        rc::RC_Data_s remote{};
+        for (auto left : {rc::Left_Switch_e::UP, rc::Left_Switch_e::MIDDLE, rc::Left_Switch_e::DOWN})
+            for (auto right : {rc::Right_Switch_e::UP, rc::Right_Switch_e::MIDDLE, rc::Right_Switch_e::DOWN})
+            {
+                remote.switch_left = left; remote.switch_right = right;
+                const bool follow = left == rc::Left_Switch_e::DOWN && right == rc::Right_Switch_e::UP;
+                const bool normal = left == rc::Left_Switch_e::MIDDLE;
+                Check((robot::SelectChassisMode(remote, true) == chassis::Mode::FollowGimbal) == follow,
+                      "Only approved DOWN/UP gesture selects follow");
+                Check(robot::ChassisRunRequested(remote, true, rc::Left_Switch_e::MIDDLE) == (normal || follow),
+                      "Mode selection and run permission agree for every gesture");
+                Check(!robot::ChassisRunRequested(remote, false, rc::Left_Switch_e::MIDDLE), "Safety off prevents run");
+                Check(robot::SelectChassisMode(remote, false) == chassis::Mode::Disabled, "Safety off selects disabled");
+            }
+    }
+
+    void Coupled()
+    {
+        // Two independent plants: gun inertia/drag coupled to a first-order rotating chassis.
+        // These illustrative parameters test signs and coordination, not hardware tuning.
+        constexpr float dt = 0.001F, inertia = 0.015F, drag = 0.04F;
+        const LQI_Init_Config_s gains{
+            .k_angle = 0.28F, .k_speed = 0.003F, .k_integral = 0.01F,
+            .sample_period_s = dt, .output_min_a = -3, .output_max_a = 3,
+            .integral_min_deg_s = 0, .integral_max_deg_s = 0};
+        const std::array<chassis::WheelGeometry, 4> geometry{{
+            {0.236F, 0.236F, -45, 0.072F, 50}, {0.236F, -0.236F, 45, 0.072F, 50},
+            {-0.236F, 0.236F, 45, 0.072F, 50}, {-0.236F, -0.236F, -45, 0.072F, 50}}};
+        for (float initialRelative : {-55.0F, 55.0F})
+            for (float motorSign : {-1.0F, 1.0F})
+            {
+                LQIController lqi;
+                Check(lqi.Configure(gains), "Simulation uses real firmware LQI");
+                gimbal::InertialYawTarget target;
+                chassis::YawFollower follower;
+                chassis::WheelVelocityPlanner planner;
+                Check(planner.Configure(geometry, {5, 90, 3, 45}), "Simulation uses real wheel planner");
+                float gun = 179, gunRate = 0, chassisAngle = gun - initialRelative, chassisRate = 0;
+                float peakGunError = 0;
+                for (int i = 0; i < 15000; ++i)
+                {
+                    target.Update(gun, 1, 0, 120, 30, dt);
+                    const float logicalMotorTorque = motorSign * lqi.Update(target.Target(), gun, gunRate, dt);
+                    const float physicalGunTorque = motorSign * logicalMotorTorque;
+                    float chassisCommand = 0;
+                    Check(follower.Update({}, angleMath::Wrap180(gun - chassisAngle), gunRate, chassisRate, dt,
+                                          chassisCommand), "Coupled follow command valid");
+                    std::array<float, 4> wheel{};
+                    Check(planner.Update(0, 0, chassisCommand, dt, wheel), "Coupled kinematics valid");
+                    for (float rate : wheel) Check(std::fabs(rate) <= 50.001F, "Coupled wheel speeds bounded");
+                    // Recover executable chassis yaw from FL rolling constraint (pure rotation).
+                    const float moment = -0.236F * std::cos(-45 * angleMath::kDegToRad) +
+                                          0.236F * std::sin(-45 * angleMath::kDegToRad);
+                    const float executableYaw = wheel[0] * 0.072F / moment;
+                    chassisRate += (executableYaw - chassisRate) * dt / 0.08F;
+                    chassisAngle += chassisRate * dt;
+                    const float gunAcceleration = (physicalGunTorque - drag *
+                        (gunRate - chassisRate) * angleMath::kDegToRad) / inertia * angleMath::kRadToDeg;
+                    gunRate += gunAcceleration * dt;
+                    gun += gunRate * dt;
+                    peakGunError = std::max(peakGunError, std::fabs(gun - 179));
+                }
+                Near(gun, 179, 0.05F, "Gun retains heading after chassis alignment");
+                Check(peakGunError < 0.5F, "Gun remains stabilized throughout chassis rotation");
+                Check(std::fabs(angleMath::Wrap180(gun - chassisAngle)) < 1.1F,
+                      "Chassis aligns with actual gun within configured deadband");
+            }
+    }
+}
+
+int main(int argc, char** argv)
+{
+    Check(argc == 2, "Pass a test suite name");
+    if (std::strcmp(argv[1], "estimator") == 0) Estimator();
+    else if (std::strcmp(argv[1], "target") == 0) Target();
+    else if (std::strcmp(argv[1], "follow") == 0) Follow();
+    else if (std::strcmp(argv[1], "freshness") == 0) Freshness();
+    else if (std::strcmp(argv[1], "remote") == 0) Remote();
+    else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
+    else Check(false, "Unknown test suite");
+    std::printf("%s passed\n", argv[1]);
+}

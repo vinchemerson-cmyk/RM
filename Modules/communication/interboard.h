@@ -36,16 +36,18 @@ namespace interboard
 	 * @param id 共享主题ID，取值范围1~255；0保留用于心跳信号.
 	 * @param name 本地消息中心主题名称；注册期间必须保持有效.
 	 * @param length 固定业务消息长度，1至60字节；经典后端分片，FD后端单帧。
+	 * @param maxAgeMs 发布到发送的最大本板年龄；0 沿用默认超时。
 	 * @return 如果该主题在调度器启动前已注册，则为true.
 	 */
-	bool RegisterTxTopic(uint8_t id, char* name, uint8_t length);
+	bool RegisterTxTopic(uint8_t id, char* name, uint8_t length, uint32_t maxAgeMs = 0U);
 
 	/**
 	 * @brief 将另一块板卡收到的数据发布到本地消息中心主题。
 	 * @param id 与对端 RegisterTxTopic 一致的主题 ID。
 	 * @param name 本地消息中心主题名称，注册期间需保持有效。
 	 * @param length 与对端一致的固定消息字节数。
+	 * @param maxAgeMs ISR 接收到发布的最大年龄（含经典 CAN 组包）；0 沿用默认超时。
 	 * @return 调度器运行前成功注册时为 true。
 	 */
-	bool RegisterRxTopic(uint8_t id, char* name, uint8_t length);
+	bool RegisterRxTopic(uint8_t id, char* name, uint8_t length, uint32_t maxAgeMs = 0U);
 } // namespace interboard

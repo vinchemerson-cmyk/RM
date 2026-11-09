@@ -59,6 +59,8 @@ namespace
         wire::ClassicAssembly assembly{};
         std::array<uint8_t, kMaxPayload> pending_value{};
         uint32_t pending_tick{};
+        uint32_t max_age_ms{};
+        uint32_t assembly_start_tick{};
         uint8_t pending_sequence{}, pending_offset{};
         bool pending{};
     };
@@ -167,9 +169,11 @@ namespace
                 auto& topic = rxTopics[i];
                 if (topic.id != payload.topic) continue;
                 if (payload.length != topic.length) return;
+                if (topic.max_age_ms != 0U && Expired(now, frame.received_tick, topic.max_age_ms))
+                { ++staleDrops; return; }
                 MarkOnline(frame.received_tick, false);
                 // PubPushMessage立即复制；payload指向本地frame，无需延长其生命周期。
-                PubPushMessage(topic.publisher, const_cast<uint8_t*>(payload.bytes));
+                PubPushMessageAt(topic.publisher, const_cast<uint8_t*>(payload.bytes), frame.received_tick);
                 return;
             }
         }
@@ -181,10 +185,15 @@ namespace
             {
                 auto& topic = rxTopics[i];
                 if (topic.id != frame.data[0]) continue;
+                if (topic.max_age_ms != 0U && Expired(now, frame.received_tick, topic.max_age_ms))
+                { topic.assembly.assembling = false; ++staleDrops; return; }
+                if ((frame.data[1] & 0x0FU) == 0U) topic.assembly_start_tick = frame.received_tick;
+                if (topic.max_age_ms != 0U && Expired(now, topic.assembly_start_tick, topic.max_age_ms))
+                { topic.assembly.assembling = false; ++staleDrops; return; }
                 bool complete = false;
                 if (!topic.assembly.Accept(frame, topic.length, Ticks(kAssemblyTimeoutMs), complete)) return;
                 MarkOnline(frame.received_tick, false);
-                if (complete) PubPushMessage(topic.publisher, topic.assembly.bytes.data());
+                if (complete) PubPushMessageAt(topic.publisher, topic.assembly.bytes.data(), topic.assembly_start_tick);
                 return;
             }
         }
@@ -196,17 +205,20 @@ namespace
         for (size_t visit = 0; visit < txCount && budget != 0U; ++visit)
         {
             auto& topic = txTopics[nextTxTopic++ % txCount];
-            if (topic.pending && Expired(now, topic.pending_tick, kAssemblyTimeoutMs)) topic.pending = false;
+            const uint32_t maxAge = topic.max_age_ms != 0U ? topic.max_age_ms : kAssemblyTimeoutMs;
+            if (topic.pending && Expired(now, topic.pending_tick, maxAge)) topic.pending = false;
             if (!topic.pending)
             {
-                if (!SubGetMessage(topic.subscriber, topic.pending_value.data())) continue;
+                if (!SubGetMessageWithTick(topic.subscriber, topic.pending_value.data(), &topic.pending_tick)) continue;
+                if (Expired(osKernelGetTickCount(), topic.pending_tick, maxAge)) continue;
                 topic.pending = true;
-                topic.pending_tick = now;
                 topic.pending_offset = 0U;
                 topic.pending_sequence = topic.tx_sequence++;
             }
             while (topic.pending && budget != 0U && CanSend())
             {
+                if (Expired(osKernelGetTickCount(), topic.pending_tick, maxAge))
+                { topic.pending = false; break; }
                 wire::Frame frame{};
                 const uint8_t remaining = topic.length - topic.pending_offset;
                 const uint8_t count = fdMode ? topic.length : std::min(remaining, wire::kClassicChunk);
@@ -258,7 +270,7 @@ namespace
     }
 
     bool RegisterTopic(std::array<Topic, kTopicCapacity>& topics, size_t& used,
-                       uint8_t id, char* name, uint8_t length, bool transmit)
+                       uint8_t id, char* name, uint8_t length, bool transmit, uint32_t maxAgeMs)
     {
         if (taskHandle == nullptr || osKernelGetState() != osKernelReady ||
             id == 0 || name == nullptr || length == 0 || length > kMaxPayload || used >= topics.size())
@@ -269,6 +281,7 @@ namespace
         for (size_t i = 0; i < used; ++i) if (topics[i].id == id) return false;
         auto& topic = topics[used];
         topic.id = id; topic.length = length;
+        topic.max_age_ms = maxAgeMs;
         if (transmit) topic.subscriber = SubRegister(name, length);
         else topic.publisher = PubRegister(name, length);
         if (transmit ? topic.subscriber == nullptr : topic.publisher == nullptr) return false;
@@ -330,8 +343,8 @@ bool Start()
     return true;
 }
 
-bool RegisterTxTopic(uint8_t id, char* name, uint8_t length)
-{ return RegisterTopic(txTopics, txCount, id, name, length, true); }
-bool RegisterRxTopic(uint8_t id, char* name, uint8_t length)
-{ return RegisterTopic(rxTopics, rxCount, id, name, length, false); }
+bool RegisterTxTopic(uint8_t id, char* name, uint8_t length, uint32_t maxAgeMs)
+{ return RegisterTopic(txTopics, txCount, id, name, length, true, maxAgeMs); }
+bool RegisterRxTopic(uint8_t id, char* name, uint8_t length, uint32_t maxAgeMs)
+{ return RegisterTopic(rxTopics, rxCount, id, name, length, false, maxAgeMs); }
 }
