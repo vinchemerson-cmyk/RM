@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1210" viewBox="0 0 1400 1210">
+  <title>RM Infantry H723 双板软件架构（简化）</title>
+  <desc>两块板的主要任务、输入输出和板间 CAN 数据流。</desc>
+  <defs>
+    <marker id="arrowData" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#2F4F73"/>
+    </marker>
+    <marker id="arrowCan" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#2E7D32"/>
+    </marker>
+    <marker id="arrowSafety" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#C62828"/>
+    </marker>
+    <style>
+      .t { font-family: "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif; fill: #1F2937; }
+      .title { font-size: 30px; font-weight: 700; }
+      .subtitle { font-size: 15px; fill: #4B5563; }
+      .panel-title { font-size: 22px; font-weight: 700; }
+      .panel-sub { font-size: 13px; fill: #4B5563; }
+      .box-title { font-size: 18px; font-weight: 700; }
+      .box-sub { font-size: 14px; }
+      .small { font-size: 12px; fill: #4B5563; }
+      .label { font-size: 13px; fill: #374151; }
+      .box { stroke-width: 1.8; }
+      .board { stroke-width: 2; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="1210" fill="#FFFFFF"/>
+  <text x="50" y="44" class="t title">RM Infantry H723 双板软件架构</text>
+  <text x="50" y="72" class="t subtitle">云台板：稳枪 + 发射　·　底盘板：跟随 + 四轮运动</text>
+
+  <!-- ================= Gimbal ================= -->
+  <rect x="40" y="98" width="1320" height="425" rx="18" fill="#F7FAFF" stroke="#B9CDEB" class="board"/>
+  <text x="66" y="132" class="t panel-title">云台板</text>
+  <text x="66" y="154" class="t panel-sub">DT7 只在云台板；IMU 稳枪与底盘跟随状态都由这里产生</text>
+
+  <rect x="80" y="180" width="240" height="80" rx="12" fill="#F3F4F6" stroke="#8A8F98" class="box"/>
+  <text x="200" y="211" class="t box-title" text-anchor="middle">DT7 / DR16</text>
+  <text x="200" y="236" class="t box-sub" text-anchor="middle">UART5 遥控</text>
+
+  <rect x="80" y="285" width="240" height="80" rx="12" fill="#F3F4F6" stroke="#8A8F98" class="box"/>
+  <text x="200" y="316" class="t box-title" text-anchor="middle">BMI088</text>
+  <text x="200" y="341" class="t box-sub" text-anchor="middle">云台 IMU</text>
+
+  <rect x="80" y="390" width="240" height="80" rx="12" fill="#FFE8E8" stroke="#D9534F" class="box"/>
+  <text x="200" y="421" class="t box-title" text-anchor="middle">safety::Task</text>
+  <text x="200" y="446" class="t box-sub" text-anchor="middle">RC 在线 + 急停许可</text>
+
+  <rect x="400" y="170" width="340" height="120" rx="12" fill="#DCE9FF" stroke="#5B8DEF" class="box"/>
+  <text x="570" y="201" class="t box-title" text-anchor="middle">gimbal::Task</text>
+  <text x="570" y="226" class="t box-sub" text-anchor="middle">IMU 稳枪（yaw）</text>
+  <text x="570" y="248" class="t box-sub" text-anchor="middle">pitch / folding LQI</text>
+  <text x="570" y="270" class="t box-sub" text-anchor="middle">10 ms 发布板间状态</text>
+
+  <rect x="400" y="315" width="340" height="90" rx="12" fill="#DCE9FF" stroke="#5B8DEF" class="box"/>
+  <text x="570" y="346" class="t box-title" text-anchor="middle">shoot::Task</text>
+  <text x="570" y="371" class="t box-sub" text-anchor="middle">摩擦轮 + 拨弹</text>
+  <text x="570" y="391" class="t box-sub" text-anchor="middle">速度环 / 状态机</text>
+
+  <rect x="400" y="430" width="340" height="70" rx="12" fill="#E3F6E5" stroke="#4CAF50" class="box"/>
+  <text x="570" y="458" class="t box-title" text-anchor="middle">板间发送</text>
+  <text x="570" y="482" class="t box-sub" text-anchor="middle">速度命令 / 安全 / 云台偏角</text>
+
+  <rect x="850" y="170" width="430" height="120" rx="12" fill="#F3F4F6" stroke="#8A8F98" class="box"/>
+  <text x="1065" y="201" class="t box-title" text-anchor="middle">DM 云台电机</text>
+  <text x="1065" y="226" class="t box-sub" text-anchor="middle">yaw / pitch / folding</text>
+  <text x="1065" y="248" class="t box-sub" text-anchor="middle">FDCAN3 FD</text>
+  <text x="1065" y="270" class="t box-sub" text-anchor="middle">MIT 转矩</text>
+
+  <rect x="850" y="315" width="430" height="90" rx="12" fill="#F3F4F6" stroke="#8A8F98" class="box"/>
+  <text x="1065" y="346" class="t box-title" text-anchor="middle">发射电机</text>
+  <text x="1065" y="371" class="t box-sub" text-anchor="middle">M3508 ×2 + M2006</text>
+  <text x="1065" y="391" class="t box-sub" text-anchor="middle">FDCAN2 Classic</text>
+
+  <!-- Gimbal arrows -->
+  <path d="M320,220 L400,220" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <path d="M320,240 L360,240 L360,450 L320,450" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <text x="330" y="274" class="t label">RC</text>
+  <path d="M320,325 L400,300" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <path d="M320,430 L400,280" fill="none" stroke="#C62828" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrowSafety)"/>
+  <path d="M320,430 L400,360" fill="none" stroke="#C62828" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrowSafety)"/>
+  <text x="324" y="360" class="t label">许可</text>
+  <path d="M740,220 L850,220" fill="none" stroke="#2E7D32" stroke-width="3" marker-end="url(#arrowCan)"/>
+  <path d="M740,360 L850,360" fill="none" stroke="#2E7D32" stroke-width="3" marker-end="url(#arrowCan)"/>
+  <path d="M740,270 L760,270 L760,465 L740,465" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <text x="766" y="370" class="t label" transform="rotate(90 766 370)">10 ms</text>
+
+  <!-- ================= Link ================= -->
+  <rect x="40" y="540" width="1320" height="80" rx="14" fill="#F3FBF4" stroke="#A5D6A7" stroke-dasharray="8 6" class="board"/>
+  <text x="700" y="566" class="t box-title" text-anchor="middle">板间 CAN FD：云台 FDCAN1 ↔ 底盘 FDCAN2</text>
+  <rect x="250" y="578" width="180" height="28" rx="8" fill="#E3F6E5" stroke="#4CAF50"/>
+  <text x="340" y="597" class="t small" text-anchor="middle">速度命令</text>
+  <rect x="470" y="578" width="180" height="28" rx="8" fill="#E3F6E5" stroke="#4CAF50"/>
+  <text x="560" y="597" class="t small" text-anchor="middle">安全状态</text>
+  <rect x="690" y="578" width="240" height="28" rx="8" fill="#E3F6E5" stroke="#4CAF50"/>
+  <text x="810" y="597" class="t small" text-anchor="middle">云台偏角 / 角速度</text>
+  <rect x="970" y="578" width="180" height="28" rx="8" fill="#E3F6E5" stroke="#4CAF50"/>
+  <text x="1060" y="597" class="t small" text-anchor="middle">心跳</text>
+
+  <path d="M570,500 L570,540" fill="none" stroke="#2E7D32" stroke-width="3" marker-end="url(#arrowCan)"/>
+  <path d="M205,620 L205,720" fill="none" stroke="#2E7D32" stroke-width="3" marker-end="url(#arrowCan)"/>
+
+  <!-- ================= Chassis ================= -->
+  <rect x="40" y="635" width="1320" height="475" rx="18" fill="#F7FFF7" stroke="#BFE3BF" class="board"/>
+  <text x="66" y="669" class="t panel-title">底盘板</text>
+  <text x="66" y="691" class="t panel-sub">不接遥控器；只消费板间命令/安全/偏角，并驱动四轮</text>
+
+  <rect x="80" y="720" width="250" height="90" rx="12" fill="#E3F6E5" stroke="#4CAF50" class="box"/>
+  <text x="205" y="751" class="t box-title" text-anchor="middle">板间接收</text>
+  <text x="205" y="776" class="t box-sub" text-anchor="middle">命令 / 安全 / 偏角</text>
+  <text x="205" y="798" class="t small" text-anchor="middle">FDCAN2 FD</text>
+
+  <rect x="80" y="825" width="250" height="80" rx="12" fill="#F3F4F6" stroke="#8A8F98" class="box"/>
+  <text x="205" y="856" class="t box-title" text-anchor="middle">BMI088</text>
+  <text x="205" y="881" class="t box-sub" text-anchor="middle">底盘 IMU</text>
+
+  <rect x="80" y="930" width="250" height="60" rx="12" fill="#FFF8E1" stroke="#E0A800" class="box"/>
+  <text x="205" y="956" class="t box-title" text-anchor="middle">UART7 / USB</text>
+  <text x="205" y="978" class="t box-sub" text-anchor="middle">遥测</text>
+
+  <rect x="400" y="720" width="340" height="140" rx="12" fill="#DCE9FF" stroke="#5B8DEF" class="box"/>
+  <text x="570" y="751" class="t box-title" text-anchor="middle">chassis::Task</text>
+  <text x="570" y="776" class="t box-sub" text-anchor="middle">命令 / 安全 / 偏角超时</text>
+  <text x="570" y="798" class="t box-sub" text-anchor="middle">模式：NoFollow / FollowGimbal</text>
+  <text x="570" y="820" class="t box-sub" text-anchor="middle">Spin 逻辑已实现，无触发</text>
+  <text x="570" y="842" class="t small" text-anchor="middle">异常统一 StopWheels</text>
+
+  <rect x="400" y="900" width="340" height="80" rx="12" fill="#EFE7FF" stroke="#9B7BD4" class="box"/>
+  <text x="570" y="931" class="t box-title" text-anchor="middle">四轮运动学 + 速度 PI</text>
+  <text x="570" y="956" class="t box-sub" text-anchor="middle">逆解 · 斜坡 · 限幅</text>
+
+  <rect x="850" y="900" width="430" height="80" rx="12" fill="#F3F4F6" stroke="#8A8F98" class="box"/>
+  <text x="1065" y="931" class="t box-title" text-anchor="middle">4 × M3508</text>
+  <text x="1065" y="956" class="t box-sub" text-anchor="middle">FDCAN1 Classic</text>
+
+  <!-- Chassis arrows -->
+  <path d="M330,760 L400,760" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <path d="M330,865 L400,840" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <path d="M570,860 L570,900" fill="none" stroke="#2F4F73" stroke-width="2" marker-end="url(#arrowData)"/>
+  <path d="M740,940 L850,940" fill="none" stroke="#2E7D32" stroke-width="3" marker-end="url(#arrowCan)"/>
+  <text x="760" y="930" class="t label">CAN1</text>
+  <path d="M400,840 L330,930" fill="none" stroke="#8A6D3B" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowData)"/>
+
+  <text x="80" y="1160" class="t small">当前：FollowGimbal 已接入；Spin 无触发；UART7 云台只输出 aim pitch；IMU 与机械参数尚未实物标定。</text>
+  <text x="80" y="1184" class="t small">蓝：任务　紫：算法　绿：板间 / CAN　红：安全　灰：硬件</text>
+</svg>

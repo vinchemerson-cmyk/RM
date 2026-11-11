@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "imu/Bmi088Heater.h"
+
 namespace chassis
 {
 	/** @brief 底盘运动模式；写入 Command::mode，发送/接收两侧必须使用同一数值。 */
@@ -108,5 +110,26 @@ namespace gimbal
 	inline char                   kCommandTopicName[] = "chassis/command";
 	inline constexpr std::uint32_t kCommandTimeoutMs = 100U;
 
+}
+
+namespace feeder
+{
+	enum class Trigger : std::uint8_t
+	{
+		Stop =0,
+		Single,
+		Continuous,
+	};
+
+	struct Command
+	{
+		Trigger trigger{Trigger::Stop};
+	};
+
+	static_assert(sizeof(Command) == 1U);
+
+	inline constexpr std::uint8_t kCommandTopicId = 4U;
+	inline constexpr std::uint8_t kCommandTopicName[] = "chassis/command";
+	inline constexpr std::uint32_t kCommandTimeoutMs = 100U;
 }
 #endif //INFANTRY_H723_ROBOTCOMMAND_HPP

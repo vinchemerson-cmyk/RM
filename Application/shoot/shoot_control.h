@@ -33,8 +33,8 @@ namespace shoot
 		uint32_t wheel_ready_hold_ms{200U};         //就绪容忍时长
 
 		//拨弹与单发完成参数
-		float feeder_speed_dps{12960.0F};       // 36:1 减速后拨盘 60 RPM
-		float single_shot_angle_deg{2160.0F};   // 36:1，六槽拨盘一次 60 度
+		float feeder_speed_dps{12960.0F};       // 17:43 减速后拨盘 60 RPM
+		float single_shot_angle_deg{2160.0F};   // 17:43，八槽拨盘一次 90 度
 		float single_done_tolerance_deg{30.0F}; //单发完成允许的角度误差
 		float single_done_speed_dps{360.0F};    //单发完成允许的最大实际速度绝对值
 
@@ -64,7 +64,7 @@ namespace shoot
 		bool        wheels_ready{};                         //是否准备好摩擦轮
 		bool        feeder_enabled{};                       //是否使能拨弹盘
 		bool        feeder_position_mode{};                 //是否拨弹盘为位置模式
-		float       feeder_speed_dps{}, feeder_angle_deg{}; //摩擦轮速度位置
+		float       feeder_speed_dps{}, feeder_angle_deg{}; //拨弹盘速度位置
 		FeederState feeder_state{FeederState::Idle};        //拨弹盘状态
 	};
 

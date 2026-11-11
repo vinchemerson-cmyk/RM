@@ -15,7 +15,7 @@ namespace shoot
 	inline constexpr bool             kFeederReverse     = false;
 	inline constexpr bool             kRightReverse      = false;
 	inline constexpr bool             kLeftReverse       = true;
-	inline constexpr float            kFeederGearRatio   = 36.0F;//齿轮比
+	inline constexpr float            kFeederGearRatio   = 36.0F;//减速箱减速比
 	inline constexpr uint32_t         kFeederPocketCount = 8U;//拨弹盘槽数
 	inline constexpr ControlConfig    kControlConfig{
 		.enable_feeder             = kEnableFeeder,

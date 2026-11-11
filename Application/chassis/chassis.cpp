@@ -10,7 +10,6 @@
 #include "communication/interboard.h"
 #include "message_center/message_center.h"
 #include "RobotConfig.hpp"
-#include "dsp/fast_math_functions.h"
 #include "imu/ImuTask.h"
 
 namespace
@@ -208,17 +207,17 @@ namespace
 		DJI_Motor_s* motors[chassis::kWheelCount]{};
 		for (unsigned i = 0; i < chassis::kWheelCount; ++i) motors[i] = wheels[i].motor;
 
-		chassis::Command     lastCommand{};
-		chassis::SafetyState lastSafety{};
+		chassis::Command        lastCommand{};
+		chassis::SafetyState    lastSafety{};
 		chassis::YawFollowState lastFollow{};
-		SpinOscillator       spin{};
-		uint32_t             lastCommandTick = 0U;
-		uint32_t             lastSafetyTick  = 0U;
-		bool                 commandSeen     = false;
-		bool                 safetySeen      = false;
-		uint32_t             lastFollowTick{}, chassisImuEpoch{};
-		bool                 followSeen{};
-		chassis::Mode        previousMode = chassis::Mode::Disabled;
+		SpinOscillator          spin{};
+		uint32_t                lastCommandTick = 0U;
+		uint32_t                lastSafetyTick  = 0U;
+		bool                    commandSeen     = false;
+		bool                    safetySeen      = false;
+		uint32_t                lastFollowTick{}, chassisImuEpoch{};
+		bool                    followSeen{};
+		chassis::Mode           previousMode = chassis::Mode::Disabled;
 
 		for (;;)
 		{
