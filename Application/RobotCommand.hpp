@@ -116,7 +116,7 @@ namespace feeder
 {
 	enum class Trigger : std::uint8_t
 	{
-		Stop =0,
+		Stop = 0,
 		Single,
 		Continuous,
 	};
@@ -129,7 +129,7 @@ namespace feeder
 	static_assert(sizeof(Command) == 1U);
 
 	inline constexpr std::uint8_t kCommandTopicId = 4U;
-	inline constexpr std::uint8_t kCommandTopicName[] = "chassis/command";
+	inline char kCommandTopicName[] = "feeder/command";
 	inline constexpr std::uint32_t kCommandTimeoutMs = 100U;
 }
 #endif //INFANTRY_H723_ROBOTCOMMAND_HPP

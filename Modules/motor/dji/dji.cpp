@@ -214,6 +214,7 @@ namespace
 	 * @brief 按闭环设置计算单个电机的 16 位输出.
 	 * @return 已限幅并应用方向标志的输出值.
 	 * @note 闭环组合非法时返回 0；测试模式使用最近一次反馈，不判定掉线。
+	 * todo:看这个函数里有关前馈
 	 */
 	float ComputeOutput(DJI_Motor_s& motor, const Motor_Feedback_s& feedback, const float dt_s)
 	{
@@ -233,7 +234,7 @@ namespace
 		const float current_feedforward =
 			setting.feedforward_flag & CURRENT_FEEDFORWARD ? *controller.current_feedforward_ptr : 0.0F;
 
-		float output = 0.0F;
+		float output;
 		switch (setting.close_loop_type)
 		{
 			case OPEN_LOOP:
@@ -255,11 +256,9 @@ namespace
 			case ALL_THERE_LOOP:
 				{
 					controller.pid_ref    = setting.angle;
-					const float speed_ref =
-						controller.angle_PID.Update(setting.angle, angle_feedback, dt_s);
-					output = controller.speed_PID.Update(speed_ref + speed_feedforward,
-														 speed_feedback, dt_s) +
-							 current_feedforward + setting.current;
+					const float speed_ref = controller.angle_PID.Update(setting.angle, angle_feedback, dt_s);
+			                    output    = controller.speed_PID.Update(speed_ref + speed_feedforward,
+														 speed_feedback, dt_s) + current_feedforward + setting.current;
 					break;
 				}
 

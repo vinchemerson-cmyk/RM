@@ -11,10 +11,25 @@
 #include "../../Modules/algorithm/PID/pid.h"
 #include "motor/dji/dji.h"
 #include "rc/rc.h"
+#include "feeder_control.h"
 
 // 底盘电机所在的物理CAN控制器，不是某个电调的ID；总线中若存在同指令分组的其他电机，
 // 必须统一发送，不能让多个任务分别打包同一帧并互相覆盖其他电机的槽位。
 inline FDCAN_HandleTypeDef* const kChassisCanHandle = &hfdcan1;
+inline FDCAN_HandleTypeDef* const kFeederCanHandle = &hfdcan1;
+inline constexpr uint32_t         kFeederFeedbackId = 0x205U;
+inline constexpr bool             kFeederReverse = false;
+inline constexpr feeder::Config   kFeederControlConfig{};
+inline constexpr PID_Init_Config_s kFeederSpeedPid{
+	.kp = 20.0F, .ki = 5.0F, .kd = 0.0F,
+	.output_min = -8000.0F, .output_max = 8000.0F,
+	.integral_min = -3000.0F, .integral_max = 3000.0F,
+};
+inline constexpr PID_Init_Config_s kFeederAnglePid{
+	.kp = 0.2F, .ki = 0.5F, .kd = 0.0F,
+	.output_min = -kFeederControlConfig.speed_dps, .output_max = kFeederControlConfig.speed_dps,
+	.integral_min = 100.0F, .integral_max = 100.0F,
+};
 
 // 原设计为实物参数确认开关；当前chassis.cpp把校验入口注释了，因此此值暂不参与运行拦截。
 // 它与电机enabled不同：硬件确认是配置条件，enabled是某个控制周期的软件输出状态。

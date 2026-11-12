@@ -40,6 +40,7 @@
 #include "message_center/message_center.h"
 #include "motor/target.h"
 #include "motor/dm/dmmotor.h"
+#include "shoot/shoot.h"
 
 namespace
 {
@@ -47,6 +48,7 @@ namespace
 
 	Publisher_t* chassisCommandPublisher = nullptr;
 	Publisher_t* chassisSafetyPublisher  = nullptr;
+	Publisher_t* feederCommandPublisher = nullptr;
 	Publisher_t* yawFollowPublisher = nullptr;
 	uint16_t     chassisCommandSequence  = 0U;
 	uint16_t     chassisSafetySequence   = 0U;
@@ -160,7 +162,7 @@ namespace
 		const int                rx_init_flag = motor.rx_init_flag;
 		taskEXIT_CRITICAL();
 
-		AxisFeedback feedback{};
+		AxisFeedback feedback;
 		// MIT 位置量程的 25 rad 跨界不是 2π 整数圈，先由驱动还原连续位置再求单圈角。
 		// raw_angle 还原到电机物理方向；连续角和速度已在 DM 驱动中完成方向处理。
 		const float  physical_position = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE
@@ -637,6 +639,19 @@ namespace
 			state.sequence = ++chassisSafetySequence;
 			(void)PubPushMessageAt(chassisSafetyPublisher, &state, now);
 		}
+		if (feederCommandPublisher != nullptr)
+		{
+			feeder::Command feederCommand;
+			const bool feederAllowed = outputAllowed &&
+				(remote.switch_left == rc::Left_Switch_e::UP) && shoot::WheelsReady();
+			if (feederAllowed && remote.switch_right == rc::Right_Switch_e::MIDDLE)
+				feederCommand.trigger = feeder::Trigger::Single;
+			else if (feederAllowed && remote.switch_right == rc::Right_Switch_e::DOWN)
+				feederCommand.trigger = feeder::Trigger::Continuous;
+			else
+				feederCommand.trigger = feeder::Trigger::Stop;
+			(void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);
+		}
 		if (yawFollowPublisher != nullptr)
 		{
 			chassis::YawFollowState state{};
@@ -909,7 +924,15 @@ void gimbal::Init()
 		if (followTopic) yawFollowPublisher = PubRegister(chassis::kYawFollowTopicName, sizeof(chassis::YawFollowState));
 		else LOGERROR("[gimbal] yaw follow TX topic registration failed");
 
-		if (chassisCommandPublisher == nullptr || chassisSafetyPublisher == nullptr || yawFollowPublisher == nullptr)
+		const bool feederTopic = interboard::RegisterTxTopic(feeder::kCommandTopicId,
+			feeder::kCommandTopicName, sizeof(feeder::Command));
+		if (feederTopic)
+			feederCommandPublisher = PubRegister(feeder::kCommandTopicName, sizeof(feeder::Command));
+		else
+			LOGERROR("[gimbal] feeder command TX topic registration failed");
+
+		if (chassisCommandPublisher == nullptr || chassisSafetyPublisher == nullptr ||
+			yawFollowPublisher == nullptr || feederCommandPublisher == nullptr)
 			LOGERROR("[gimbal] chassis publishers registration incomplete");
 	}
 
