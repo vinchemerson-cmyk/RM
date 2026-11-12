@@ -89,8 +89,8 @@ ID 不同应改 `../gimbal/GimbalConfig.hpp` 的 `kPitchMotorFeedbackId` 和 `Sh
 2. 确认 RTT 启动日志显示 LQI ready 后（当前 Manual
    不需要模型），左拨杆保持DOWN，右拨杆改UP解除急停。右摇杆上下推动pitch位置目标、左右推动yaw位置目标；两轴松杆保持位置。先小幅试拨，出现震颤或方向异常立即双DOWN，不要依赖松杆停止输出。
 3. 左拨杆UP，两轮共同爬升至转子1000RPM（用户当前配置1000RPM/s）；左拨杆MIDDLE或DOWN两轮同时关闭。
-4. 右拨杆保持 UP 即可测试摩擦轮；拨弹电机当前已注册（`kEnableFeeder=true`），具体触发以 `shoot_control.h` 为准。
-5. 双拨杆 DOWN 急停全部输出。遥控超过 100ms 无合法帧也立即禁止输出，恢复后重新执行解锁。
+4. 左拨杆保持 UP 且两轮达到就绪后，右拨杆 MIDDLE 发布 `feeder::Trigger::Single`，右拨杆 DOWN 发布 `feeder::Trigger::Continuous`；右拨杆 UP 或摩擦轮未就绪时发布 `Stop`。拨弹电机由底盘板执行。
+5. 双拨杆 DOWN 急停全部输出。遥控超过 1000ms 无合法帧也立即禁止输出，恢复后重新执行解锁。
 
 ## 测试模式边界
 
@@ -99,7 +99,7 @@ ID 不同应改 `../gimbal/GimbalConfig.hpp` 的 `kPitchMotorFeedbackId` 和 `Sh
 - 遥控失联、解锁、双DOWN急停、限幅、非法数值/异常周期检查仍保留。pitch位置模式进入端点保护区后临时用速度环单向向内退回；yaw为连续位置保持。
 - 移除反馈超时重锚后，反馈中断期间转过半圈以上可能使累计角度失真，不适合直接验证单发位置精度。
 - 摩擦轮关闭后发送零电流，不执行受控减速。两轴当前用手填 K；切到 BootSolve 后求解失败不会自动回退到手填 K 或 PID。尚未进行板上整定。
-- yaw已启用；拨弹当前 `kEnableFeeder=true`，拨弹 `0x201`、左轮 `0x203`、右轮 `0x202`，ID 已不冲突。首次上板仍需确认拨弹方向、槽数与堵转保护。
+- yaw已启用；云台板只控制双摩擦轮。拨弹 Trigger 通过 `feeder/command` 转发到底盘板，由底盘板执行 `0x205` 反馈、`0x1FF` 控制和堵转反转。
 
 ## yaw 固定电流隔离测试（默认关闭）
 

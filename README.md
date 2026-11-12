@@ -36,7 +36,7 @@
 | UART7 | ✅ 已启用 | 云台板 aim pitch 轴八通道；底盘板四轮 12 通道；10ms 周期 |
 | 遥控 | ✅ 已启用 | DBUS；掉线判定 1000ms |
 | 安全 | 🔶 跨板 | 云台板产生 SafetyState；底盘板不运行本地安全任务，100ms 超时停机 |
-| 发射 | 🔶 摩擦轮 | 拨弹 0x201、右轮 0x202、左轮 0x203；ID 已不重复，方向/PID 待实测 |
+| 发射 | 🔶 摩擦轮 + 底盘拨弹 | 云台板发布 Trigger；底盘板使用拨弹 `0x205` 反馈和 `0x1FF` 控制 |
 | DJI 驱动 | ✅ 已实现 | M3508/M2006；GM6020 已移除 |
 | PID / LQI | ✅ 已实现 | 条件积分抗饱和；云台 LQI 手填增益 |
 | IMU / USB / RTT | ✅ 已实现 | BMI088、USB CDC、RTT；IMU 加热尚未接入整车 |
@@ -79,7 +79,7 @@ openocd -f stm32h7_daplink.cfg -c "program build/Debug-Gimbal/infantry_H723.elf 
 - 首次上电前核对 `Application/RobotConfig.hpp`: 板卡角色 (`INFANTRY_BOARD_GIMBAL`) 与 FDCAN 分配; 云台参数核对清单见
   `Application/gimbal/GimbalConfig.hpp` 的注释。
 -
-当前双板状态：云台板 FDCAN3 控制 DM yaw/aim pitch/folding pitch，FDCAN1 为板间链路，FDCAN2 接双摩擦轮；云台板每 10ms 发布 `chassis/command` 与 `chassis/safety`。底盘板 FDCAN1 控制四轮 M3508，FDCAN2 接收板间命令/安全状态，100ms 超时即停机。云台板 UART7 当前输出 aim pitch 单轴八通道；底盘板 UART7 输出四轮十二通道。
+当前双板状态：云台板 FDCAN3 控制 DM yaw/aim pitch/folding pitch，FDCAN1 为板间链路，FDCAN2 接双摩擦轮；云台板每 10ms 发布 `chassis/command`、`chassis/safety` 和 1 字节 `feeder/command`。底盘板 FDCAN1 控制四轮 M3508 与拨弹 M2006，FDCAN2 接收板间命令/安全状态，100ms 超时即停机。云台板 UART7 当前输出 aim pitch 单轴八通道；底盘板 UART7 输出四轮十二通道。
 
 已知风险：折叠 pitch 已启用（反馈 `0x207`），但零点、方向与 0..29° 限位尚未实车核对；UART7 的第二个 yaw provider 调用不会创建任务。上板前先确认折叠限位与 UART7 需求。操作见 [测试说明](Application/shoot/README.md)。
 

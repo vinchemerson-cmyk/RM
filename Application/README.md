@@ -26,7 +26,7 @@ Core/Src/main.c        外设初始化 (CubeMX 生成)
 | `RobotConfig.hpp`       | 板卡角色、FDCAN 分配、模块启停开关 (编译期) | 已实现                             |
 | `gimbal/`               | 云台控制及编码器快照                        | 两轴 LQI，当前手填 K，可选上电求解 |
 | `chassis/`              | 四轮 M3508 控制与板间命令/安全状态消费      | 已实现，硬件参数待实测             |
-| `shoot/`                | 摩擦轮 + 拨弹盘                             | 拨弹 0x201、右 0x202、左 0x203     |
+| `shoot/`                | 云台板双摩擦轮                             | 右轮 0x202、左轮 0x203             |
 
 ## RobotConfig.hpp — 编译期配置
 
@@ -39,13 +39,13 @@ Core/Src/main.c        外设初始化 (CubeMX 生成)
 | 板卡 | 控制器 | 用途 | 配置位置 |
 |---|---|---|---|
 | 云台板 | FDCAN1 | FD，板间链路 | `board_can_config.h` / `interboard.cpp` |
-| 云台板 | FDCAN2 | Classic，双摩擦轮/拨弹盘 | `ShootConfig.hpp` |
+| 云台板 | FDCAN2 | Classic，双摩擦轮 | `ShootConfig.hpp` |
 | 云台板 | FDCAN3 | FD，yaw/aim pitch DM | `GimbalConfig.hpp` |
-| 底盘板 | FDCAN1 | Classic，四轮 M3508 | `ChassisConfig.h` |
+| 底盘板 | FDCAN1 | Classic，四轮 M3508 + 拨弹 M2006（ID5） | `ChassisConfig.h` |
 | 底盘板 | FDCAN2 | FD，板间链路 | `board_can_config.h` / `interboard.cpp` |
 | 底盘板 | FDCAN3 | Classic，空闲 | — |
 
-`ENABLE_INTERBOARD=true` 两板都启动板间任务。云台板注册 TX 主题 `chassis/command`（10B）与 `chassis/safety`（4B）；底盘板注册对应 RX 主题并在 100ms 超时后停机。
+`ENABLE_INTERBOARD=true` 两板都启动板间任务。云台板注册 TX 主题 `chassis/command`（10B）、`chassis/safety`（4B）和 `feeder/command`（1B）；底盘板注册对应 RX 主题并在 100ms 超时后停机。云台板只发送 `feeder::Trigger`，底盘板本地读取拨弹反馈并执行状态机和闭环控制。
 `ENABLE_ENCODER_UART7=true`：云台板输出 aim pitch 轴八通道（yaw 的第二次 provider 调用不生效），底盘板输出四轮十二通道。RC 掉线判定为 1000ms。
 
 ## gimbal — 云台控制 (已实现)
@@ -192,7 +192,7 @@ pitch零位893、当前代码配置上顶点120、下顶点1490；位置目标�
 
 操作、硬件默认值及堵转处理见 [shoot/README.md](shoot/README.md)。已实现摩擦轮、单发、连发及有限堵转反转，裁判热量管理尚未接入。
 
-注意：拨弹盘 `0x201`、右摩擦轮 `0x202`、左摩擦轮 `0x203`，ID 已不重复，`kEnableFeeder=true` 可以注册。首次上板仍需核对拨弹方向、槽数和堵转保护。
+注意：拨弹 Trigger 通过 `feeder/command` 发送到底盘板；底盘板使用拨弹反馈 `0x205`/控制帧 `0x1FF`，避免与四个底盘轮 `0x201..0x204` 冲突。
 
 ## 约定
 

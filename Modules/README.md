@@ -10,7 +10,7 @@ Modules 层是"能力"层: 提供与应用无关的驱动、算法和服务, 不
 | 任务名            | 优先级      | 周期/阻塞点              | 栈   | 源文件                                          | 说明                                                              |
 |-------------------|-------------|--------------------------|------|-------------------------------------------------|-------------------------------------------------------------------|
 | GimbalTask        | High        | 1ms                      | 2048 | `Application/gimbal/gimbal.cpp`                 | 云台两轴控制 (属应用层, 列此备查)                                 |
-| ShootTask         | High        | 1ms                      | 3072 | `Application/shoot/shoot.cpp`                   | 摩擦轮与拨弹，合并一帧 0x200                                      |
+| ShootTask         | High        | 1ms                      | 3072 | `Application/shoot/shoot.cpp`                   | 云台板双摩擦轮，合并一帧 0x200                                  |
 | SafetyTask        | AboveNormal | 1ms                      | 1024 | `Modules/safety/safety.cpp`                     | 急停判定 + 掉线监控                                               |
 | RCTask            | AboveNormal | 1ms 轮询                 | 2048 | `Modules/rc/rc.cpp`                             | 仅做超时判定, 解析在 UART 中断内                                  |
 | InterboardTask    | AboveNormal | 2ms 轮询                 | 2048 | `Modules/communication/interboard.cpp`          | 双板帧处理、心跳、话题转发                                        |

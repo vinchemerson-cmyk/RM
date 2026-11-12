@@ -26,6 +26,8 @@
 | `52d4727` `feat(gimbal)` | 启用折叠 pitch，统一轴/云台快照类型 |
 | `cc3b0a6` `fix(shoot)` | 左摩擦轮反馈 ID `0x201` → `0x203` |
 | `b02cb79` `chore` | 整理注释与缩进 |
+| `3661194`..`31751c1` `chore` | checkpoint 工作区、板间协议、IMU yaw follow 前的状态 |
+| `c1d9fb2` `feat(feeder)` | 拨弹盘迁移到底盘板闭环，云台只发 1 字节 Trigger |
 
 ## 2. 与最初方案的偏差
 
@@ -40,7 +42,7 @@
 | UART7 云台源 | 方案建议 yaw，实际曾用 aim/folding | 当前用 **aim pitch** 轴八通道；yaw 的第二个 provider 调用不生效 |
 | 折叠 pitch | 方案未启用 | 已启用，反馈 `0x207`；零点/方向/0..29° 限位待实测 |
 | `kWheelMaxSpeedDps` | 建议 0 占位并校验 | 已由真实配置取代：`kChassisHardwareConfirmed=true`，轮速上限 50 °/s |
-| 拨弹盘 | 建议关闭 | 已修正：左摩擦轮 `0x203`，拨弹盘 `0x201`，`kEnableFeeder=true` 可注册 |
+| 拨弹盘 | 建议关闭 | 已迁到底盘板：云台发布 `feeder/command` Trigger，底盘 M2006 用 `0x205` 反馈、`0x1FF` 控制并在本地闭环 |
 | 板间 TX 保留槽 | 2 | 4 |
 | RC 掉线 | 100ms | 1000ms |
 | 云台 CAN | FDCAN1 | FDCAN3 |
@@ -67,7 +69,8 @@
 - `chassis::SafetyState`：4 字节；
 - command topic `1` / name `chassis/command` / timeout 100ms；
 - safety topic `2` / name `chassis/safety` / timeout 100ms；
-- safety flags：OutputEnabled / RcOnline / EStopped / BothDown / RunRequested。
+- safety flags：OutputEnabled / RcOnline / EStopped / BothDown / RunRequested；
+- `feeder::Command`：1 字节 `Trigger`（Stop/Single/Continuous），topic 4 / `feeder/command` / timeout 100ms。
 
 ### 3.3 云台板发布
 
@@ -76,18 +79,20 @@
 - `GimbalTask` 每 10 个 tick 发布一次命令和安全状态；
 - 命令由 RC 归一化、去死区、按 `kChassisMotionLimits` 缩放后量化；
 - `SelectChassisMode()` 当前只返回 `NoFollow`；Spin/FollowGimbal/Direct 的条件仍为注释；
-- `gimbal::Init()` 注册 TX 主题并保存 publisher；
+- 摩擦轮就绪（`shoot::WheelsReady()`）且左拨杆 UP 时，右拨杆 MIDDLE/DOWN 发布 `feeder::Trigger::Single/Continuous`，否则 Stop；
+- `gimbal::Init()` 注册 chassis command、safety、yaw follow、feeder 四类 TX 主题并保存 publisher；
 - 发布只在 `interboard::Start()` 成功后可用。
 
 ### 3.4 底盘板消费
 
 `Application/chassis/chassis.cpp`：
 
-- `Init()` 注册 command/safety 两个 RX 主题并保存 subscriber；
+- `Init()` 注册 command/safety/feeder 三个 RX 主题并保存 subscriber；
 - `Task()` 取最新命令/安全状态，检查 100ms 新鲜度；
 - 安全许可 = `(flags & (OutputEnabled|RcOnline|RunRequested)) == 全部` 且 `(flags & (EStopped|BothDown)) == 0`；
 - `ModeTargets()`：Disabled 停机；NoFollow/Direct 直通；Spin 使用 6±3 °/s 正弦；FollowGimbal 未实现；
 - 任一条件失败 → `StopWheels()`；四轮反馈未就绪同样停机；
+- `feeder::Controller` 在底盘本地执行单发/连发/堵转反转，控制 M2006（反馈 `0x205`，控制帧 `0x1FF`）；Trigger 超时即停止；
 - 不再包含 `rc/rc.h` 或 `safety/safety.h`。
 
 ### 3.5 配置
@@ -101,7 +106,9 @@
   - CAN3；aim pitch `0x205`，yaw `0x206`；
   - folding pitch master 3 / feedback `0x207`，`kEnableFoldingPitch=true`；限位 0..29°，方向/零点待实测。
 - `Application/shoot/ShootConfig.hpp`
-  - 拨弹盘 `0x201`、右摩擦轮 `0x202`、左摩擦轮 `0x203`，ID 不再重复；`kEnableFeeder=true`。
+  - 仅双摩擦轮：右 `0x202`、左 `0x203`；拨弹已移出 shoot。
+- `Application/chassis/ChassisConfig.h`
+  - 拨弹 M2006：`kFeederCanHandle=&hfdcan1`、反馈 `0x205`、`kFeederControlConfig`、速度/角度 PID。
 - `Modules/motor/dm/dmmotor.cpp`
   - 位置解包每帧更新 `feedback.position` 与 `total_position`，修复漏更新。
 - `Modules/rc/rc.h`：`OFFLINE_TIMEOUT_MS=1000`。
@@ -136,6 +143,7 @@ cmake --build build/Debug-Chassis --parallel
 | 折叠 pitch 快照未发布；UART7 第二个 provider 无效 | 折叠/yaw 不打印，UART7 只输出 aim pitch | 多轴诊断需扩展任务或轮询切换 |
 | `FollowGimbal` 未实现 | mode=2 时底盘停机 | 补充云台 yaw 反馈/目标 |
 | 安全状态只来自云台板 | 链路/云台任务中断 → 底盘 100ms 后停机 | 当前失效安全策略；需要本地降级时另行设计 |
+| 拨弹只下发 1 字节 Trigger | 云台无法确认底盘是否卡弹/单发完成 | 需要状态回传时新增 topic 或本地日志 |
 | 底盘轮速/方向/PI 未实测 | 可能反向、振荡或限幅不足 | 按 `ChassisConfig.h` 上板逐项核对 |
 
 ## 6. 后续优先级
@@ -145,3 +153,4 @@ cmake --build build/Debug-Chassis --parallel
 3. 实现 `FollowGimbal`（需要云台 yaw 角度/目标进入命令）。
 4. 上板核对底盘四轮方向、减速比、轮速 PI 与 Spin 参数。
 5. 评估安全状态是否需要在底盘板保留本地降级路径。
+6. 上板核对拨弹 `0x205`/`0x1FF`、方向、槽数与堵转反转。
