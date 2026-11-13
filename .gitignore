@@ -24,3 +24,8 @@
 *.bak
 *.tmp
 *~
+/.idea/codeStyles/codeStyleConfig.xml
+/.idea/codeStyles/Project.xml
+/.idea/claudeCodeTabState.xml
+/.idea/editor.xml
+/.idea/material_theme_project_new.xml
