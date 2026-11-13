@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 6,
   "configurePresets": [
     {
       "name": "default",
@@ -45,19 +45,28 @@
   ],
   "buildPresets": [
     {
+      "name": "default-build",
+      "hidden": true,
+      "jobs": 30
+    },
+    {
       "name": "Debug-Gimbal",
+      "inherits": "default-build",
       "configurePreset": "Debug-Gimbal"
     },
     {
       "name": "Release-Gimbal",
+      "inherits": "default-build",
       "configurePreset": "Release-Gimbal"
     },
     {
       "name": "Debug-Chassis",
+      "inherits": "default-build",
       "configurePreset": "Debug-Chassis"
     },
     {
       "name": "Release-Chassis",
+      "inherits": "default-build",
       "configurePreset": "Release-Chassis"
     }
   ]
