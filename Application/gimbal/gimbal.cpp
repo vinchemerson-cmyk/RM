@@ -44,899 +44,930 @@
 
 namespace
 {
-	osThreadId_t taskHandle = nullptr;
+    osThreadId_t taskHandle = nullptr;
 
-	Publisher_t* chassisCommandPublisher = nullptr;
-	Publisher_t* chassisSafetyPublisher  = nullptr;
-	Publisher_t* feederCommandPublisher = nullptr;
-	Publisher_t* yawFollowPublisher = nullptr;
-	uint16_t     chassisCommandSequence  = 0U;
-	uint16_t     chassisSafetySequence   = 0U;
-	uint16_t     yawFollowSequence = 0U;
-	uint32_t     lastChassisPublishTick  = 0U;
+    Publisher_t* chassisCommandPublisher = nullptr;
+    Publisher_t* chassisSafetyPublisher  = nullptr;
+    Publisher_t* feederCommandPublisher  = nullptr;
+    Publisher_t* yawFollowPublisher      = nullptr;
+    uint16_t     chassisCommandSequence  = 0U;
+    uint16_t     chassisSafetySequence   = 0U;
+    uint16_t     yawFollowSequence       = 0U;
+    uint32_t     lastChassisPublishTick  = 0U;
 
-	/** @brief 与底盘原有摇杆映射一致的连续死区。 */
-	float CommandDeadband(float stick)
-	{
-		if (std::fabs(stick) <= kChassisStickDeadband) return 0.0F;
-		return std::copysign((std::fabs(stick) - kChassisStickDeadband) /
-							 (1.0F - kChassisStickDeadband), stick);
-	}
+    /** @brief 与底盘原有摇杆映射一致的连续死区。 */
+    float CommandDeadband(float stick)
+    {
+        if (std::fabs(stick) <= kChassisStickDeadband)
+            return 0.0F;
+        return std::copysign((std::fabs(stick) - kChassisStickDeadband) /
+                             (1.0F - kChassisStickDeadband), stick);
+    }
 
-	/** @brief 物理量转 16 位定点，饱和而不是回绕。 */
-	std::int16_t QuantizeCommand(float value, float scale)
-	{
-		const long scaled = std::lround(static_cast<double>(value) * scale);
-		return static_cast<std::int16_t>(std::clamp(scaled, -32768L, 32767L));
-	}
+    /** @brief 物理量转 16 位定点，饱和而不是回绕。 */
+    std::int16_t QuantizeCommand(float value, float scale)
+    {
+        const long scaled = std::lround(static_cast<double>(value) * scale);
+        return static_cast<std::int16_t>(std::clamp(scaled, -32768L, 32767L));
+    }
 
-	DMMotorInstance* yawMotor          = nullptr;
-	DMMotorInstance* aimpitchMotor     = nullptr;
-	DMMotorInstance* foldingpitchMotor = nullptr;
+    DMMotorInstance* yawMotor          = nullptr;
+    DMMotorInstance* aimpitchMotor     = nullptr;
+    DMMotorInstance* foldingpitchMotor = nullptr;
 
-	//单轴反馈数据结构体
-	struct AxisFeedback
-	{
-		uint16_t raw_angle{};         //原始角度值
-		float    total_angle_deg{};   //总角度
-		float    speed_dps{};         //速度
-		float    torque_nm{};         //扭矩
-		uint32_t angle_epoch{};       //角度版本
-		uint32_t last_update_tick{};  //上次更新时刻
-		bool     angle_initialized{}; //角度初始化标志
-		uint8_t  state{};
-	};
+    //单轴反馈数据结构体
+    struct AxisFeedback
+    {
+        uint16_t raw_angle{};         //原始角度值
+        float    total_angle_deg{};   //总角度
+        float    speed_dps{};         //速度
+        float    torque_nm{};         //扭矩
+        uint32_t angle_epoch{};       //角度版本
+        uint32_t last_update_tick{};  //上次更新时刻
+        bool     angle_initialized{}; //角度初始化标志
+        uint8_t  state{};
+    };
 
-	/** @brief 角度目标在失联或重新使能时会同步到当前反馈。 */
-	MotorAngleTarget          yawTarget{};                    //yaw的目标
-	gimbal::InertialYawTarget inertialYawTarget{};
-	imu::AttitudeSample       yawControlAttitude{};
-	uint32_t                  yawImuEpoch{};
-	bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
-	MotorAngleTarget          aim_pitchTarget{};              //aimpitch的目标
-	MotorAngleTarget          folding_pitchTarget{};          //foldingpitch的目标
+    /** @brief 角度目标在失联或重新使能时会同步到当前反馈。 */
+    MotorAngleTarget          yawTarget{}; //yaw的目标
+    gimbal::InertialYawTarget inertialYawTarget{};
+    imu::AttitudeSample       yawControlAttitude{};
+    uint32_t                  yawImuEpoch{};
+    bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
+    MotorAngleTarget          aim_pitchTarget{};     //aimpitch的目标
+    MotorAngleTarget          folding_pitchTarget{}; //foldingpitch的目标
 
-	LQIController             yawLqi{};                       //yaw的lqi
-	LQIController             aim_pitchLqi{};                 //aimpitch的lqi
-	LQIController             folding_pitchLqi{};             //foldingpitch的lqi
+    LQIController yawLqi{};           //yaw的lqi
+    LQIController aim_pitchLqi{};     //aimpitch的lqi
+    LQIController folding_pitchLqi{}; //foldingpitch的lqi
 
-	LADRCInstance             yawLadrc{};//yaw的ladrc
-	LADRCInstance             aim_pitchLadrc{};//小pitch的ladrc
-	LADRCInstance             folding_pitchLadrc{};//note:暂缓
-	
-	AxisFeedback              yawControlFeedback{};           //yaw的控制反馈
-	AxisFeedback              aimControlFeedback{};				//aimpitch的控制反馈
-	AxisFeedback              foldingControlFeedback{};			//foldingpitch的控制反馈
-	float                     yawControlTargetSpeedDps{};     //位置模式下为摇杆给定的目标角度变化率，仅诊断。
-	float                     aimControlTargetSpeedDps{};
-	float						foldingControlTargetSpeedDps{};
-	serialTasks::AxisSnapshot yawControlSnapshot{};           //yaw控制快照
-	serialTasks::AxisSnapshot aim_pitchControlSnapshot{};     //aimpitch控制快照
-	serialTasks::AxisSnapshot folding_pitchControlSnapshot{}; //foldingpitch控制快照
-	bool                      yawPulseArmed     = false;      //yaw测试脉冲就绪标志
-	bool                      yawPulseActive    = false;
-	uint32_t                  yawPulseStartTick = 0U;
-	float                     yawPulseDirection = 0.0F;
-	gimbal::yawonetest        remoteCommandTest{};
-	static_assert(!kYawRemoteCommandTestEnabled || !kYawFixedTorqueTestEnabled,
-				  "Remote command test and fixed torque test are mutually exclusive");
+    [[maybe_unused]] LADRCInstance yawLadrc{};           //yaw的ladrc
+    [[maybe_unused]] LADRCInstance aim_pitchLadrc{};     //小pitch的ladrc
+    [[maybe_unused]] LADRCInstance folding_pitchLadrc{}; //note:暂缓
 
-	constexpr osThreadAttr_t taskAttrs = {
-		.name       = "GimbalTask",
-		.stack_size = 2048U,
-		.priority   = osPriorityHigh,
-	};
+    AxisFeedback              yawControlFeedback{};       //yaw的控制反馈
+    AxisFeedback              aimControlFeedback{};       //aimpitch的控制反馈
+    AxisFeedback              foldingControlFeedback{};   //foldingpitch的控制反馈
+    float                     yawControlTargetSpeedDps{}; //位置模式下为摇杆给定的目标角度变化率，仅诊断。
+    float                     aimControlTargetSpeedDps{};
+    float                     foldingControlTargetSpeedDps{};
+    serialTasks::AxisSnapshot yawControlSnapshot{};           //yaw控制快照
+    serialTasks::AxisSnapshot aim_pitchControlSnapshot{};     //aimpitch控制快照
+    serialTasks::AxisSnapshot folding_pitchControlSnapshot{}; //foldingpitch控制快照
+    bool                      yawPulseArmed     = false;      //yaw测试脉冲就绪标志
+    bool                      yawPulseActive    = false;
+    uint32_t                  yawPulseStartTick = 0U;
+    float                     yawPulseDirection = 0.0F;
+    gimbal::yawonetest        remoteCommandTest{};
+    static_assert(!kYawRemoteCommandTestEnabled || !kYawFixedTorqueTestEnabled,
+    "Remote command test and fixed torque test are mutually exclusive");
 
-	/**
-	 * @brief 构造一个 DM 电机的纯转矩 MIT 初始化配置。
-	 * @param motor_type
-	 * @param master_id MIT 命令 ID，同时也用于核对反馈帧中的电机 ID。
-	 * @param feedback_id 电机反馈帧的 CAN ID。
-	 * @param reverse
-	 * @note protocol_limits 必须与达妙调试助手中的实际量程一致，由 LimitsFor() 按型号给出。
-	 * @note 纯转矩模式下 Kp=Kd=0，电机只用 T_ff；但量程仍必须正确，否则力矩指令按比例失真。
-	 */
-	MIT_Init_Config_s MakeMotorConfig(DMMotor_Type_e motor_type, uint32_t master_id,
-									  uint32_t       feedback_id, bool    reverse)
-	{
-		MIT_Init_Config_s config{};
-		config.Motor_Type                      = motor_type;
-		config.can_init_config.can_handle      = kGimbalCanHandle;
-		config.can_init_config.master_id       = master_id;
-		config.can_init_config.can_id          = feedback_id;
-		config.protocol_limits                 = LimitsFor(motor_type);
-		config.controller_param_init_config.Kp = 0.0F;
-		config.controller_param_init_config.Kd = 0.0F;
-		config.motor_reverse_flag              = reverse ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
-		return config;
-	}
+    constexpr osThreadAttr_t taskAttrs = {
+        .name       = "GimbalTask",
+        .stack_size = 2048U,
+        .priority   = osPriorityHigh,
+    };
 
-	constexpr float kRadToDeg = 57.29577951308232F;
+    /**
+     * @brief 构造一个 DM 电机的纯转矩 MIT 初始化配置。
+     * @param motor_type
+     * @param master_id MIT 命令 ID，同时也用于核对反馈帧中的电机 ID。
+     * @param feedback_id 电机反馈帧的 CAN ID。
+     * @param reverse
+     * @note protocol_limits 必须与达妙调试助手中的实际量程一致，由 LimitsFor() 按型号给出。
+     * @note 纯转矩模式下 Kp=Kd=0，电机只用 T_ff；但量程仍必须正确，否则力矩指令按比例失真。
+     */
+    MIT_Init_Config_s MakeMotorConfig(DMMotor_Type_e motor_type, uint32_t master_id,
+        uint32_t       feedback_id, bool    reverse)
+    {
+        MIT_Init_Config_s config{};
+        config.Motor_Type                      = motor_type;
+        config.can_init_config.can_handle      = kGimbalCanHandle;
+        config.can_init_config.master_id       = master_id;
+        config.can_init_config.can_id          = feedback_id;
+        config.protocol_limits                 = LimitsFor(motor_type);
+        config.controller_param_init_config.Kp = 0.0F;
+        config.controller_param_init_config.Kd = 0.0F;
+        config.motor_reverse_flag              = reverse ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
+        return config;
+    }
 
-	/** @brief 复制 DM 反馈，再转换为 LQI 使用的度、度/秒和 N·m。 */
-	AxisFeedback FeedbackSnapshot(const DMMotorInstance& motor)
-	{
-		//关中断,保障操作原子性
-		taskENTER_CRITICAL();
-		const DM_Motor_Measure_s measure      = motor.measure;
-		const int                rx_init_flag = motor.rx_init_flag;
-		taskEXIT_CRITICAL();
+    constexpr float kRadToDeg = 57.29577951308232F;
 
-		AxisFeedback feedback;
-		// MIT 位置量程的 25 rad 跨界不是 2π 整数圈，先由驱动还原连续位置再求单圈角。
-		// raw_angle 还原到电机物理方向；连续角和速度已在 DM 驱动中完成方向处理。
-		const float  physical_position = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE
-											 ? -measure.total_position
-											 : measure.total_position;
-		feedback.raw_angle         = MotorRawAngleFromRadians(physical_position);
-		feedback.total_angle_deg   = measure.total_position * kRadToDeg;
-		feedback.speed_dps         = measure.velocity * kRadToDeg;
-		feedback.torque_nm         = measure.torque;
-		feedback.angle_epoch       = static_cast<uint32_t>(rx_init_flag);
-		feedback.last_update_tick  = measure.last_update_tick;
-		feedback.angle_initialized = rx_init_flag != 0;
-		feedback.state = measure.state;
-		return feedback;
-	}
+    /** @brief 复制 DM 反馈，再转换为 LQI 使用的度、度/秒和 N·m。 */
+    AxisFeedback FeedbackSnapshot(const DMMotorInstance& motor)
+    {
+        //关中断,保障操作原子性
+        taskENTER_CRITICAL();
+        const DM_Motor_Measure_s measure      = motor.measure;
+        const int                rx_init_flag = motor.rx_init_flag;
+        taskEXIT_CRITICAL();
 
-	bool OutputRequested(const DMMotorInstance& motor)
-	{
-		return motor.stop_flag == MOTOR_ENABLE;
-	}
+        AxisFeedback feedback;
+        // MIT 位置量程的 25 rad 跨界不是 2π 整数圈，先由驱动还原连续位置再求单圈角。
+        // raw_angle 还原到电机物理方向；连续角和速度已在 DM 驱动中完成方向处理。
+        const float  physical_position = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE
+                                             ? -measure.total_position
+                                             : measure.total_position;
+        feedback.raw_angle         = MotorRawAngleFromRadians(physical_position);
+        feedback.total_angle_deg   = measure.total_position * kRadToDeg;
+        feedback.speed_dps         = measure.velocity * kRadToDeg;
+        feedback.torque_nm         = measure.torque;
+        feedback.angle_epoch       = static_cast<uint32_t>(rx_init_flag);
+        feedback.last_update_tick  = measure.last_update_tick;
+        feedback.angle_initialized = rx_init_flag != 0;
+        feedback.state             = measure.state;
+        return feedback;
+    }
 
-	void EnableAxis(DMMotorInstance* motor)
-	{
-		if (!OutputRequested(*motor))
-			DMMotorEnable(motor);
-	}
+    bool OutputRequested(const DMMotorInstance& motor)
+    {
+        return motor.stop_flag == MOTOR_ENABLE;
+    }
 
-	/** @brief 上电按各轴模式装载手填 K 或求解一次；非法配置时该轴保持禁用。 */
-	void InitializeLqi(const char*              axis, const LQI_Model_s& model,
-					   const LQI_Init_Config_s& source, LQIController&   controller,
-					   GimbalLqiGainSource      gainSource)
-	{
-		controller.Disable();
-		if (gainSource == GimbalLqiGainSource::Manual)
-		{
-			if (!controller.Configure(source))
-			{
-				LOGERROR("[gimbal] %s manual LQI K/limits invalid; axis disabled", axis);
-				return;
-			}
-			LOGINFO("[gimbal] %s LQI ready, manual K", axis);
-			return;
-		}
-		if (gainSource != GimbalLqiGainSource::BootSolve)
-		{
-			LOGERROR("[gimbal] %s LQI gain source invalid; axis disabled", axis);
-			return;
-		}
-		LQI_Solve_Result_s result{};
-		const auto         status = LQI_Solve(model, source, result, kGimbalLqiSolverOptions);
-		if (status != LQI_Solve_Status::Success)
-		{
-			LOGERROR("[gimbal] %s LQI solve failed: status=%u, iterations=%u; axis disabled",
-					 axis, static_cast<unsigned>(status), static_cast<unsigned>(result.iterations));
-			return;
-		}
-		auto config       = source;
-		config.k_angle    = result.gain[0];
-		config.k_speed    = result.gain[1];
-		config.k_integral = result.gain[2];
-		if (!controller.Configure(config))
-		{
-			LOGERROR("[gimbal] %s LQI limits/config invalid; axis disabled", axis);
-			return;
-		}
-		LOGINFO("[gimbal] %s LQI ready, iterations=%u", axis, static_cast<unsigned>(result.iterations));
-	}
+    void EnableAxis(DMMotorInstance* motor)
+    {
+        if (!OutputRequested(*motor))
+            DMMotorEnable(motor);
+    }
 
-	/** @brief 软件停止单轴并清位置目标和 LQI 历史；保留已求出的 K。 */
-	void StopAxis(DMMotorInstance& motor, MotorAngleTarget& target, LQIController& lqi)
-	{
-		DMMotorStop(&motor);
-		target.Reset();
-		lqi.Reset();
-	}
+    /** @brief 上电按各轴模式装载手填 K 或求解一次；非法配置时该轴保持禁用。 */
+    void InitializeLqi(const char*              axis, const LQI_Model_s& model,
+                       const LQI_Init_Config_s& source, LQIController&   controller,
+                       GimbalLqiGainSource      gainSource)
+    {
+        controller.Disable();
+        if (gainSource == GimbalLqiGainSource::Manual)
+        {
+            if (!controller.Configure(source))
+            {
+                LOGERROR("[gimbal] %s manual LQI K/limits invalid; axis disabled", axis);
+                return;
+            }
+            LOGINFO("[gimbal] %s LQI ready, manual K", axis);
+            return;
+        }
+        if (gainSource != GimbalLqiGainSource::BootSolve)
+        {
+            LOGERROR("[gimbal] %s LQI gain source invalid; axis disabled", axis);
+            return;
+        }
+        LQI_Solve_Result_s result{};
+        const auto         status = LQI_Solve(model, source, result, kGimbalLqiSolverOptions);
+        if (status != LQI_Solve_Status::Success)
+        {
+            LOGERROR("[gimbal] %s LQI solve failed: status=%u, iterations=%u; axis disabled",
+                     axis, static_cast<unsigned>(status), static_cast<unsigned>(result.iterations));
+            return;
+        }
+        auto config       = source;
+        config.k_angle    = result.gain[0];
+        config.k_speed    = result.gain[1];
+        config.k_integral = result.gain[2];
+        if (!controller.Configure(config))
+        {
+            LOGERROR("[gimbal] %s LQI limits/config invalid; axis disabled", axis);
+            return;
+        }
+        LOGINFO("[gimbal] %s LQI ready, iterations=%u", axis, static_cast<unsigned>(result.iterations));
+    }
 
-	/** @brief 正常 yaw 由枪口 IMU 闭环；编码器只用于相对角和机械保护。 */
-	void UpdateInertialYaw(bool outputAllowed, float stick, float dtS)
-	{
-		yawStabilizing = yawControlRequested = false;
-		yawControlTargetSpeedDps = 0.0F;
-		const bool imuAvailable = imu::Latest(&yawControlAttitude);
-		if (yawMotor == nullptr) return;
-		const auto feedback = FeedbackSnapshot(*yawMotor);
-		yawControlFeedback = feedback;
-		const uint32_t now = osKernelGetTickCount();
-		const uint32_t frequency = osKernelGetTickFreq();
-		const bool encoderFresh = feedback.angle_initialized &&
-			angleMath::Fresh(now, feedback.last_update_tick, kYawEncoderTimeoutMs, frequency) &&
-			std::isfinite(feedback.total_angle_deg) && std::isfinite(feedback.speed_dps);
-		const bool imuFresh = imuAvailable && yawControlAttitude.heading_valid &&
-			angleMath::Fresh(now, yawControlAttitude.tick, kYawImuTimeoutMs, frequency);
-		if (!outputAllowed) yawFaultLatched = false;
-		if (feedback.state != DM_STATE_ENABLE && feedback.state != DM_STATE_DISABLE)
-			yawFaultLatched = true;
-		if (!outputAllowed || yawFaultLatched || !encoderFresh || !imuFresh || !yawLqi.IsConfigured() ||
-			!kYawAngleLimits.IsConfigured() || !std::isfinite(stick) || !std::isfinite(dtS) || dtS <= 0.0F || dtS > kGimbalMaxDtS)
-		{
-			inertialYawTarget.Reset();
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
+    /** @brief 软件停止单轴并清位置目标和 LQI 历史；保留已求出的 K。 */
+    void StopAxis(DMMotorInstance& motor, MotorAngleTarget& target, LQIController& lqi)
+    {
+        DMMotorStop(&motor);
+        target.Reset();
+        lqi.Reset();
+    }
 
-		yawTarget.Reset(); // 编码器位置目标不参与惯性闭环。
-		yawControlRequested = true;
-		if (!OutputRequested(*yawMotor))
-		{
-			inertialYawTarget.Reset();
-			yawLqi.Reset();
-			DMMotorSetMITTorque(yawMotor, 0.0F);
-			EnableAxis(yawMotor);
-		}
-		// 收到新的使能应答前保持零转矩，目标不在握手期间向前累积。
-		if (yawMotor->enable_pending || !OutputRequested(*yawMotor)) return;
-		if (feedback.state != DM_STATE_ENABLE)
-		{
-			yawFaultLatched = true;
-			inertialYawTarget.Reset();
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
-		if (!inertialYawTarget.Ready() || yawImuEpoch != yawControlAttitude.reference_epoch)
-			yawLqi.Reset();
-		yawImuEpoch = yawControlAttitude.reference_epoch;
-		if (!inertialYawTarget.Update(yawControlAttitude.heading_deg, yawImuEpoch,
-			stick * kYawStickToHeadingSign, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS))
-		{
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
-		yawControlTargetSpeedDps = inertialYawTarget.Rate();
-		const float headingTorque = yawLqi.Update(inertialYawTarget.Target(), yawControlAttitude.heading_deg,
-			yawControlAttitude.heading_rate_dps, dtS,
-			kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps);
-		const float motorTorque = headingTorque * kYawMotorToHeadingSign;
-		if (!kYawAngleLimits.AllowsSpeed(feedback.raw_angle,
-			yawMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE, motorTorque))
-		{
-			inertialYawTarget.Reset();
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
-		DMMotorSetMITTorque(yawMotor, motorTorque);
-		yawStabilizing = true;
-	}
+    /** @brief 正常 yaw 由枪口 IMU 闭环；编码器只用于相对角和机械保护。 */
+    void UpdateInertialYaw(bool outputAllowed, float stick, float dtS)
+    {
+        yawStabilizing           = yawControlRequested = false;
+        yawControlTargetSpeedDps = 0.0F;
+        const bool imuAvailable  = imu::Latest(&yawControlAttitude); //获取最新欧拉角
+        if (yawMotor == nullptr)
+            return;
+        const auto feedback         = FeedbackSnapshot(*yawMotor);
+        yawControlFeedback          = feedback;
+        const uint32_t now          = osKernelGetTickCount();
+        const uint32_t frequency    = osKernelGetTickFreq();
+        const bool     encoderFresh = feedback.angle_initialized &&
+                                      angleMath::Fresh(now, feedback.last_update_tick, kYawEncoderTimeoutMs,
+                                                       frequency) &&
+                                      std::isfinite(feedback.total_angle_deg) && std::isfinite(feedback.speed_dps);
+        const bool imuFresh = imuAvailable && yawControlAttitude.heading_valid &&
+                              angleMath::Fresh(now, yawControlAttitude.tick, kYawImuTimeoutMs, frequency);
+        if (!outputAllowed)
+            yawFaultLatched = false;
+        if (feedback.state != DM_STATE_ENABLE && feedback.state != DM_STATE_DISABLE)
+            yawFaultLatched = true;
+        if (!outputAllowed || yawFaultLatched || !encoderFresh || !imuFresh || !yawLqi.IsConfigured() ||
+            !kYawAngleLimits.IsConfigured() || !std::isfinite(stick) || !std::isfinite(dtS) || dtS <= 0.0F || dtS >
+            kGimbalMaxDtS)
+        {
+            inertialYawTarget.Reset();
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
 
-	/**
-	* @brief 更新单轴目标；急停、遥控失联或反馈超时后停止输出并清除目标。
-	* @note 位置模式重新使能时先将目标同步到当前角度，避免重新追逐旧目标。
-	* @param motor 电机实例
-	* todo read
-	* @param target
-	* @param lqi
-	* @param outputAllowed
-	* @param limits
-	* @param stick
-	* @param targetRateDps
-	* @param dt_s
-	* @param positionMode
-	*/
-	void UpdateAxis(DMMotorInstance* motor, MotorAngleTarget&               target, LQIController& lqi,
-					bool             outputAllowed, const MotorAngleLimits& limits, float          stick,
-					float            targetRateDps, float                   dt_s, bool             positionMode = true)
-	{
-		if (motor == nullptr)
-			return;
-		//保存当前电机反馈
-		const AxisFeedback feedback = FeedbackSnapshot(*motor);
-		if (motor == yawMotor)
-		{
-			yawControlFeedback       = feedback;
-			yawControlTargetSpeedDps = 0.0F;
-		}
-		else if (motor == aimpitchMotor)
-		{
-			aimControlFeedback = feedback;
-			aimControlTargetSpeedDps = 0.0F;
-		}
-		else if (motor == foldingpitchMotor)
-		{
-			foldingControlFeedback = feedback;
-			foldingControlTargetSpeedDps = 0.0F;
-		}
+        yawTarget.Reset(); // 编码器位置目标不参与惯性闭环。
+        yawControlRequested = true;
+        if (!OutputRequested(*yawMotor))
+        {
+            inertialYawTarget.Reset();
+            yawLqi.Reset();
+            DMMotorSetMITTorque(yawMotor, 0.0F);
+            EnableAxis(yawMotor);
+        }
+        // 收到新的使能应答前保持零转矩，目标不在握手期间向前累积。
+        if (yawMotor->enable_pending || !OutputRequested(*yawMotor))
+            return;
+        if (feedback.state != DM_STATE_ENABLE)
+        {
+            yawFaultLatched = true;
+            inertialYawTarget.Reset();
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
+        if (!inertialYawTarget.Ready() || yawImuEpoch != yawControlAttitude.reference_epoch)
+            yawLqi.Reset();
+        yawImuEpoch = yawControlAttitude.reference_epoch;
+        if (!inertialYawTarget.Update(yawControlAttitude.heading_deg, yawImuEpoch,
+                                      stick * kYawStickToHeadingSign, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS))
+        {
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
+        yawControlTargetSpeedDps  = inertialYawTarget.Rate();
+        const float headingTorque = yawLqi.Update(inertialYawTarget.Target(), yawControlAttitude.heading_deg,
+                                                  yawControlAttitude.heading_rate_dps, dtS,
+                                                  kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps);
+        const float motorTorque = headingTorque * kYawMotorToHeadingSign;
+        if (!kYawAngleLimits.AllowsSpeed(feedback.raw_angle,
+                                         yawMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE, motorTorque))
+        {
+            inertialYawTarget.Reset();
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
+        DMMotorSetMITTorque(yawMotor, motorTorque);
+        yawStabilizing = true;
+    }
 
-		const bool feedbackFresh = feedback.angle_initialized &&
-								   osKernelGetTickCount() - feedback.last_update_tick <=
-								   motor->feedback_timeout_ms;
-		if (!outputAllowed || !lqi.IsConfigured())
-		{
-			StopAxis(*motor, target, lqi);
-			return;
-		}
+    /**
+    * @brief 更新单轴目标；急停、遥控失联或反馈超时后停止输出并清除目标。
+    * @note 位置模式重新使能时先将目标同步到当前角度，避免重新追逐旧目标。
+    * @param motor 电机实例
+    * todo read
+    * @param target
+    * @param lqi
+    * @param outputAllowed
+    * @param limits
+    * @param stick
+    * @param targetRateDps
+    * @param dt_s
+    * @param positionMode
+    */
+    void UpdateAxis(DMMotorInstance* motor, MotorAngleTarget&               target, LQIController& lqi,
+                    bool             outputAllowed, const MotorAngleLimits& limits, float          stick,
+                    float            targetRateDps, float                   dt_s, bool             positionMode = true)
+    {
+        if (motor == nullptr)
+            return;
+        //保存当前电机反馈
+        const AxisFeedback feedback = FeedbackSnapshot(*motor);
+        if (motor == yawMotor)
+        {
+            yawControlFeedback       = feedback;
+            yawControlTargetSpeedDps = 0.0F;
+        }
+        else if (motor == aimpitchMotor)
+        {
+            aimControlFeedback       = feedback;
+            aimControlTargetSpeedDps = 0.0F;
+        }
+        else if (motor == foldingpitchMotor)
+        {
+            foldingControlFeedback       = feedback;
+            foldingControlTargetSpeedDps = 0.0F;
+        }
 
-		const uint32_t now = osKernelGetTickCount(); // 只读一次
-		// 反馈不可信：撤转矩、保留目标与积分；长时间失联才重新锚定
-		if (!feedbackFresh)
-		{
-			if (OutputRequested(*motor))
-				DMMotorStop(motor);                    // 避免每 1ms 重复发零帧
-			if (now - feedback.last_update_tick > 500) // 如 500ms
-			{
-				target.Reset();
-				lqi.Reset();
-			}
-			return;
-		}
+        const bool feedbackFresh = feedback.angle_initialized &&
+                                   osKernelGetTickCount() - feedback.last_update_tick <=
+                                   motor->feedback_timeout_ms;
+        if (!outputAllowed || !lqi.IsConfigured())
+        {
+            StopAxis(*motor, target, lqi);
+            return;
+        }
 
-		//防御代码
-		if (!limits.continuous)
-		{
-			const bool reverse       = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
-			const bool allowPositive = limits.AllowsSpeed(feedback.raw_angle, reverse, 1.0F);
-			const bool allowNegative = limits.AllowsSpeed(feedback.raw_angle, reverse, -1.0F);
-			if (!allowPositive && !allowNegative)
-			{
-				StopAxis(*motor, target, lqi);
-				return;
-			}
-			if (!allowPositive || !allowNegative)
-			{
-				const float recoverySpeed = stick * targetRateDps;
-				if (!limits.AllowsSpeed(feedback.raw_angle, reverse, recoverySpeed))
-				{
-					StopAxis(*motor, target, lqi);
-					return;
-				}
-				// 保护区撤销位置保持，仅用速度反馈增益执行手动向内退回。
-				target.Reset();
-				const float torqueNm = lqi.UpdateRecoverySpeed(recoverySpeed, feedback.speed_dps, dt_s);
-				DMMotorSetMITTorque(motor, torqueNm);
-				EnableAxis(motor);
-				return;
-			}
-		}
+        const uint32_t now = osKernelGetTickCount(); // 只读一次
+        // 反馈不可信：撤转矩、保留目标与积分；长时间失联才重新锚定
+        if (!feedbackFresh)
+        {
+            if (OutputRequested(*motor))
+                DMMotorStop(motor);                    // 避免每 1ms 重复发零帧
+            if (now - feedback.last_update_tick > 500) // 如 500ms
+            {
+                target.Reset();
+                lqi.Reset();
+            }
+            return;
+        }
 
-		//防御代码
-		if (!positionMode)
-		{
-			// 速度测试不累积角度目标；松杆后仅低增益速度制动，不保持位置。
-			target.Reset();
-			const float speedTarget = std::isfinite(stick)
-										  ? std::fmax(-1.0F, std::fmin(1.0F, stick)) * targetRateDps
-										  : 0.0F;
-			if (motor == yawMotor) yawControlTargetSpeedDps = speedTarget;
-			const float torqueNm = lqi.UpdateRecoverySpeed(speedTarget, feedback.speed_dps, dt_s);
-			DMMotorSetMITTorque(motor, torqueNm);
-			EnableAxis(motor);
-			return;
-		}
+        //防御代码
+        if (!limits.continuous)
+        {
+            const bool reverse       = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+            const bool allowPositive = limits.AllowsSpeed(feedback.raw_angle, reverse, 1.0F);
+            const bool allowNegative = limits.AllowsSpeed(feedback.raw_angle, reverse, -1.0F);
+            if (!allowPositive && !allowNegative)
+            {
+                StopAxis(*motor, target, lqi);
+                return;
+            }
+            if (!allowPositive || !allowNegative)
+            {
+                const float recoverySpeed = stick * targetRateDps;
+                if (!limits.AllowsSpeed(feedback.raw_angle, reverse, recoverySpeed))
+                {
+                    StopAxis(*motor, target, lqi);
+                    return;
+                }
+                // 保护区撤销位置保持，仅用速度反馈增益执行手动向内退回。
+                target.Reset();
+                const float torqueNm = lqi.UpdateRecoverySpeed(recoverySpeed, feedback.speed_dps, dt_s);
+                DMMotorSetMITTorque(motor, torqueNm);
+                EnableAxis(motor);
+                return;
+            }
+        }
 
-		//防御代码
-		if (!target.Ready() || target.Epoch() != feedback.angle_epoch)
-		{
-			const bool reverse = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
-			if (!target.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
-							 feedback.angle_epoch, reverse))
-			{
-				StopAxis(*motor, target, lqi);
-				return;
-			}
-			lqi.Reset();
-			if (OutputRequested(*motor)) DMMotorStop(motor);
-		}
+        //防御代码
+        if (!positionMode)
+        {
+            // 速度测试不累积角度目标；松杆后仅低增益速度制动，不保持位置。
+            target.Reset();
+            const float speedTarget = std::isfinite(stick)
+                                          ? std::fmax(-1.0F, std::fmin(1.0F, stick)) * targetRateDps
+                                          : 0.0F;
+            if (motor == yawMotor)
+                yawControlTargetSpeedDps = speedTarget;
+            const float torqueNm = lqi.UpdateRecoverySpeed(speedTarget, feedback.speed_dps, dt_s);
+            DMMotorSetMITTorque(motor, torqueNm);
+            EnableAxis(motor);
+            return;
+        }
 
-		//防御代码
-		if (!target.Contains(limits, feedback.total_angle_deg))
-		{
-			StopAxis(*motor, target, lqi);
-			return;
-		}
+        //防御代码
+        if (!target.Ready() || target.Epoch() != feedback.angle_epoch)
+        {
+            const bool reverse = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+            if (!target.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                             feedback.angle_epoch, reverse))
+            {
+                StopAxis(*motor, target, lqi);
+                return;
+            }
+            lqi.Reset();
+            if (OutputRequested(*motor))
+                DMMotorStop(motor);
+        }
 
-		const float targetAngleDeg = target.Step(limits, stick, targetRateDps, dt_s);
-		if (motor == aimpitchMotor) aimControlTargetSpeedDps = stick * targetRateDps;
-		if (motor == foldingpitchMotor) foldingControlTargetSpeedDps = stick * targetRateDps;
-		if (motor == yawMotor && std::isfinite(stick) && std::isfinite(targetRateDps) &&
-			targetRateDps >= 0.0F && std::isfinite(dt_s) && dt_s > 0.0F)
-			yawControlTargetSpeedDps = std::fmax(-1.0F, std::fmin(1.0F, stick)) * targetRateDps;
-		const float feedforwardNm = motor == yawMotor
-										? kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps
-										: 0.0F;
-		const float torqueNm = lqi.Update(targetAngleDeg, feedback.total_angle_deg,
-										  feedback.speed_dps, dt_s, feedforwardNm);
-		DMMotorSetMITTorque(motor, torqueNm); //设置扭矩
-		EnableAxis(motor);
-	}
+        //防御代码
+        if (!target.Contains(limits, feedback.total_angle_deg))
+        {
+            StopAxis(*motor, target, lqi);
+            return;
+        }
 
-	/** @brief 固定转矩单次测试；松杆/急停/超时撤销指令，不运行速度环。 */
-	void UpdateYawFixedTorqueTest(bool outputAllowed, float stick, uint32_t now)
-	{
-		if (yawMotor == nullptr)
-		{
-			yawPulseActive = yawPulseArmed = false;
-			return;
-		}
-		const auto feedback      = FeedbackSnapshot(*yawMotor);
-		yawControlFeedback       = feedback;
-		yawControlTargetSpeedDps = 0.0F;
-		const bool feedbackFresh = feedback.angle_initialized &&
-								   now - feedback.last_update_tick <= yawMotor->feedback_timeout_ms;
-		if (!outputAllowed || !feedbackFresh || !std::isfinite(stick))
-		{
-			yawPulseActive = yawPulseArmed = false;
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
-		const float direction = std::fabs(stick) >= kYawFixedTorqueTestStickThreshold
-									? (stick > 0.0F ? 1.0F : -1.0F)
-									: 0.0F;
+        const float targetAngleDeg = target.Step(limits, stick, targetRateDps, dt_s);
+        if (motor == aimpitchMotor)
+            aimControlTargetSpeedDps = stick * targetRateDps;
+        if (motor == foldingpitchMotor)
+            foldingControlTargetSpeedDps = stick * targetRateDps;
+        if (motor == yawMotor && std::isfinite(stick) && std::isfinite(targetRateDps) &&
+            targetRateDps >= 0.0F && std::isfinite(dt_s) && dt_s > 0.0F)
+            yawControlTargetSpeedDps = std::fmax(-1.0F, std::fmin(1.0F, stick)) * targetRateDps;
+        const float feedforwardNm = motor == yawMotor
+                                        ? kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps
+                                        : 0.0F;
+        const float torqueNm = lqi.Update(targetAngleDeg, feedback.total_angle_deg,
+                                          feedback.speed_dps, dt_s, feedforwardNm);
+        DMMotorSetMITTorque(motor, torqueNm); //设置扭矩
+        EnableAxis(motor);
+    }
 
-		if (direction == 0.0F)
-		{
-			yawPulseActive = false;
-			yawPulseArmed  = true;
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
+    /** @brief 固定转矩单次测试；松杆/急停/超时撤销指令，不运行速度环。 */
+    void UpdateYawFixedTorqueTest(bool outputAllowed, float stick, uint32_t now)
+    {
+        if (yawMotor == nullptr)
+        {
+            yawPulseActive = yawPulseArmed = false;
+            return;
+        }
+        const auto feedback      = FeedbackSnapshot(*yawMotor);
+        yawControlFeedback       = feedback;
+        yawControlTargetSpeedDps = 0.0F;
+        const bool feedbackFresh = feedback.angle_initialized &&
+                                   now - feedback.last_update_tick <= yawMotor->feedback_timeout_ms;
+        if (!outputAllowed || !feedbackFresh || !std::isfinite(stick))
+        {
+            yawPulseActive = yawPulseArmed = false;
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
+        const float direction = std::fabs(stick) >= kYawFixedTorqueTestStickThreshold
+                                    ? (stick > 0.0F ? 1.0F : -1.0F)
+                                    : 0.0F;
 
-		if (yawPulseArmed)
-		{
-			yawPulseArmed     = false;
-			yawPulseActive    = true;
-			yawPulseDirection = direction;
-			yawPulseStartTick = now;
-		}
+        if (direction == 0.0F)
+        {
+            yawPulseActive = false;
+            yawPulseArmed  = true;
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
 
-		if (!yawPulseActive ||                                        //当前是否正在进行yaw脉冲测试
-			direction != yawPulseDirection ||                         //摇杆方向动了(意图改变)
-			now - yawPulseStartTick >= kYawFixedTorqueTestDurationMs) //持续时间到了
-		{
-			yawPulseActive = false;
-			StopAxis(*yawMotor, yawTarget, yawLqi);
-			return;
-		}
+        if (yawPulseArmed)
+        {
+            yawPulseArmed     = false;
+            yawPulseActive    = true;
+            yawPulseDirection = direction;
+            yawPulseStartTick = now;
+        }
 
-		yawTarget.Reset();
-		yawLqi.Reset();
-		DMMotorSetMITTorque(yawMotor, yawPulseDirection * kYawFixedTorqueTestNm);
-		EnableAxis(yawMotor);
-	}
+        if (!yawPulseActive ||                                        //当前是否正在进行yaw脉冲测试
+            direction != yawPulseDirection ||                         //摇杆方向动了(意图改变)
+            now - yawPulseStartTick >= kYawFixedTorqueTestDurationMs) //持续时间到了
+        {
+            yawPulseActive = false;
+            StopAxis(*yawMotor, yawTarget, yawLqi);
+            return;
+        }
 
-	/** @brief 使用本次计算反馈发布诊断；禁止在此重新读取最新电机反馈。 */
-	void PublishYawControlSnapshot()
-	{
-		if (yawMotor == nullptr)
-			return;
-		serialTasks::AxisSnapshot snapshot{};
-		snapshot.encoder = {
-			.raw              = yawControlFeedback.raw_angle,
-			.seen             = yawControlFeedback.angle_initialized,
-			.last_update_tick = yawControlFeedback.last_update_tick
-		};
-		const bool outputRequested   = OutputRequested(*yawMotor);
-		snapshot.position_actual_deg = yawControlFeedback.total_angle_deg;
-		snapshot.position_target_deg = yawTarget.Ready()
-										   ? yawTarget.Target()
-										   : yawControlFeedback.total_angle_deg;
-		snapshot.speed_actual_dps        = yawControlFeedback.speed_dps;
-		if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
-		{
-			snapshot.position_actual_deg = yawControlAttitude.heading_deg;
-			snapshot.position_target_deg = inertialYawTarget.Ready() ? inertialYawTarget.Target() : yawControlAttitude.heading_deg;
-			snapshot.speed_actual_dps = yawControlAttitude.heading_rate_dps;
-		}
-		snapshot.speed_target_dps        = outputRequested ? yawControlTargetSpeedDps : 0.0F;
-		snapshot.feedback_torque_nm      = yawControlFeedback.torque_nm;
-		snapshot.output_enabled          = outputRequested;
-		snapshot.command_torque_nm       = outputRequested ? yawMotor->MIT_controller.ref_torque : 0.0F;
-		snapshot.position_loop_torque_nm = outputRequested ? yawLqi.PositionCurrent() : 0.0F;
-		snapshot.speed_loop_torque_nm    = outputRequested ? yawLqi.SpeedCurrent() : 0.0F;
-		if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
-		{
-			snapshot.position_loop_torque_nm *= kYawMotorToHeadingSign;
-			snapshot.speed_loop_torque_nm *= kYawMotorToHeadingSign;
-		}
-		snapshot.tx_attempts             = yawMotor->tx_enqueue_attempts;
-		snapshot.tx_failures             = yawMotor->tx_enqueue_failures;
-		taskENTER_CRITICAL();
-		yawControlSnapshot = snapshot;
-		taskEXIT_CRITICAL();
-	}
+        yawTarget.Reset();
+        yawLqi.Reset();
+        DMMotorSetMITTorque(yawMotor, yawPulseDirection * kYawFixedTorqueTestNm);
+        EnableAxis(yawMotor);
+    }
 
-	void PublishAimPitchControlSnapshot()
-	{
-		if (aimpitchMotor == nullptr)
-			return;
-		serialTasks::AxisSnapshot snapshot{};
-		snapshot.encoder = {
-		.raw              = aimControlFeedback.raw_angle,
-		.seen             = aimControlFeedback.angle_initialized,
-		.last_update_tick = aimControlFeedback.last_update_tick
-		};
-		const bool outputRequested   = OutputRequested(*aimpitchMotor);
-		snapshot.position_actual_deg = aimControlFeedback.total_angle_deg;
-		snapshot.position_target_deg = aim_pitchTarget.Ready()
-										   ? aim_pitchTarget.Target()
-										   : aimControlFeedback.total_angle_deg;
-		snapshot.speed_actual_dps        = aimControlFeedback.speed_dps;
-		snapshot.speed_target_dps        = outputRequested ? aimControlTargetSpeedDps : 0.0F;
-		snapshot.feedback_torque_nm      = aimControlFeedback.torque_nm;
-		snapshot.output_enabled          = outputRequested;
-		snapshot.command_torque_nm       = outputRequested ? aimpitchMotor->MIT_controller.ref_torque : 0.0F;
-		snapshot.position_loop_torque_nm = outputRequested ? aim_pitchLqi.PositionCurrent() : 0.0F;
-		snapshot.speed_loop_torque_nm    = outputRequested ? aim_pitchLqi.SpeedCurrent() : 0.0F;
-		snapshot.tx_attempts             = aimpitchMotor->tx_enqueue_attempts;
-		snapshot.tx_failures             = aimpitchMotor->tx_enqueue_failures;
-		taskENTER_CRITICAL();
-		aim_pitchControlSnapshot = snapshot;
-		taskEXIT_CRITICAL();
-	}
-	void PublishFoldingPitchControlSnapshot()
-	{
-		if (foldingpitchMotor == nullptr) return;
-		serialTasks::AxisSnapshot snapshot{};
-		snapshot.encoder = {foldingControlFeedback.raw_angle, foldingControlFeedback.angle_initialized,
-			foldingControlFeedback.last_update_tick};
-		const bool enabled = OutputRequested(*foldingpitchMotor);
-		snapshot.position_actual_deg = foldingControlFeedback.total_angle_deg;
-		snapshot.position_target_deg = folding_pitchTarget.Ready() ? folding_pitchTarget.Target() : foldingControlFeedback.total_angle_deg;
-		snapshot.speed_actual_dps = foldingControlFeedback.speed_dps;
-		snapshot.speed_target_dps = enabled ? foldingControlTargetSpeedDps : 0.0F;
-		snapshot.feedback_torque_nm = foldingControlFeedback.torque_nm;
-		snapshot.output_enabled = enabled;
-		snapshot.command_torque_nm = enabled ? foldingpitchMotor->MIT_controller.ref_torque : 0.0F;
-		snapshot.position_loop_torque_nm = enabled ? folding_pitchLqi.PositionCurrent() : 0.0F;
-		snapshot.speed_loop_torque_nm = enabled ? folding_pitchLqi.SpeedCurrent() : 0.0F;
-		snapshot.tx_attempts = foldingpitchMotor->tx_enqueue_attempts;
-		snapshot.tx_failures = foldingpitchMotor->tx_enqueue_failures;
-		taskENTER_CRITICAL();
-		folding_pitchControlSnapshot = snapshot;
-		taskEXIT_CRITICAL();
-	}
-	/** @brief 控制/发送之后发布，底盘只接收车体指令和实测云台状态。 */
-	void PublishChassisState(const rc::RC_Data_s& remote, bool outputAllowed)
-	{
-		const uint32_t now = osKernelGetTickCount();
-		const uint32_t frequency = osKernelGetTickFreq();
-		if (angleMath::Fresh(now, lastChassisPublishTick, 10U, frequency)) return;
-		lastChassisPublishTick = now;
-		constexpr bool normalMode = !kYawRemoteCommandTestEnabled && !kYawFixedTorqueTestEnabled;
-		const bool outputEnabled = normalMode && outputAllowed;
-		const bool runRequested = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
-		const auto mode = robot::SelectChassisMode(remote, outputEnabled);
-		float vx = 0.0F, vy = 0.0F, yaw = 0.0F;
-		if (runRequested)
-		{
-			const bool follow = mode == chassis::Mode::FollowGimbal;
-			const auto forwardChannel = follow ? kChassisFollowForwardChannel : kChassisForwardChannel;
-			const auto leftChannel = follow ? kChassisFollowLeftChannel : kChassisLeftChannel;
-			vx = CommandDeadband(rc::Normalize(remote.channels[forwardChannel])) *
-				kChassisForwardSign * kChassisMotionLimits.max_translation_mps;
-			vy = CommandDeadband(rc::Normalize(remote.channels[leftChannel])) *
-				kChassisLeftSign * kChassisMotionLimits.max_translation_mps;
-			if (!follow) yaw = CommandDeadband(rc::Normalize(remote.channels[kChassisYawChannel])) *
-				kChassisYawSign * kChassisMotionLimits.max_yaw_dps;
-		}
-		if (chassisCommandPublisher != nullptr)
-		{
-			chassis::Command command{};
-			command.com_vx_mmps = QuantizeCommand(vx, 1000.0F);
-			command.com_vy_mmps = QuantizeCommand(vy, 1000.0F);
-			command.com_yaw_ddps = QuantizeCommand(yaw, 10.0F);
-			command.mode = static_cast<uint8_t>(mode);
-			command.sequence = ++chassisCommandSequence;
-			(void)PubPushMessageAt(chassisCommandPublisher, &command, now);
-		}
-		if (chassisSafetyPublisher != nullptr)
-		{
-			chassis::SafetyState state{};
-			if (outputEnabled) state.flags |= chassis::kSafetyOutputEnabled;
-			if (rc::IsOnline()) state.flags |= chassis::kSafetyRcOnline;
-			if (safety::IsEStopped()) state.flags |= chassis::kSafetyEStopped;
-			if (safety::BothDown()) state.flags |= chassis::kSafetyBothDown;
-			if (runRequested) state.flags |= chassis::kSafetyRunRequested;
-			state.sequence = ++chassisSafetySequence;
-			(void)PubPushMessageAt(chassisSafetyPublisher, &state, now);
-		}
-		if (feederCommandPublisher != nullptr)
-		{
-			feeder::Command feederCommand;
-			const bool feederAllowed = outputAllowed &&
-				(remote.switch_left == rc::Left_Switch_e::UP) && shoot::WheelsReady();
-			if (feederAllowed && remote.switch_right == rc::Right_Switch_e::MIDDLE)
-				feederCommand.trigger = feeder::Trigger::Single;
-			else if (feederAllowed && remote.switch_right == rc::Right_Switch_e::DOWN)
-				feederCommand.trigger = feeder::Trigger::Continuous;
-			else
-				feederCommand.trigger = feeder::Trigger::Stop;
-			(void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);
-		}
-		if (yawFollowPublisher != nullptr)
-		{
-			chassis::YawFollowState state{};
-			state.sequence = ++yawFollowSequence;
-			state.version = chassis::kYawFollowVersion;
-			state.encoder_age_ms = angleMath::AgeMs(now, yawControlFeedback.last_update_tick, frequency);
-			state.imu_age_ms = angleMath::AgeMs(now, yawControlAttitude.tick, frequency);
-			if (yawMotor != nullptr && kYawAngleLimits.calibrated && yawControlFeedback.angle_initialized &&
-				angleMath::Fresh(now, yawControlFeedback.last_update_tick, kYawEncoderTimeoutMs, frequency))
-			{
-				const float direction = (kYawMotorReverse ? -1.0F : 1.0F) * kYawMotorToHeadingSign;
-				const float relative = MotorEncoderDelta(kYawZeroRaw, yawControlFeedback.raw_angle) *
-					(360.0F / 8192.0F) * direction;
-				state.relative_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(relative), 100.0F);
-				state.flags |= chassis::kYawFollowEncoderValid;
-			}
-			if (yawControlAttitude.valid && yawControlAttitude.heading_valid &&
-				angleMath::Fresh(now, yawControlAttitude.tick, kYawImuTimeoutMs, frequency) &&
-				std::fabs(yawControlAttitude.heading_rate_dps) <= 3276.7F)
-			{
-				state.world_yaw_rate_ddps = QuantizeCommand(yawControlAttitude.heading_rate_dps, 10.0F);
-				state.flags |= chassis::kYawFollowInertialValid;
-			}
-			if (normalMode && outputAllowed && yawStabilizing && yawMotor != nullptr &&
-				OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
-				FeedbackSnapshot(*yawMotor).state == DM_STATE_ENABLE)
-				state.flags |= chassis::kYawFollowStabilized;
-			(void)PubPushMessageAt(yawFollowPublisher, &state, now);
-		}
-	}
+    /** @brief 使用本次计算反馈发布诊断；禁止在此重新读取最新电机反馈。 */
+    void PublishYawControlSnapshot()
+    {
+        if (yawMotor == nullptr)
+            return;
+        serialTasks::AxisSnapshot snapshot{};
+        snapshot.encoder = {
+            .raw              = yawControlFeedback.raw_angle,
+            .seen             = yawControlFeedback.angle_initialized,
+            .last_update_tick = yawControlFeedback.last_update_tick
+        };
+        const bool outputRequested   = OutputRequested(*yawMotor);
+        snapshot.position_actual_deg = yawControlFeedback.total_angle_deg;
+        snapshot.position_target_deg = yawTarget.Ready()
+                                           ? yawTarget.Target()
+                                           : yawControlFeedback.total_angle_deg;
+        snapshot.speed_actual_dps = yawControlFeedback.speed_dps;
+        if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
+        {
+            snapshot.position_actual_deg = yawControlAttitude.heading_deg;
+            snapshot.position_target_deg = inertialYawTarget.Ready()
+                                               ? inertialYawTarget.Target()
+                                               : yawControlAttitude.heading_deg;
+            snapshot.speed_actual_dps = yawControlAttitude.heading_rate_dps;
+        }
+        snapshot.speed_target_dps        = outputRequested ? yawControlTargetSpeedDps : 0.0F;
+        snapshot.feedback_torque_nm      = yawControlFeedback.torque_nm;
+        snapshot.output_enabled          = outputRequested;
+        snapshot.command_torque_nm       = outputRequested ? yawMotor->MIT_controller.ref_torque : 0.0F;
+        snapshot.position_loop_torque_nm = outputRequested ? yawLqi.PositionCurrent() : 0.0F;
+        snapshot.speed_loop_torque_nm    = outputRequested ? yawLqi.SpeedCurrent() : 0.0F;
+        if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
+        {
+            snapshot.position_loop_torque_nm *= kYawMotorToHeadingSign;
+            snapshot.speed_loop_torque_nm    *= kYawMotorToHeadingSign;
+        }
+        snapshot.tx_attempts = yawMotor->tx_enqueue_attempts;
+        snapshot.tx_failures = yawMotor->tx_enqueue_failures;
+        taskENTER_CRITICAL();
+        yawControlSnapshot = snapshot;
+        taskEXIT_CRITICAL();
+    }
 
-	/** @brief 云台控制任务：读取遥控器、更新三轴目标，并推进 DM MIT 发送。 */
-	void Task(void*)
-	{
-		const uint32_t frequency = osKernelGetTickFreq();
-		const uint32_t periodTicks = std::max<uint32_t>(1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * frequency)));
-		uint32_t lastTick = osKernelGetTickCount();
-		for (;;)
-		{
-			const uint32_t now  = osKernelGetTickCount();
-			float          dt_s = static_cast<float>(now - lastTick) / static_cast<float>(frequency);
-			lastTick            = now;
+    void PublishAimPitchControlSnapshot()
+    {
+        if (aimpitchMotor == nullptr)
+            return;
+        serialTasks::AxisSnapshot snapshot{};
+        snapshot.encoder = {
+            .raw              = aimControlFeedback.raw_angle,
+            .seen             = aimControlFeedback.angle_initialized,
+            .last_update_tick = aimControlFeedback.last_update_tick
+        };
+        const bool outputRequested   = OutputRequested(*aimpitchMotor);
+        snapshot.position_actual_deg = aimControlFeedback.total_angle_deg;
+        snapshot.position_target_deg = aim_pitchTarget.Ready()
+                                           ? aim_pitchTarget.Target()
+                                           : aimControlFeedback.total_angle_deg;
+        snapshot.speed_actual_dps        = aimControlFeedback.speed_dps;
+        snapshot.speed_target_dps        = outputRequested ? aimControlTargetSpeedDps : 0.0F;
+        snapshot.feedback_torque_nm      = aimControlFeedback.torque_nm;
+        snapshot.output_enabled          = outputRequested;
+        snapshot.command_torque_nm       = outputRequested ? aimpitchMotor->MIT_controller.ref_torque : 0.0F;
+        snapshot.position_loop_torque_nm = outputRequested ? aim_pitchLqi.PositionCurrent() : 0.0F;
+        snapshot.speed_loop_torque_nm    = outputRequested ? aim_pitchLqi.SpeedCurrent() : 0.0F;
+        snapshot.tx_attempts             = aimpitchMotor->tx_enqueue_attempts;
+        snapshot.tx_failures             = aimpitchMotor->tx_enqueue_failures;
+        taskENTER_CRITICAL();
+        aim_pitchControlSnapshot = snapshot;
+        taskEXIT_CRITICAL();
+    }
 
-			// 调度被长时间占用时不使用异常 dt, 避免积分项和微分项出现尖峰。
-			if (dt_s <= 0.0F)
-				dt_s = kGimbalControlPeriodS;
-			//time是否可信
-			const bool timingValid = dt_s <= kGimbalMaxDtS;
-			if (!timingValid)
-				dt_s = kGimbalMaxDtS;
+    void PublishFoldingPitchControlSnapshot()
+    {
+        if (foldingpitchMotor == nullptr)
+            return;
+        serialTasks::AxisSnapshot snapshot{};
+        snapshot.encoder = {foldingControlFeedback.raw_angle, foldingControlFeedback.angle_initialized,
+                            foldingControlFeedback.last_update_tick};
+        const bool enabled           = OutputRequested(*foldingpitchMotor);
+        snapshot.position_actual_deg = foldingControlFeedback.total_angle_deg;
+        snapshot.position_target_deg = folding_pitchTarget.Ready()
+                                           ? folding_pitchTarget.Target()
+                                           : foldingControlFeedback.total_angle_deg;
+        snapshot.speed_actual_dps        = foldingControlFeedback.speed_dps;
+        snapshot.speed_target_dps        = enabled ? foldingControlTargetSpeedDps : 0.0F;
+        snapshot.feedback_torque_nm      = foldingControlFeedback.torque_nm;
+        snapshot.output_enabled          = enabled;
+        snapshot.command_torque_nm       = enabled ? foldingpitchMotor->MIT_controller.ref_torque : 0.0F;
+        snapshot.position_loop_torque_nm = enabled ? folding_pitchLqi.PositionCurrent() : 0.0F;
+        snapshot.speed_loop_torque_nm    = enabled ? folding_pitchLqi.SpeedCurrent() : 0.0F;
+        snapshot.tx_attempts             = foldingpitchMotor->tx_enqueue_attempts;
+        snapshot.tx_failures             = foldingpitchMotor->tx_enqueue_failures;
+        taskENTER_CRITICAL();
+        folding_pitchControlSnapshot = snapshot;
+        taskEXIT_CRITICAL();
+    }
 
-			//获取遥控快照
-			const auto remote        = rc::Snapshot();
-			const bool outputAllowed = timingValid &&
-									   rc::IsOnline() && safety::ShouldOutput();
+    /** @brief 发布底盘状态，底盘只接收车体指令和实测云台状态。 */
+    void PublishChassisState(const rc::RC_Data_s& remote, bool outputAllowed)
+    {
+        const uint32_t now       = osKernelGetTickCount();
+        const uint32_t frequency = osKernelGetTickFreq();
+        if (angleMath::Fresh(now, lastChassisPublishTick, 10U, frequency))
+            return;
+        lastChassisPublishTick       = now;
+        constexpr bool normalMode    = !kYawRemoteCommandTestEnabled && !kYawFixedTorqueTestEnabled;
+        const bool     outputEnabled = normalMode && outputAllowed;
+        const bool     runRequested  = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
+        const auto     mode          = robot::SelectChassisMode(remote, outputEnabled);
+        float          vx            = 0.0F, vy = 0.0F, yaw = 0.0F;
+        if (runRequested)
+        {
+            const bool follow         = mode == chassis::Mode::FollowGimbal;
+            const auto forwardChannel = follow ? kChassisFollowForwardChannel : kChassisForwardChannel;
+            const auto leftChannel    = follow ? kChassisFollowLeftChannel : kChassisLeftChannel;
+            vx                        = CommandDeadband(rc::Normalize(remote.channels[forwardChannel])) *
+                                        kChassisForwardSign * kChassisMotionLimits.max_translation_mps;
+            vy = CommandDeadband(rc::Normalize(remote.channels[leftChannel])) *
+                 kChassisLeftSign * kChassisMotionLimits.max_translation_mps;
+            if (!follow)
+                yaw = CommandDeadband(rc::Normalize(remote.channels[kChassisYawChannel])) *
+                      kChassisYawSign * kChassisMotionLimits.max_yaw_dps;
+        }
+        if (chassisCommandPublisher != nullptr)
+        {
+            chassis::Command command{};
+            command.com_vx_mmps  = QuantizeCommand(vx, 1000.0F);
+            command.com_vy_mmps  = QuantizeCommand(vy, 1000.0F);
+            command.com_yaw_ddps = QuantizeCommand(yaw, 10.0F);
+            command.mode         = static_cast<uint8_t>(mode);
+            command.sequence     = ++chassisCommandSequence;
+            (void)PubPushMessageAt(chassisCommandPublisher, &command, now);
+        }
+        if (chassisSafetyPublisher != nullptr)
+        {
+            chassis::SafetyState state{};
+            if (outputEnabled)
+                state.flags |= chassis::kSafetyOutputEnabled;
+            if (rc::IsOnline())
+                state.flags |= chassis::kSafetyRcOnline;
+            if (safety::IsEStopped())
+                state.flags |= chassis::kSafetyEStopped;
+            if (safety::BothDown())
+                state.flags |= chassis::kSafetyBothDown;
+            if (runRequested)
+                state.flags |= chassis::kSafetyRunRequested;
+            state.sequence = ++chassisSafetySequence;
+            (void)PubPushMessageAt(chassisSafetyPublisher, &state, now);
+        }
+        if (feederCommandPublisher != nullptr)
+        {
+            feeder::Command feederCommand;
+            const bool      feederAllowed = outputAllowed &&
+                                            (remote.switch_left == rc::Left_Switch_e::UP) && shoot::WheelsReady();
+            if (feederAllowed && remote.switch_right == rc::Right_Switch_e::MIDDLE)
+                feederCommand.trigger = feeder::Trigger::Single;
+            else if (feederAllowed && remote.switch_right == rc::Right_Switch_e::DOWN)
+                feederCommand.trigger = feeder::Trigger::Continuous;
+            else
+                feederCommand.trigger = feeder::Trigger::Stop;
+            (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);
+        }
+        if (yawFollowPublisher != nullptr)
+        {
+            chassis::YawFollowState state{};
+            state.sequence       = ++yawFollowSequence;
+            state.version        = chassis::kYawFollowVersion;
+            state.encoder_age_ms = angleMath::AgeMs(now, yawControlFeedback.last_update_tick, frequency);
+            state.imu_age_ms     = angleMath::AgeMs(now, yawControlAttitude.tick, frequency);
+            if (yawMotor != nullptr && kYawAngleLimits.calibrated && yawControlFeedback.angle_initialized &&
+                angleMath::Fresh(now, yawControlFeedback.last_update_tick, kYawEncoderTimeoutMs, frequency))
+            {
+                const float direction = (kYawMotorReverse ? -1.0F : 1.0F) * kYawMotorToHeadingSign;
+                const float relative  = MotorEncoderDelta(kYawZeroRaw, yawControlFeedback.raw_angle) *
+                                        (360.0F / 8192.0F) * direction;
+                state.relative_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(relative), 100.0F);
+                state.flags             |= chassis::kYawFollowEncoderValid;
+            }
+            if (yawControlAttitude.valid && yawControlAttitude.heading_valid &&
+                angleMath::Fresh(now, yawControlAttitude.tick, kYawImuTimeoutMs, frequency) &&
+                std::fabs(yawControlAttitude.heading_rate_dps) <= 3276.7F)
+            {
+                state.world_yaw_rate_ddps = QuantizeCommand(yawControlAttitude.heading_rate_dps, 10.0F);
+                state.flags               |= chassis::kYawFollowInertialValid;
+            }
+            if (normalMode && outputAllowed && yawStabilizing && yawMotor != nullptr &&
+                OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
+                FeedbackSnapshot(*yawMotor).state == DM_STATE_ENABLE)
+                state.flags |= chassis::kYawFollowStabilized;
+            (void)PubPushMessageAt(yawFollowPublisher, &state, now);
+        }
+    }
+
+    /** @brief 云台控制任务：读取遥控器、更新三轴目标，并推进 DM MIT 发送。 */
+    void Task(void*)
+    {
+        const uint32_t frequency   = osKernelGetTickFreq();
+        const uint32_t periodTicks = std::max<uint32_t>(
+            1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));
+        uint32_t lastTick = osKernelGetTickCount();
+        for (;;)
+        {
+            const uint32_t now  = osKernelGetTickCount();
+            float          dt_s = static_cast<float>(now - lastTick) / static_cast<float>(frequency);
+            lastTick            = now;
+
+            // 调度被长时间占用时不使用异常 dt, 避免积分项和微分项出现尖峰。
+            if (dt_s <= 0.0F)
+                dt_s = kGimbalControlPeriodS;
+            //time是否可信
+            const bool timingValid = dt_s <= kGimbalMaxDtS;
+            if (!timingValid)
+                dt_s = kGimbalMaxDtS;
+
+            //获取遥控快照
+            const auto remote        = rc::Snapshot();
+            const bool outputAllowed = timingValid &&
+                                       rc::IsOnline() && safety::ShouldOutput();
 
 
-			//对命令归一化
-			float yawStick   = rc::Normalize(remote.channels[0]); //yaw摇杆值
-			float pitchStick = rc::Normalize(remote.channels[1]); //pitch摇杆值
+            //对命令归一化
+            float yawStick   = rc::Normalize(remote.channels[0]); //yaw摇杆值
+            float pitchStick = rc::Normalize(remote.channels[1]); //pitch摇杆值
 
-			//YAW的调试模式
-			if constexpr (kYawRemoteCommandTestEnabled)
-			{
-				const bool allowed = outputAllowed && kEnableYaw &&
-									 yawMotor != nullptr && FeedbackSnapshot(*yawMotor).angle_initialized &&
-									 remote.switch_left == rc::Left_Switch_e::MIDDLE;
-				const bool requested = remote.switch_right == rc::Right_Switch_e::UP;
-				yawStick             = remoteCommandTest.Update(now, allowed, requested,
-																kYawRemoteCommandTestConfig);
-				pitchStick = 0.0F;
-			}
-			if constexpr (kYawFixedTorqueTestEnabled)
-				UpdateYawFixedTorqueTest(outputAllowed && kEnableYaw, yawStick, now);
-			else if constexpr (kYawPositionMode)
-				UpdateInertialYaw(outputAllowed && kEnableYaw, yawStick, dt_s);
-			else
-				UpdateAxis(yawMotor, yawTarget, yawLqi, outputAllowed && kEnableYaw,
-						   kYawAngleLimits, yawStick,
-						   kYawPositionMode ? kYawTargetRateDps : kYawSpeedTestMaxDps,
-						   dt_s, kYawPositionMode);
-			UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed && kEnableAimPitch,
-					   kAimPitchAngleLimits, pitchStick, kAimPitchTargetRateDps, dt_s);
-			UpdateAxis(foldingpitchMotor, folding_pitchTarget, folding_pitchLqi, outputAllowed && kEnableFoldingPitch,
-					   kFoldingPitchAngleLimits, pitchStick, kFoldingPitchTargetRateDps, dt_s);
+            //YAW的调试模式
+            if constexpr (kYawRemoteCommandTestEnabled)
+            {
+                const bool allowed = outputAllowed && kEnableYaw &&
+                                     yawMotor != nullptr && FeedbackSnapshot(*yawMotor).angle_initialized &&
+                                     remote.switch_left == rc::Left_Switch_e::MIDDLE;
+                const bool requested = remote.switch_right == rc::Right_Switch_e::UP;
+                yawStick             = remoteCommandTest.Update(now, allowed, requested,
+                                                                kYawRemoteCommandTestConfig);
+                pitchStick = 0.0F;
+            }
+            if constexpr (kYawFixedTorqueTestEnabled)
+                UpdateYawFixedTorqueTest(outputAllowed && kEnableYaw, yawStick, now);
+            else if constexpr (kYawPositionMode)
+                UpdateInertialYaw(outputAllowed && kEnableYaw, yawStick, dt_s);
+            else
+                UpdateAxis(yawMotor, yawTarget, yawLqi, outputAllowed && kEnableYaw,
+                           kYawAngleLimits, yawStick,
+                           kYawPositionMode ? kYawTargetRateDps : kYawSpeedTestMaxDps,
+                           dt_s, kYawPositionMode);
+            UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed && kEnableAimPitch,
+                       kAimPitchAngleLimits, pitchStick, kAimPitchTargetRateDps, dt_s);
+            UpdateAxis(foldingpitchMotor, folding_pitchTarget, folding_pitchLqi, outputAllowed && kEnableFoldingPitch,
+                       kFoldingPitchAngleLimits, pitchStick, kFoldingPitchTargetRateDps, dt_s);
 
-			DMMotorTask();
-			if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
-			{
-				if (yawControlRequested && yawMotor != nullptr && !OutputRequested(*yawMotor))
-				{
-					yawFaultLatched = true;
-					yawStabilizing = false;
-					inertialYawTarget.Reset();
-					yawLqi.Reset();
-				}
-			}
-			if constexpr (InfantryInitialization::ENABLE_INTERBOARD)
-				PublishChassisState(remote, outputAllowed);
-			PublishYawControlSnapshot();
-			PublishAimPitchControlSnapshot();
-			PublishFoldingPitchControlSnapshot();
+            DMMotorTask();
+            if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
+            {
+                if (yawControlRequested && yawMotor != nullptr && !OutputRequested(*yawMotor))
+                {
+                    yawFaultLatched = true;
+                    yawStabilizing  = false;
+                    inertialYawTarget.Reset();
+                    yawLqi.Reset();
+                }
+            }
+            if constexpr (InfantryInitialization::ENABLE_INTERBOARD)
+                PublishChassisState(remote, outputAllowed);
+            PublishYawControlSnapshot();
+            PublishAimPitchControlSnapshot();
+            PublishFoldingPitchControlSnapshot();
 
-			const uint32_t next = now + periodTicks;
-			if (static_cast<int32_t>(next - osKernelGetTickCount()) > 0)
-				osDelayUntil(next);
-			else
-				osDelay(periodTicks);
-		}
-	}
+            const uint32_t next = now + periodTicks;
+            if (static_cast<int32_t>(next - osKernelGetTickCount()) > 0)
+                osDelayUntil(next);
+            else
+                osDelay(periodTicks);
+        }
+    }
 } // namespace
 
 void gimbal::Update()
 {
-	// 控制逻辑集中在云台任务中执行; 保留此入口供后续由统一调度器调用。
+    // 控制逻辑集中在云台任务中执行; 保留此入口供后续由统一调度器调用。
 }
 
 serialTasks::GimbalControlSnapshot gimbal::GetEncoderSnapshot()
 {
-	serialTasks::GimbalControlSnapshot snapshot{};
-	taskENTER_CRITICAL();
-	snapshot.control_tick = osKernelGetTickCount();
+    serialTasks::GimbalControlSnapshot snapshot{};
+    taskENTER_CRITICAL();
+    snapshot.control_tick = osKernelGetTickCount();
 
-	if (aimpitchMotor != nullptr)
-	{
-		auto&              axis     = snapshot.aim_pitch;
-		const AxisFeedback feedback = FeedbackSnapshot(*aimpitchMotor);
-		const bool         enabled  = OutputRequested(*aimpitchMotor);
-		axis.encoder                = {
-			.raw              = feedback.raw_angle,
-			.seen             = feedback.angle_initialized,
-			.last_update_tick = feedback.last_update_tick
-		};
-		axis.feedback_torque_nm      = feedback.torque_nm;
-		axis.speed_actual_dps        = feedback.speed_dps;
-		axis.output_enabled          = enabled;
-		axis.command_torque_nm       = enabled ? aimpitchMotor->MIT_controller.ref_torque : 0.0F;
-		axis.position_loop_torque_nm = enabled ? aim_pitchLqi.PositionCurrent() : 0.0F;
-		axis.speed_loop_torque_nm    = enabled ? aim_pitchLqi.SpeedCurrent() : 0.0F;
-		axis.tx_attempts             = aimpitchMotor->tx_enqueue_attempts;
-		axis.tx_failures             = aimpitchMotor->tx_enqueue_failures;
-		if (feedback.angle_initialized)
-		{
-			const bool  reverse     = aimpitchMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
-			const float positionDeg = static_cast<float>(MotorEncoderDelta(kAimPitchZeroRaw,
-																		   feedback.raw_angle)) *
-									  (360.0F / 8192.0F) * (reverse ? -1.0F : 1.0F);
-			axis.position_actual_deg = positionDeg;
-			if (enabled && aim_pitchTarget.Ready() &&
-				aim_pitchTarget.Epoch() == feedback.angle_epoch)
-				axis.position_target_deg = aim_pitchTarget.Target() -
-										   feedback.total_angle_deg + positionDeg;
-		}
-	}
+    if (aimpitchMotor != nullptr)
+    {
+        auto&              axis     = snapshot.aim_pitch;
+        const AxisFeedback feedback = FeedbackSnapshot(*aimpitchMotor);
+        const bool         enabled  = OutputRequested(*aimpitchMotor);
+        axis.encoder                = {
+            .raw              = feedback.raw_angle,
+            .seen             = feedback.angle_initialized,
+            .last_update_tick = feedback.last_update_tick
+        };
+        axis.feedback_torque_nm      = feedback.torque_nm;
+        axis.speed_actual_dps        = feedback.speed_dps;
+        axis.output_enabled          = enabled;
+        axis.command_torque_nm       = enabled ? aimpitchMotor->MIT_controller.ref_torque : 0.0F;
+        axis.position_loop_torque_nm = enabled ? aim_pitchLqi.PositionCurrent() : 0.0F;
+        axis.speed_loop_torque_nm    = enabled ? aim_pitchLqi.SpeedCurrent() : 0.0F;
+        axis.tx_attempts             = aimpitchMotor->tx_enqueue_attempts;
+        axis.tx_failures             = aimpitchMotor->tx_enqueue_failures;
+        if (feedback.angle_initialized)
+        {
+            const bool  reverse     = aimpitchMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+            const float positionDeg = static_cast<float>(MotorEncoderDelta(kAimPitchZeroRaw,
+                                                                           feedback.raw_angle)) *
+                                      (360.0F / 8192.0F) * (reverse ? -1.0F : 1.0F);
+            axis.position_actual_deg = positionDeg;
+            if (enabled && aim_pitchTarget.Ready() &&
+                aim_pitchTarget.Epoch() == feedback.angle_epoch)
+                axis.position_target_deg = aim_pitchTarget.Target() -
+                                           feedback.total_angle_deg + positionDeg;
+        }
+    }
 
-	if (foldingpitchMotor != nullptr)
-	{
-		auto&              axis     = snapshot.folding_pitch;
-		const AxisFeedback feedback = FeedbackSnapshot(*foldingpitchMotor);
-		const bool         enabled  = OutputRequested(*foldingpitchMotor);
-		axis.encoder                = {
-			.raw              = feedback.raw_angle,
-			.seen             = feedback.angle_initialized,
-			.last_update_tick = feedback.last_update_tick
-		};
-		axis.feedback_torque_nm      = feedback.torque_nm;
-		axis.speed_actual_dps        = feedback.speed_dps;
-		axis.output_enabled          = enabled;
-		axis.command_torque_nm       = enabled ? foldingpitchMotor->MIT_controller.ref_torque : 0.0F;
-		axis.position_loop_torque_nm = enabled ? folding_pitchLqi.PositionCurrent() : 0.0F;
-		axis.speed_loop_torque_nm    = enabled ? folding_pitchLqi.SpeedCurrent() : 0.0F;
-		axis.tx_attempts             = foldingpitchMotor->tx_enqueue_attempts;
-		axis.tx_failures             = foldingpitchMotor->tx_enqueue_failures;
-		if (feedback.angle_initialized)
-		{
-			const bool  reverse     = foldingpitchMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
-			const float positionDeg = static_cast<float>(MotorEncoderDelta(kFoldingPitchZeroRaw,
-																		   feedback.raw_angle)) *
-									  (360.0F / 8192.0F) * (reverse ? -1.0F : 1.0F);
-			axis.position_actual_deg = positionDeg;
-			if (enabled && folding_pitchTarget.Ready() &&
-				folding_pitchTarget.Epoch() == feedback.angle_epoch)
-				axis.position_target_deg = folding_pitchTarget.Target() -
-										   feedback.total_angle_deg + positionDeg;
-		}
-	}
+    if (foldingpitchMotor != nullptr)
+    {
+        auto&              axis     = snapshot.folding_pitch;
+        const AxisFeedback feedback = FeedbackSnapshot(*foldingpitchMotor);
+        const bool         enabled  = OutputRequested(*foldingpitchMotor);
+        axis.encoder                = {
+            .raw              = feedback.raw_angle,
+            .seen             = feedback.angle_initialized,
+            .last_update_tick = feedback.last_update_tick
+        };
+        axis.feedback_torque_nm      = feedback.torque_nm;
+        axis.speed_actual_dps        = feedback.speed_dps;
+        axis.output_enabled          = enabled;
+        axis.command_torque_nm       = enabled ? foldingpitchMotor->MIT_controller.ref_torque : 0.0F;
+        axis.position_loop_torque_nm = enabled ? folding_pitchLqi.PositionCurrent() : 0.0F;
+        axis.speed_loop_torque_nm    = enabled ? folding_pitchLqi.SpeedCurrent() : 0.0F;
+        axis.tx_attempts             = foldingpitchMotor->tx_enqueue_attempts;
+        axis.tx_failures             = foldingpitchMotor->tx_enqueue_failures;
+        if (feedback.angle_initialized)
+        {
+            const bool  reverse     = foldingpitchMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+            const float positionDeg = static_cast<float>(MotorEncoderDelta(kFoldingPitchZeroRaw,
+                                                                           feedback.raw_angle)) *
+                                      (360.0F / 8192.0F) * (reverse ? -1.0F : 1.0F);
+            axis.position_actual_deg = positionDeg;
+            if (enabled && folding_pitchTarget.Ready() &&
+                folding_pitchTarget.Epoch() == feedback.angle_epoch)
+                axis.position_target_deg = folding_pitchTarget.Target() -
+                                           feedback.total_angle_deg + positionDeg;
+        }
+    }
 
-	snapshot.yaw = yawControlSnapshot;
-	taskEXIT_CRITICAL();
-	return snapshot;
+    snapshot.yaw = yawControlSnapshot;
+    taskEXIT_CRITICAL();
+    return snapshot;
 }
 
 serialTasks::AxisSnapshot gimbal::GetYawControlSnapshot() //若要打印电机数据,Robot.cpp调用这个函数
 {
-	taskENTER_CRITICAL();
-	const auto snapshot = yawControlSnapshot;
-	taskEXIT_CRITICAL();
-	return snapshot;
+    taskENTER_CRITICAL();
+    const auto snapshot = yawControlSnapshot;
+    taskEXIT_CRITICAL();
+    return snapshot;
 }
 
 serialTasks::AxisSnapshot gimbal::GetAimPitchControlSnapshot() //或者这个
 {
-	taskENTER_CRITICAL();
-	const auto aimpitchsnapshot = aim_pitchControlSnapshot;
-	taskEXIT_CRITICAL();
-	return aimpitchsnapshot;
+    taskENTER_CRITICAL();
+    const auto aimpitchsnapshot = aim_pitchControlSnapshot;
+    taskEXIT_CRITICAL();
+    return aimpitchsnapshot;
 }
 
 serialTasks::AxisSnapshot gimbal::GetFoldingPitchMotorFeedbackSnapshot() //或者这个
 {
-	taskENTER_CRITICAL();
-	const auto foldingpitchsnapshot = folding_pitchControlSnapshot;
-	taskEXIT_CRITICAL();
-	return foldingpitchsnapshot;
+    taskENTER_CRITICAL();
+    const auto foldingpitchsnapshot = folding_pitchControlSnapshot;
+    taskEXIT_CRITICAL();
+    return foldingpitchsnapshot;
 }
 
 void gimbal::Init()
 {
-	if (taskHandle != nullptr)
-		return;
+    if (taskHandle != nullptr)
+        return;
 
-	const MIT_Init_Config_s yawConfig = MakeMotorConfig(
-														dm4310, kYawMotorMasterId, kYawMotorFeedbackId,
-														kYawMotorReverse);
-	const MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
-															 dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
-															 kAimPitchMotorReverse);
-	const MIT_Init_Config_s foldingpitchConfig = MakeMotorConfig(
-																 dm4340, kFoldingPitchMotorMasterId,
-																 kFoldingPitchMotorFeedbackId,
-																 kFoldingPitchMotorReverse
-																);
-	if constexpr (kEnableYaw || kReadYawEncoder)
-		yawMotor = MITMotorInit(&yawConfig);
-	if constexpr (kEnableAimPitch)
-		aimpitchMotor = MITMotorInit(&aimpitchConfig);
-	if constexpr (kEnableFoldingPitch)
-		foldingpitchMotor = MITMotorInit(&foldingpitchConfig);
-	if (((kEnableYaw || kReadYawEncoder) && yawMotor == nullptr) ||
-		(kEnableAimPitch && aimpitchMotor == nullptr)|| (kEnableFoldingPitch && foldingpitchMotor == nullptr))
-		Error_Handler();
+    const MIT_Init_Config_s yawConfig = MakeMotorConfig(
+        dm4310, kYawMotorMasterId, kYawMotorFeedbackId,
+        kYawMotorReverse);
+    const MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
+        dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
+        kAimPitchMotorReverse);
+    const MIT_Init_Config_s foldingpitchConfig = MakeMotorConfig(
+        dm4340, kFoldingPitchMotorMasterId,
+        kFoldingPitchMotorFeedbackId,
+        kFoldingPitchMotorReverse
+        );
 
-	if constexpr (kEnableYaw)
-		InitializeLqi("yaw", kYawLqiModel, kYawLqiConfig, yawLqi, kYawLqiGainSource);
-	if constexpr (kEnableAimPitch)
-		InitializeLqi("aimpitch", kAimPitchLqiModel, kAimPitchLqiConfig, aim_pitchLqi, kAimPitchLqiGainSource);
-	if constexpr (kEnableFoldingPitch)
-		InitializeLqi("foldingpitch", kFoldingPitchLqiModel,kFoldingPitchLqiConfig,folding_pitchLqi, kFoldingPitchLqiGainSource);
+    if constexpr (kEnableYaw || kReadYawEncoder)
+        yawMotor = MITMotorInit(&yawConfig);
+    if constexpr (kEnableAimPitch)
+        aimpitchMotor = MITMotorInit(&aimpitchConfig);
+    if constexpr (kEnableFoldingPitch)
+        foldingpitchMotor = MITMotorInit(&foldingpitchConfig);
+    if (((kEnableYaw || kReadYawEncoder) && yawMotor == nullptr) ||
+        (kEnableAimPitch && aimpitchMotor == nullptr) || (kEnableFoldingPitch && foldingpitchMotor == nullptr))
+        Error_Handler();
 
-	if constexpr (InfantryInitialization::ENABLE_INTERBOARD)
-	{
-		const bool commandTopic = interboard::RegisterTxTopic(
-															  chassis::kCommandTopicId, chassis::kCommandTopicName,
-															  sizeof(chassis::Command));
-		if (commandTopic)
-			chassisCommandPublisher = PubRegister(chassis::kCommandTopicName, sizeof(chassis::Command));
-		else
-			LOGERROR("[gimbal] chassis command TX topic registration failed");
+    if constexpr (kEnableYaw)
+        InitializeLqi("yaw", kYawLqiModel, kYawLqiConfig, yawLqi, kYawLqiGainSource);
+    if constexpr (kEnableAimPitch)
+        InitializeLqi("aimpitch", kAimPitchLqiModel, kAimPitchLqiConfig, aim_pitchLqi, kAimPitchLqiGainSource);
+    if constexpr (kEnableFoldingPitch)
+        InitializeLqi("foldingpitch", kFoldingPitchLqiModel, kFoldingPitchLqiConfig, folding_pitchLqi,
+                      kFoldingPitchLqiGainSource);
 
-		const bool safetyTopic = interboard::RegisterTxTopic(
-															 chassis::kSafetyTopicId, chassis::kSafetyTopicName,
-															 sizeof(chassis::SafetyState));
-		if (safetyTopic)
-			chassisSafetyPublisher = PubRegister(chassis::kSafetyTopicName, sizeof(chassis::SafetyState));
-		else
-			LOGERROR("[gimbal] chassis safety TX topic registration failed");
+    if constexpr (InfantryInitialization::ENABLE_INTERBOARD)
+    {
+        const bool commandTopic = interboard::RegisterTxTopic(
+            chassis::kCommandTopicId, chassis::kCommandTopicName,
+            sizeof(chassis::Command));
+        if (commandTopic)
+            chassisCommandPublisher = PubRegister(chassis::kCommandTopicName, sizeof(chassis::Command));
+        else
+            LOGERROR("[gimbal] chassis command TX topic registration failed");
 
-		const bool followTopic = interboard::RegisterTxTopic(chassis::kYawFollowTopicId,
-			chassis::kYawFollowTopicName, sizeof(chassis::YawFollowState), chassis::kYawFollowTxMaxAgeMs);
-		if (followTopic) yawFollowPublisher = PubRegister(chassis::kYawFollowTopicName, sizeof(chassis::YawFollowState));
-		else LOGERROR("[gimbal] yaw follow TX topic registration failed");
+        const bool safetyTopic = interboard::RegisterTxTopic(
+            chassis::kSafetyTopicId, chassis::kSafetyTopicName,
+            sizeof(chassis::SafetyState));
+        if (safetyTopic)
+            chassisSafetyPublisher = PubRegister(chassis::kSafetyTopicName, sizeof(chassis::SafetyState));
+        else
+            LOGERROR("[gimbal] chassis safety TX topic registration failed");
 
-		const bool feederTopic = interboard::RegisterTxTopic(feeder::kCommandTopicId,
-			feeder::kCommandTopicName, sizeof(feeder::Command));
-		if (feederTopic)
-			feederCommandPublisher = PubRegister(feeder::kCommandTopicName, sizeof(feeder::Command));
-		else
-			LOGERROR("[gimbal] feeder command TX topic registration failed");
+        const bool followTopic = interboard::RegisterTxTopic(chassis::kYawFollowTopicId,
+                                                             chassis::kYawFollowTopicName,
+                                                             sizeof(chassis::YawFollowState),
+                                                             chassis::kYawFollowTxMaxAgeMs);
+        if (followTopic)
+            yawFollowPublisher = PubRegister(chassis::kYawFollowTopicName, sizeof(chassis::YawFollowState));
+        else
+            LOGERROR("[gimbal] yaw follow TX topic registration failed");
 
-		if (chassisCommandPublisher == nullptr || chassisSafetyPublisher == nullptr ||
-			yawFollowPublisher == nullptr || feederCommandPublisher == nullptr)
-			LOGERROR("[gimbal] chassis publishers registration incomplete");
-	}
+        const bool feederTopic = interboard::RegisterTxTopic(feeder::kCommandTopicId,
+                                                             feeder::kCommandTopicName, sizeof(feeder::Command));
+        if (feederTopic)
+            feederCommandPublisher = PubRegister(feeder::kCommandTopicName, sizeof(feeder::Command));
+        else
+            LOGERROR("[gimbal] feeder command TX topic registration failed");
 
-	taskHandle = osThreadNew(Task, nullptr, &taskAttrs);
-	if (taskHandle == nullptr)
-		Error_Handler();
+        if (chassisCommandPublisher == nullptr || chassisSafetyPublisher == nullptr ||
+            yawFollowPublisher == nullptr || feederCommandPublisher == nullptr)
+            LOGERROR("[gimbal] chassis publishers registration incomplete");
+    }
+
+    taskHandle = osThreadNew(Task, nullptr, &taskAttrs);
+    if (taskHandle == nullptr)
+        Error_Handler();
 }

@@ -19,17 +19,17 @@
 extern "C" {
 #endif
 
-	/** @brief 根据 RobotConfig.hpp 的开关创建整车应用所需的通信及控制任务。
- *
- *  调用约定:
- *   - 必须在 FreeRTOS 调度器启动前调用 (当前由 freertos.c 的
- *     MX_FREERTOS_Init() 调用), 因为部分模块要求话题注册等操作
- *     发生在 osKernelStart() 之前。
- *   - 内部有幂等保护, 重复调用只生效一次。
- *   - 装配失败 (如双板链路启动失败) 会直接进入 Error_Handler(),
- *     不存在"带病运行"的中间状态。
- */
-	void InfantryInit();
+/** @brief 根据 RobotConfig.hpp 的开关创建整车应用所需的通信及控制任务。
+*
+*  调用约定:
+*   - 必须在 FreeRTOS 调度器启动前调用 (当前由 freertos.c 的
+*     MX_FREERTOS_Init() 调用), 因为部分模块要求话题注册等操作
+*     发生在 osKernelStart() 之前。
+*   - 内部有幂等保护, 重复调用只生效一次。
+*   - 装配失败 (如双板链路启动失败) 会直接进入 Error_Handler(),
+*     不存在"带病运行"的中间状态。
+*/
+void InfantryInit();
 
 #ifdef __cplusplus
 }

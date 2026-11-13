@@ -71,8 +71,11 @@ namespace
 			    .right_speed_dps    = feedback[1].speed,
 			};
 			const auto output = controller.Update(input, now, dt);
+		    //左摩擦使能
 			SetMotor(motors[0], output.wheels_enabled, output.wheel_speed_dps);
+		    //右摩擦使能
 			SetMotor(motors[1], output.wheels_enabled, output.wheel_speed_dps);
+
 			wheelsReady = output.wheels_ready;
 			DJI_Motor_Control(motors, 2U, dt);
 			const uint32_t next = now + 1U;

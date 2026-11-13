@@ -9,6 +9,7 @@ namespace shoot
     struct ControlConfig
     {
         //摩擦轮参数
+        //todo:待解决:魔数
         float    wheel_speed_dps{36000.0F};         //todo: 转子目标转速 6000 RPM
         float    wheel_acceleration_dps2{12000.0F}; //转子加速度
         float    wheel_ready_tolerance_dps{500.0F}; //转子与目标速度容忍误差

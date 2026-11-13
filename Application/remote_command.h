@@ -7,14 +7,15 @@ namespace robot
 {
     inline chassis::Mode SelectChassisMode(const rc::RC_Data_s& remote, bool outputEnabled)
     {
-        if (!outputEnabled) return chassis::Mode::Disabled;
+        if (!outputEnabled)
+            return chassis::Mode::Disabled;
         if (remote.switch_left == rc::Left_Switch_e::DOWN && remote.switch_right == rc::Right_Switch_e::UP)
             return chassis::Mode::FollowGimbal;
         return chassis::Mode::NoFollow;
     }
 
     inline bool ChassisRunRequested(const rc::RC_Data_s& remote, bool outputEnabled,
-                                    rc::Left_Switch_e normalRunSwitch)
+                                    rc::Left_Switch_e    normalRunSwitch)
     {
         const bool bothDown = remote.switch_left == rc::Left_Switch_e::DOWN &&
                               remote.switch_right == rc::Right_Switch_e::DOWN;

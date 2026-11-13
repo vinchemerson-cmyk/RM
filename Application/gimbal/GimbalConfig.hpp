@@ -90,11 +90,11 @@ inline constexpr bool kFoldingPitchPositionMode = true;
  * @note 非连续轴的行程必须落在零点 ±180 度内；跨越多圈需另配绝对位置传感器。
  * @fixme 根据机械安装确定
  */
-inline constexpr uint16_t kAimPitchZeroRaw   = 893U;
-inline constexpr uint16_t kFoldingPitchZeroRaw   = 0U;
-inline constexpr uint16_t kPitchTopRaw    = 120U;
-inline constexpr uint16_t kPitchBottomRaw = 1490U;
-inline constexpr uint16_t kYawZeroRaw     = 3741U;
+inline constexpr uint16_t kAimPitchZeroRaw     = 893U;
+inline constexpr uint16_t kFoldingPitchZeroRaw = 0U;
+inline constexpr uint16_t kPitchTopRaw         = 120U;
+inline constexpr uint16_t kPitchBottomRaw      = 1490U;
+inline constexpr uint16_t kYawZeroRaw          = 3741U;
 
 /** @brief 上、下实测顶点各向行程内留 7° 保护区；保护区内仅允许向水平零位方向运动。
  * @todo 等装车
@@ -103,9 +103,9 @@ inline constexpr float kAimPitchLimitMarginDeg     = 7.0F;
 inline constexpr float kFoldingPitchLimitMarginDeg = 7.0F;
 
 inline constexpr float kAimPitchTopDeg =
-	(static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
+    (static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
 inline constexpr float kAimPitchBottomDeg =
-	(static_cast<int32_t>(kPitchBottomRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
+    (static_cast<int32_t>(kPitchBottomRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
 
 static_assert(kAimPitchTopDeg + kAimPitchLimitMarginDeg < 0.0F &&
 			  kAimPitchBottomDeg - kAimPitchLimitMarginDeg > 0.0F,
@@ -121,7 +121,7 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
 	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
-// FoldingPitch 尚无实测零点和行程，保留未标定配置；启用前必须补齐。
+//todo FoldingPitch 尚无实测零点和行程，保留未标定配置；启用前必须补齐。
 inline constexpr uint16_t kFoldingPitchBottomDeg =290;
 inline constexpr uint16_t kFoldingPitchTopDeg = 0;
 

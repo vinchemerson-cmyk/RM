@@ -28,46 +28,47 @@
 
 namespace InfantryInitialization
 {
-	enum class BoardRole : std::uint8_t
-	{
-		Gimbal,
-		Chassis
-	};
-	inline constexpr BoardRole kBoardRole =
+    enum class BoardRole : std::uint8_t
+    {
+        Gimbal,
+        Chassis
+    };
+
+    inline constexpr BoardRole kBoardRole =
 #if INFANTRY_BOARD_GIMBAL
-		BoardRole::Gimbal;
+        BoardRole::Gimbal;
 #else
-		BoardRole::Chassis;
+    BoardRole::Chassis;
 #endif
 
-	// ---------- 两板共有 ----------
-	inline constexpr bool ENABLE_USB_SERIAL    = true;  // USB CDC 虚拟串口
-	inline constexpr bool ENABLE_IMU           = true;  // BMI088 六轴采样与姿态解算
-	inline constexpr bool ENABLE_INTERBOARD    = true; // 板间业务
-	inline constexpr bool ENABLE_ENCODER_UART7 = true;  // 云台 pitch / 底盘四轮遥测
-	inline constexpr bool ENABLE_BUZZER        = false; // 两板共享开关
+    // ---------- 两板共有 ----------
+    inline constexpr bool ENABLE_USB_SERIAL    = true;  // USB CDC 虚拟串口
+    inline constexpr bool ENABLE_IMU           = true;  // BMI088 六轴采样与姿态解算
+    inline constexpr bool ENABLE_INTERBOARD    = true;  // 板间业务
+    inline constexpr bool ENABLE_ENCODER_UART7 = true;  // 云台 pitch / 底盘四轮遥测
+    inline constexpr bool ENABLE_BUZZER        = false; // 两板共享开关
 
-	// ---------- 按角色装配 ----------
-	inline constexpr bool ENABLE_RC      = (kBoardRole == BoardRole::Gimbal);  // DR16 仅云台板
-	inline constexpr bool ENABLE_SAFETY  = (kBoardRole == BoardRole::Gimbal);  // 安全状态由云台板产生并转发
-	inline constexpr bool ENABLE_GIMBAL  = (kBoardRole == BoardRole::Gimbal);
-	inline constexpr bool ENABLE_SHOOT   = (kBoardRole == BoardRole::Gimbal);
-	inline constexpr bool ENABLE_CHASSIS = (kBoardRole == BoardRole::Chassis);
+    // ---------- 按角色装配 ----------
+    inline constexpr bool ENABLE_RC      = (kBoardRole == BoardRole::Gimbal); // DR16 仅云台板
+    inline constexpr bool ENABLE_SAFETY  = (kBoardRole == BoardRole::Gimbal); // 安全状态由云台板产生并转发
+    inline constexpr bool ENABLE_GIMBAL  = (kBoardRole == BoardRole::Gimbal);
+    inline constexpr bool ENABLE_SHOOT   = (kBoardRole == BoardRole::Gimbal);
+    inline constexpr bool ENABLE_CHASSIS = (kBoardRole == BoardRole::Chassis);
 
-	static_assert(!ENABLE_GIMBAL || (ENABLE_RC && ENABLE_SAFETY),
-				  "Gimbal requires remote control and output safety");
-	static_assert(!ENABLE_SHOOT || (ENABLE_RC && ENABLE_SAFETY),
-				  "Shooter requires remote control and output safety");
-	static_assert(ENABLE_GIMBAL == (kBoardRole == BoardRole::Gimbal),
-				  "Gimbal role mismatch");
-	static_assert(ENABLE_SHOOT == (kBoardRole == BoardRole::Gimbal),
-				  "Shooter role mismatch");
-	static_assert(ENABLE_CHASSIS == (kBoardRole == BoardRole::Chassis),
-				  "Chassis role mismatch");
-	static_assert(ENABLE_RC == (kBoardRole == BoardRole::Gimbal),
-				  "DR16 belongs to the gimbal board");
-	static_assert(ENABLE_SAFETY == (kBoardRole == BoardRole::Gimbal),
-				  "Safety state is sourced from the gimbal board");
+    static_assert(!ENABLE_GIMBAL || (ENABLE_RC && ENABLE_SAFETY),
+                  "Gimbal requires remote control and output safety");
+    static_assert(!ENABLE_SHOOT || (ENABLE_RC && ENABLE_SAFETY),
+                  "Shooter requires remote control and output safety");
+    static_assert(ENABLE_GIMBAL == (kBoardRole == BoardRole::Gimbal),
+                  "Gimbal role mismatch");
+    static_assert(ENABLE_SHOOT == (kBoardRole == BoardRole::Gimbal),
+                  "Shooter role mismatch");
+    static_assert(ENABLE_CHASSIS == (kBoardRole == BoardRole::Chassis),
+                  "Chassis role mismatch");
+    static_assert(ENABLE_RC == (kBoardRole == BoardRole::Gimbal),
+                  "DR16 belongs to the gimbal board");
+    static_assert(ENABLE_SAFETY == (kBoardRole == BoardRole::Gimbal),
+                  "Safety state is sourced from the gimbal board");
 }
 
 #endif

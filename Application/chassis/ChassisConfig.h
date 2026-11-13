@@ -15,69 +15,71 @@
 
 // 底盘电机所在的物理CAN控制器，不是某个电调的ID；总线中若存在同指令分组的其他电机，
 // 必须统一发送，不能让多个任务分别打包同一帧并互相覆盖其他电机的槽位。
-inline FDCAN_HandleTypeDef* const kChassisCanHandle = &hfdcan1;
-inline FDCAN_HandleTypeDef* const kFeederCanHandle = &hfdcan1;
-inline constexpr uint32_t         kFeederFeedbackId = 0x205U;
-inline constexpr bool             kFeederReverse = false;
-inline constexpr feeder::Config   kFeederControlConfig{};
+inline FDCAN_HandleTypeDef* const  kChassisCanHandle = &hfdcan1;
+inline FDCAN_HandleTypeDef* const  kFeederCanHandle  = &hfdcan1;
+inline constexpr uint32_t          kFeederFeedbackId = 0x205U;
+inline constexpr bool              kFeederReverse    = false;
+inline constexpr feeder::Config    kFeederControlConfig{};
 inline constexpr PID_Init_Config_s kFeederSpeedPid{
-	.kp = 20.0F, .ki = 5.0F, .kd = 0.0F,
-	.output_min = -8000.0F, .output_max = 8000.0F,
-	.integral_min = -3000.0F, .integral_max = 3000.0F,
+    .kp           = 20.0F, .ki              = 5.0F, .kd = 0.0F,
+    .output_min   = -8000.0F, .output_max   = 8000.0F,
+    .integral_min = -3000.0F, .integral_max = 3000.0F,
 };
 inline constexpr PID_Init_Config_s kFeederAnglePid{
-	.kp = 0.2F, .ki = 0.5F, .kd = 0.0F,
-	.output_min = -kFeederControlConfig.speed_dps, .output_max = kFeederControlConfig.speed_dps,
-	.integral_min = 100.0F, .integral_max = 100.0F,
+    .kp           = 0.2F, .ki                                    = 0.5F, .kd = 0.0F,
+    .output_min   = -kFeederControlConfig.speed_dps, .output_max = kFeederControlConfig.speed_dps,
+    .integral_min = 100.0F, .integral_max                        = 100.0F,
 };
 
 // 原设计为实物参数确认开关；当前chassis.cpp把校验入口注释了，因此此值暂不参与运行拦截。
 // 它与电机enabled不同：硬件确认是配置条件，enabled是某个控制周期的软件输出状态。
 inline constexpr bool kChassisHardwareConfirmed = true;
+
 /** @brief 单轮电机及传动配置；与下方几何参数数组使用相同轮序。 */
 struct ChassisWheelHardware
 {
     DJI::Motor_Type_e type{DJI::MOTOR_TYPE_NONE}; // 必须填写实际型号，默认NONE不是一台可用电机。
-    uint32_t feedback_id{}; // MCU接收电机反馈的标准帧ID；M3508/M2006通常为0x201..0x208，0表示未填。
-    bool reverse{};        // true统一反转该电机的反馈和输出，使逻辑正轮速符合drive_direction_deg。
-    float gear_ratio{};    // 转子速度/输出轴速度；例如19:1填写19，不能把轮径或拨盘槽数填在这里。
+    uint32_t          feedback_id{};              // MCU接收电机反馈的标准帧ID；M3508/M2006通常为0x201..0x208，0表示未填。
+    bool              reverse{};                  // true统一反转该电机的反馈和输出，使逻辑正轮速符合drive_direction_deg。
+    float             gear_ratio{};               // 转子速度/输出轴速度；例如19:1填写19，不能把轮径或拨盘槽数填在这里。
 };
+
 // FL、FR、BL、BR；同总线同指令帧必须由本任务独占发送
 // 四个条目都必须填实物数据；当前空条目会值初始化为NONE/0/false/0，不是自动分配电调ID。
 inline constexpr std::array<ChassisWheelHardware, chassis::kWheelCount>
 kChassisWheels{
-	//todo:
-	{
+    //todo:
+    {
 
-		{
-			//FL
-			.type        = DJI::M3508,
-			.feedback_id = 0x201,
-			.reverse     = true,
-			.gear_ratio  = 17
-		},
-		{
-			//FR
-			.type        = DJI::M3508,
-			.feedback_id = 0x202,
-			.reverse     = true,
-			.gear_ratio  = 17
-		},
-		{
-			//BL
-			.type        = DJI::M3508,
-			.feedback_id = 0x203,
-			.reverse     = true,
-			.gear_ratio  = 17
-		},
-		{
-			//BR
-			.type        = DJI::M3508,
-			.feedback_id = 0x204,
-			.reverse     = true,
-			.gear_ratio  = 17
-		}
-	},
+        {
+            //FL
+            .type        = DJI::M3508,
+            .feedback_id = 0x201,
+            .reverse     = true,
+            .gear_ratio  = 17
+        },
+        {
+            //FR
+            .type        = DJI::M3508,
+            .feedback_id = 0x202,
+            .reverse     = true,
+            .gear_ratio  = 17
+        },
+        {
+            //BL
+            .type        = DJI::M3508,
+            .feedback_id = 0x203,
+            .reverse     = true,
+            .gear_ratio  = 17
+        },
+        {
+            //BR
+            .type        = DJI::M3508,
+            .feedback_id = 0x204,
+            .reverse     = true,
+            .gear_ratio  = 17
+        }
+    },
 };
 
 
@@ -86,45 +88,45 @@ kChassisWheels{
 // kFL/FR/BL/BRDirectionDeg、kWheelRadiusM、kWheelMaxSpeedDps须有对应定义，不能仅凭变量名推断数值。
 inline constexpr std::array<chassis::WheelGeometry, chassis::kWheelCount>
 kChassisGeometry{
-	{
-		{ // 左前 FL
-			.x_m                  = +0.236F,
-			.y_m                  = +0.236F,
-			.drive_direction_deg  = -45,
-			.radius_m             = 0.072,
-			.max_output_speed_dps = 50,
-		},
-		{ // 右前 FR
-			.x_m                  = +0.236F,
-			.y_m                  = -0.236F,
-			.drive_direction_deg  = 45,
-			.radius_m             = 0.072,
-			.max_output_speed_dps = 50,
-		},
-		{ // 左后 BL
-			.x_m                  = -0.236F,
-			.y_m                  = +0.236F,
-			.drive_direction_deg  = 45,
-			.radius_m             = 0.072,
-			.max_output_speed_dps = 50,
-		},
-		{ // 右后 BR
-			.x_m                  = -0.236F,
-			.y_m                  = -0.236F,
-			.drive_direction_deg  = -45,
-			.radius_m             = 0.072,
-			.max_output_speed_dps = 50,
-		},
-	}
+    {
+        { // 左前 FL
+            .x_m                  = +0.236F,
+            .y_m                  = +0.236F,
+            .drive_direction_deg  = -45,
+            .radius_m             = 0.072,
+            .max_output_speed_dps = 50,
+        },
+        { // 右前 FR
+            .x_m                  = +0.236F,
+            .y_m                  = -0.236F,
+            .drive_direction_deg  = 45,
+            .radius_m             = 0.072,
+            .max_output_speed_dps = 50,
+        },
+        { // 左后 BL
+            .x_m                  = -0.236F,
+            .y_m                  = +0.236F,
+            .drive_direction_deg  = 45,
+            .radius_m             = 0.072,
+            .max_output_speed_dps = 50,
+        },
+        { // 右后 BR
+            .x_m                  = -0.236F,
+            .y_m                  = -0.236F,
+            .drive_direction_deg  = -45,
+            .radius_m             = 0.072,
+            .max_output_speed_dps = 50,
+        },
+    }
 };
 // 这是整车的速度/加速度能力，不是某个电调的电流上限；空配置各项为0，不能用于有效规划。
 inline constexpr chassis::MotionLimits
 kChassisMotionLimits{
-	//todo:电机的限制
-	.max_translation_mps           = 5,
-	.max_yaw_dps                   = 90,
-	.translation_acceleration_mps2 = 3,
-	.yaw_acceleration_dps2         = 45
+    //todo:电机的限制
+    .max_translation_mps           = 5,
+    .max_yaw_dps                   = 90,
+    .translation_acceleration_mps2 = 3,
+    .yaw_acceleration_dps2         = 45
 };
 
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
@@ -137,31 +139,31 @@ inline constexpr float kSpinFrequencyHz  = 0.2F;
 static_assert(kSpinAmplitudeDps >= 0.0F, "Spin amplitude must be non-negative");
 static_assert(kSpinFrequencyHz > 0.0F, "Spin frequency must be positive");
 static_assert(kSpinBiasDps >= kSpinAmplitudeDps,
-			  "Continuous spin bias must cover the amplitude");
+              "Continuous spin bias must cover the amplitude");
 static_assert(kSpinBiasDps + kSpinAmplitudeDps <= kChassisMotionLimits.max_yaw_dps,
-			  "Spin yaw exceeds chassis max yaw");
+              "Spin yaw exceeds chassis max yaw");
 
 // todo:底盘运动映射到摇杆通道
 //  通道索引与rc::RC_Data_s.channels对应；当前定义被注释，不能认为Task已经有可用映射。
 //  恢复时逐项实测：前后、左右平移、左右旋转各自使用哪个物理摇杆轴。
- inline constexpr unsigned kChassisForwardChannel    = 1U;
- inline constexpr unsigned kChassisLeftChannel       = 0U;
- inline constexpr unsigned kChassisYawChannel        = 2U;
+inline constexpr unsigned kChassisForwardChannel = 1U;
+inline constexpr unsigned kChassisLeftChannel    = 0U;
+inline constexpr unsigned kChassisYawChannel     = 2U;
 
 // 跟随时右摇杆瞄准，左摇杆平移；平移方向相对枪口，在底盘板转换坐标。
-inline constexpr unsigned kChassisFollowForwardChannel = 3U;
-inline constexpr unsigned kChassisFollowLeftChannel = 2U;
+inline constexpr unsigned              kChassisFollowForwardChannel = 3U;
+inline constexpr unsigned              kChassisFollowLeftChannel    = 2U;
 inline constexpr chassis::FollowConfig kChassisFollowConfig{};
-inline constexpr uint32_t kChassisFollowImuTimeoutMs = 20U;
+inline constexpr uint32_t              kChassisFollowImuTimeoutMs = 20U;
 static_assert(kChassisFollowForwardChannel < rc::CHANNEL_COUNT && kChassisFollowLeftChannel < rc::CHANNEL_COUNT);
 static_assert(kChassisFollowConfig.max_yaw_dps <= kChassisMotionLimits.max_yaw_dps);
 static_assert(kChassisFollowConfig.acceleration_dps2 <= kChassisMotionLimits.yaw_acceleration_dps2);
 
 // 右手系规定目标vx前正、vy左正、yaw逆时针正；下面的Sign只修正遥控输入方向。
 // 三个系数相互独立，+1保留通道符号，-1反转；不能用它们补偿单轮电机安装错误。
-inline constexpr float    kChassisForwardSign       = 1.0F;
-inline constexpr float    kChassisLeftSign          = 1.0F;
-inline constexpr float    kChassisYawSign           = 1.0F;
+inline constexpr float kChassisForwardSign = 1.0F;
+inline constexpr float kChassisLeftSign    = 1.0F;
+inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
 inline constexpr auto     kChassisRunSwitch         = rc::Left_Switch_e::MIDDLE; // 当前用左拨杆中位请求运行，仍须安全总许可。
@@ -176,7 +178,7 @@ inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                     
 inline constexpr PID_Init_Config_s kChassisWheelSpeedPi{
     .kp           = 0.04F,    // P项：速度误差乘kp，误差单位为转子°/s，输出为电流指令码。
     .ki           = 0.05F,    // I项：累计速度误差*实际dt，再乘ki；增大可消除静差，也可能增加超调。
-    .kd           = 0.0F,    // D为0，当前只使用PI；不对带噪声的轮速反馈做微分。
+    .kd           = 0.0F,     // D为0，当前只使用PI；不对带噪声的轮速反馈做微分。
     .output_min   = -4000.0F, // PI总输出下限，单位指令码，不能直接解释为-4000A。
     .output_max   = 4000.0F,  // PI总输出上限；需与具体电调协议、负载及整车功率预算核对。
     .integral_min = -2000.0F, // 积分项对输出的贡献下限，不是误差积分的时间上限。
