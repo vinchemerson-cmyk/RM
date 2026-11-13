@@ -46,6 +46,16 @@ endif()
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
+# 编译器缓存：命中时直接复用上次的 .o，未安装 ccache 时自动跳过。
+find_program(INFANTRY_CCACHE_PROGRAM ccache)
+if(INFANTRY_CCACHE_PROGRAM)
+    set(CMAKE_C_COMPILER_LAUNCHER "${INFANTRY_CCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${INFANTRY_CCACHE_PROGRAM}")
+    message(STATUS "ccache: ${INFANTRY_CCACHE_PROGRAM}")
+else()
+    message(STATUS "ccache: not found, build without cache")
+endif()
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
