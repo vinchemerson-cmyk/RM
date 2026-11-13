@@ -78,7 +78,7 @@ namespace chassis
             {
                 configured_ = false; // 先撤销旧配置的有效标志，避免本次配置失败后仍按旧配置输出。
                 Reset();             // 清零车体速度斜坡的历史目标，不是清除机械参数或电机PI。
-                float reference = 0.0F;
+                auto reference = 0.0F;
                 for (const auto& [x_m,
                          y_m,
                          drive_direction_deg,
@@ -86,7 +86,8 @@ namespace chassis
                          max_output_speed_dps] : geometry)
                 {
                     //每个轮子安装位置到机器人底盘坐标原点的距离，
-                    reference = std::fmax(reference, std::hypot(x_m, y_m));
+                    reference = std::fmax(reference, std::hypot(x_m, y_m)//中间计算避免不必要的溢出 / 下溢
+                        );
                     //最终取所有轮子中最大的安装半径
                 }
                 if (!std::isfinite(reference) || reference <= 0.0F)
@@ -99,9 +100,9 @@ namespace chassis
                     const auto& w = geometry[i]; //取出当前轮子的几何参数
 
                     //把轮子的安装角度转化为二维平面上的单位方向向量（X和Y的分量）
-                    const float theta  = std::remainder(w.drive_direction_deg, 360.0F) * kDegToRad;
-                    const float tx     = std::cos(theta), ty = std::sin(theta);
-                    //得到轮子的单位驱动方向
+                    const float theta = std::remainder(w.drive_direction_deg, 360.0F) * kDegToRad;
+                    const float tx    = std::cos(theta), ty = std::sin(theta);
+                    // 得到轮子的单位驱动方向
                     // 轮心速度=(vx-omega*y, vy+omega*x)，沿(tx,ty)投影后，
                     // 旋转项系数为(-y*tx+x*ty)，单位m；这是速度耦合系数，不是实际转矩。
                     const float moment = -w.y_m * tx + w.x_m * ty;
@@ -110,7 +111,10 @@ namespace chassis
                     rows_[i] = {tx, ty, moment}; // 缓存原始投影系数，Update直接复用，避免周期内重复三角计算。
                     // 前两项无量纲，moment为长度；除以最大安装半径使三列尺度接近，
                     // 减少几何尺寸对行列式阈值的影响。仅用于检查，实际轮速计算仍用原始moment。
-                    const float normalized[]{tx, ty, moment / reference};
+                    const float normalized[]
+                    {
+                        tx, ty, moment / reference
+                    };
                     // 单轮行向量a的外积a^T*a累加到G；r、c是三自由度列的索引，不是轮子编号。
                     for (unsigned r = 0; r < 3; ++r)
                         for (unsigned c = 0; c < 3; ++c)
