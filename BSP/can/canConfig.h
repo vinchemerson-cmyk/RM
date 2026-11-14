@@ -108,6 +108,7 @@ namespace canConfig
 		static constexpr bool     IS_CLASSIC        = false;
 		static constexpr uint32_t FD_FORMAT         = FDCAN_FD_CAN;
 
+	    //把驱动看作一个处理模块
 		//发送
 		struct Input
 		{

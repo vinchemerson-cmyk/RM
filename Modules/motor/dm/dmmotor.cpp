@@ -72,7 +72,11 @@ namespace
 		return Send(motor, input) == HAL_OK && valid;//<-发送
 	}
 
-	void DecodeFeedback(FdcanType* attribute)
+    /**
+     * @brief 触发can接收中断后,解码反馈数据
+     * @param attribute 中断触发的回调函数
+     */
+    void DecodeFeedback(FdcanType* attribute)
 	{
 		// BSP已检查ID/帧格式；本层仍严格检查MIT反馈长度，不把板间长帧截为8字节解析。
 		if (attribute == nullptr || attribute->module_handle == nullptr) return;
@@ -82,13 +86,13 @@ namespace
 		const auto&          [rx_len, rx_buffer] = motor.motor_can_instance->output;
 		dmProtocol::Feedback raw{};
 		if (!dmProtocol::Unpack(rx_buffer.data(), rx_len, motor.protocol_limits, raw) ||
-			raw.motor_id != attribute->master_id)//解析反馈帧
+			raw.motor_id != attribute->master_id)//解析反馈帧,原始数据暂时存到Feedback.raw里
 			return;
 
 		const auto sign       = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE ? -1.0F : 1.0F;//反转标志
 		const auto position   = sign * raw.position;
 		auto&       feedback   = motor.measure;
-		const float span       = motor.protocol_limits.position_max - motor.protocol_limits.position_min;
+		const float span       = motor.protocol_limits.position_max - motor.protocol_limits.position_min;//电机最大运动行程
 
 		if (motor.rx_init_flag == 0)
 		{
@@ -98,8 +102,9 @@ namespace
 			motor.rx_init_flag     = 1;
 		}else
 		{
-			// 先把上一帧的值保存下来，再判断是否跨圈。
+			// 先把上一帧的值保存下来，
 			feedback.last_position = feedback.position;
+		    //再判断是否跨圈。
 			if (position - feedback.last_position > span * 0.5F && feedback.total_round > INT32_MIN)
 				--feedback.total_round;
 			else if (position - feedback.last_position < -span * 0.5F && feedback.total_round < INT32_MAX)
@@ -107,9 +112,9 @@ namespace
 			feedback.position       = position;
 			feedback.total_position = position + static_cast<float>(feedback.total_round) * span;
 		}
-		feedback.velocity         = sign * raw.velocity;
-		feedback.torque           = sign * raw.torque;
-		feedback.state            = raw.state;
+		feedback.velocity         = sign * raw.velocity;//速率
+		feedback.torque           = sign * raw.torque;//扭矩
+		feedback.state            = raw.state;//{@see DMMotor_Err_state_e}
 		feedback.T_Mos            = raw.mos_temperature;
 		feedback.T_Rotor          = raw.rotor_temperature;
 		feedback.last_update_tick = osKernelGetTickCount();

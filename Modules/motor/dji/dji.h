@@ -38,25 +38,26 @@
 
 namespace DJI
 {
-	/** @brief 当前 DJI 电机驱动所支持的型号。 */
-	enum Motor_Type_e
-	{
-		MOTOR_TYPE_NONE = 0,
-		GM6020,
-		M3508,
-		M2006,
-	};
+    /** @brief 当前 DJI 电机驱动所支持的型号。 */
+    enum Motor_Type_e
+    {
+        MOTOR_TYPE_NONE = 0,
+        GM6020,
+        M3508,
+        M2006,
+    };
 
-	/** @brief DJI 电机的控制器、型号和经典 CAN 注册配置。 */
-	struct Motor_Init_Config_s
-	{
-		DJ_Motor_Controller_Init_s controller_param_init_config{};
-		DJ_Motor_Control_Setting_s controller_setting_init_config{};
-		Motor_Type_e            motor_type{};
-		classicCanConfigType    can_init_config{};
-	};
+    /** @brief DJI 电机的控制器、型号和经典 CAN 注册配置。 */
+    struct Motor_Init_Config_s
+    {
+        DJ_Motor_Controller_Init_s controller_param_init_config{};
+        DJ_Motor_Control_Setting_s controller_setting_init_config{};
+        Motor_Type_e               motor_type{};
+        classicCanConfigType       can_init_config{};
+    };
 
 }
+
 /**
  * @brief 单个 DJI 电机的完整运行实例。
  * @note 本结构由 DJI_Motor_Init() 填充, 上层只读取 feedback 并写入 motor_settings。
@@ -64,18 +65,18 @@ namespace DJI
  */
 struct DJI_Motor_s
 {
-	DJ_Motor_Controller_s                     controller{};
-	DJ_Motor_Control_Setting_s                motor_settings{};
-	DJI::Motor_Type_e                      motor_type{DJI::MOTOR_TYPE_NONE};
-	Motor_Feedback_s                       feedback{};
-	CAN_<canConfig::classicCan>::Instance* can_instance{};
-	bool                                   enabled{};
+    DJ_Motor_Controller_s                  controller{};
+    DJ_Motor_Control_Setting_s             motor_settings{};
+    DJI::Motor_Type_e                      motor_type{DJI::MOTOR_TYPE_NONE};
+    Motor_Feedback_s                       feedback{};
+    CAN_<canConfig::classicCan>::Instance* can_instance{};
+    bool                                   enabled{};
 
-	//尝试入队成功次数
-	uint32_t                               tx_enqueue_attempts{};
-	
-	//尝试入队失败次数
-	uint32_t                               tx_enqueue_failures{};
+    //尝试入队成功次数
+    uint32_t tx_enqueue_attempts{};
+
+    //尝试入队失败次数
+    uint32_t tx_enqueue_failures{};
 };
 
 /**

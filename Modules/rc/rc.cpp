@@ -3,6 +3,8 @@
  * @brief UART5 DMA+Idle 接收 DR16 DBUS，发布一致的遥控状态快照。
  */
 #include "rc.h"
+
+#include "FSi6xConfig.hpp"
 #include "dbus.h"
 #include "cmsis_os2.h"
 #include "FreeRTOS.h"
@@ -14,7 +16,6 @@ namespace
 {
 	osThreadId_t             taskHandle   = nullptr;
 	usart*                   uartInstance = nullptr;
-	rc::DbusStreamParser     parser{};
 	uint32_t                 lastReceiveTick{};
 	constexpr osThreadAttr_t taskAttrs = {
 		.name = "RCTask", .stack_size = 2048U, .priority = osPriorityAboveNormal,
@@ -28,14 +29,14 @@ namespace
 		const auto&    rx   = instance->Receive();
 		const uint32_t size = rx.rx_size <= rx.rx_buffer.size() ? rx.rx_size : rx.rx_buffer.size();
 		const uint32_t now  = osKernelGetTickCount();
-		if (now - lastReceiveTick > rc::OFFLINE_TIMEOUT_MS)
+		if (now - lastReceiveTick > FSi6XConfig::FSI6X_DAEMON_TIMEOUT)
 			parser.Reset();
 		lastReceiveTick = now;
-		rc::RC_Data_s decoded{};
+		FSi6XConfig::RC_Data_s decoded{};
 		if (parser.Push(rx.rx_buffer.data(), size, decoded) != 0U)//接受数据并解码,解码数据保存在decode
 		{
 			decoded.last_update_tick = now;
-			rc::RC                   = decoded;
+			FSi6XConfig::RC                   = decoded;
 		}
 		// BSP 在此回调返回后统一重启普通模式 DMA，避免重复 Abort/启动。
 	}
@@ -43,14 +44,15 @@ namespace
 	/** @brief 保留遥控任务入口；掉线由每个消费者即时查询。 */
 	void Task(void*)
 	{
+
 		for (;;)
-			osDelay(rc::TASK_PERIOD_MS);
+			osDelay(FSi6XConfig::TASK_PERIOD_MS);
 	}
 }
 
-rc::RC_Data_s rc::RC{};
+FSi6XConfig::RC_Data_s FSi6XConfig::RC{};
 
-rc::RC_Data_s rc::Snapshot()
+FSi6XConfig::RC_Data_s FSi6XConfig::Snapshot()
 {
 	taskENTER_CRITICAL();
 	const RC_Data_s snapshot = RC;
@@ -58,31 +60,31 @@ rc::RC_Data_s rc::Snapshot()
 	return snapshot;
 }
 
-float rc::Normalize(const uint16_t raw)
+float FSi6XConfig::Normalize(const uint16_t raw)
 {
-	const int32_t delta = static_cast<int32_t>(raw) - CHANNEL_CENTER;
+	const int32_t delta = static_cast<int32_t>(raw) - FSi6XConfig::SBUSProtocol::CHANNEL_CENTER;
 	if (delta >= -static_cast<int32_t>(CHANNEL_DEADBAND) &&
 		delta <= static_cast<int32_t>(CHANNEL_DEADBAND))
 		return 0.0F;
-	if (raw <= CHANNEL_MIN)
+	if (raw <= FSi6XConfig::SBUSProtocol::CHANNEL_MIN)
 		return NORMALIZED_MIN;
-	if (raw >= CHANNEL_MAX)
+	if (raw >= FSi6XConfig::SBUSProtocol::CHANNEL_MAX)
 		return NORMALIZED_MAX;
 	return static_cast<float>(delta) / static_cast<float>(CHANNEL_MAX - CHANNEL_CENTER);
 }
 
-float rc::RightHorizontal() { return Normalize(Snapshot().channels[0]); }
-float rc::RightVertical() { return Normalize(Snapshot().channels[1]); }
-float rc::LeftHorizontal() { return Normalize(Snapshot().channels[2]); }
-float rc::LeftVertical() { return Normalize(Snapshot().channels[3]); }
+float FSi6XConfig::RightHorizontal() { return Normalize(Snapshot().channels[0]); }
+float FSi6XConfig::RightVertical() { return Normalize(Snapshot().channels[1]); }
+float FSi6XConfig::LeftHorizontal() { return Normalize(Snapshot().channels[2]); }
+float FSi6XConfig::LeftVertical() { return Normalize(Snapshot().channels[3]); }
 
-bool rc::IsOnline()
+bool FSi6XConfig::IsOnline()
 {
 	const RC_Data_s state = Snapshot();
 	return state.received && osKernelGetTickCount() - state.last_update_tick <= OFFLINE_TIMEOUT_MS;
 }
 
-void rc::CreateRCTask()
+void FSi6XConfig::CreateRCTask()
 {
 	if (taskHandle == nullptr)
 		taskHandle = osThreadNew(Task, nullptr, &taskAttrs);
@@ -90,7 +92,7 @@ void rc::CreateRCTask()
 		Error_Handler();
 }
 
-void rc::Init()
+void FSi6XConfig::Init()
 {
 	if (uartInstance == nullptr)
 	{

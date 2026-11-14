@@ -135,6 +135,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Modules/algorithm/angle_math.h
         Modules/imu/ImuConfig.hpp
         Modules/algorithm/KalmanFilter/kalmanFilter.hpp
+        Modules/rc/FSi6xConfig.hpp
+        Modules/rc/FSi6x.hpp
 )
 
 # Add STM32CubeMX generated sources

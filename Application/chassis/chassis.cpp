@@ -428,6 +428,7 @@ namespace
             for (unsigned i = 0; i < chassis::kWheelCount; ++i)
                 failures[i] = motors[i]->tx_enqueue_failures;
             failures[chassis::kWheelCount] = feederMotor->tx_enqueue_failures;
+
             //发送控制帧
             DJI_Motor_Control(motors, chassis::kWheelCount + 1U, timingValid ? dt : kChassisControlPeriodS);
             for (unsigned i = 0; i < chassis::kWheelCount; ++i)

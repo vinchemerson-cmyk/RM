@@ -112,7 +112,7 @@ struct DMMotorInstance
 	int                  rx_init_flag{};                             //初始接收标志位
 	uint32_t             tx_enqueue_attempts{};                      //发送队列尝试
 	uint32_t             tx_enqueue_failures{};                      //如果该值过高请检查接线
-	uint32_t             feedback_sequence{};                        //反馈序列
+	uint32_t             feedback_sequence{};                        //反馈序列编号
 	uint32_t             enable_sequence{};                          //使能序列
 	uint32_t             enable_tick{};                              //使能的时刻
 	bool                 enable_pending{};                           //发送但未反馈

@@ -183,7 +183,7 @@ namespace chassis
                     vy = vy_ + (vy - vy_) * step / delta;
                 }
                 yaw         = yaw_ + Limit(yaw - yaw_, yawStep); // 旋转斜坡：在上次目标上叠加受限的变化量。
-                float scale = 1.0F;                              // 四轮共用缩放系数，1表示当前无需进一步限速。
+                auto scale = 1.0F;                             // 四轮统一降额系数
                 for (unsigned i = 0; i < kWheelCount; ++i)
                 {
                     const auto& row = rows_[i];
@@ -195,7 +195,7 @@ namespace chassis
                                       (geometry_[i].radius_m * kDegToRad);
                     if (!std::isfinite(output[i]))
                         return Fail(output);
-                    const float magnitude = std::fabs(output[i]);
+                    const float magnitude = std::fabs(output[i]);//求各轮组轮速绝对值
                     if (magnitude > geometry_[i].max_output_speed_dps)
                         // 每个超速轮给出一个可接受比例，最终取最小值满足所有轮子的不同上限。
                         scale = std::fmin(scale, geometry_[i].max_output_speed_dps / magnitude);

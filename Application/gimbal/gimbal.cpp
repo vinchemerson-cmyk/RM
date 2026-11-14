@@ -152,7 +152,7 @@ namespace
         return config;
     }
 
-    constexpr float kRadToDeg = 57.29577951308232F;
+    constexpr auto kRadToDeg = 57.29577951308232F;
 
     /** @brief 复制 DM 反馈，再转换为 LQI 使用的度、度/秒和 N·m。 */
     AxisFeedback FeedbackSnapshot(const DMMotorInstance& motor)

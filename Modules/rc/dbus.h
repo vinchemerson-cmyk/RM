@@ -5,12 +5,12 @@
 #include <cstring>
 #include "rc.h"
 
-namespace rc
+namespace FSi6XConfig
 {
 	/** @brief 解码完整 DR16 帧；失败时保持 result 原值。 */
 	inline bool DecodeDbusFrame(const uint8_t* bytes, const size_t size, RC_Data_s& result)
 	{
-		if (bytes == nullptr || size != FRAME_LENGTH)
+		if (bytes == nullptr || size != SBUSProtocol::FRAME_LEN)
 			return false;
 		RC_Data_s decoded{};
 		decoded.channels[0] = (bytes[0] | (bytes[1] << 8U)) & 0x07FFU;
@@ -19,7 +19,7 @@ namespace rc
 							   (bytes[4] << 10U)) & 0x07FFU;
 		decoded.channels[3] = ((bytes[4] >> 1U) | (bytes[5] << 7U)) & 0x07FFU;
 		for (uint16_t channel : decoded.channels)
-			if (channel < CHANNEL_MIN || channel > CHANNEL_MAX)
+			if (channel < SBUSProtocol::CHANNEL_MIN || channel > SBUSProtocol::CHANNEL_MAX)
 				return false;
 		const uint8_t left  = (bytes[5] >> 6U) & 0x03U;
 		const uint8_t right = (bytes[5] >> 4U) & 0x03U;
