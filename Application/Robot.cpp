@@ -17,7 +17,6 @@ namespace
     constexpr size_t kApplicationStackBytes = 4096U +
                                               (InfantryInitialization::ENABLE_USB_SERIAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_IMU ? 3072U : 0U) +
-                                              (InfantryInitialization::ENABLE_RC ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_SAFETY ? 1024U : 0U) +
                                               (InfantryInitialization::ENABLE_GIMBAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_SHOOT ? 3072U : 0U) +

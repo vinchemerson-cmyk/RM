@@ -27,7 +27,7 @@ Modules 层是"能力"层: 提供与应用无关的驱动、算法和服务, 不
 |--------------------|------------------------------------|----------------------------------------------|
 | FDCAN1 RX FIFO0    | `dji.cpp` `MotorFeedbackCallback`  | 直接更新电机反馈结构 (含 total_angle 解卷绕) |
 | FDCAN2 RX FIFO0    | `interboard.cpp` `OnCanRx`         | 帧入 osMessageQueue, 交给 InterboardTask     |
-| UART5 DMA+Idle     | `rc.cpp` `OnReceive`               | DBUS 帧解析, 标量写入 `rc::RC`               |
+| UART5 DMA+Idle     | `rc.cpp` `OnReceive`               | SBUS 帧解析并发布一致的 RC 快照                |
 | UART7 DMA+Idle     | `uart_serial_task.cpp` `OnReceive` | 数据分包入队                                 |
 | USB CDC OUT        | `usbd_cdc_if.c` `CDC_Receive_HS`   | 重新准备接收缓冲区，不回传收到的数据         |
 | SPI2 DMA 完成/错误 | `Bmi088.cpp` HAL 回调              | 释放信号量唤醒等待任务                       |
@@ -84,15 +84,13 @@ Modules 层是"能力"层: 提供与应用无关的驱动、算法和服务, 不
 达妙 (DM)、MIT 模式、LK9025、HT04 的参数结构。协议与 DJI 不同, 接入时需另写驱动, 不复用 `DJI_Motor_Control()`。当前仅
 `DMMotor_Controller_InitPids()` 有实现。
 
-## rc — 遥控器 (DT7 / DR16 / DBUS)
+## rc — 遥控器 (FSi6x / SBUS)
 
-- **链路**: UART5, 100000 波特, 9 位字长+偶校验（8E1）；使用 RoboMaster 18 字节 DBUS。BSP 注册普通模式 DMA+Idle，DMA 实例位于
-  AXI SRAM。
-- **解析**: 字节 0..5 含四个 11 位摇杆及两个 2 位拨杆；6..13 为鼠标；14..15 为键盘；16..17
-  为拨轮/保留。无固定帧头，校验通道、拨杆及鼠标按键范围后接受，跨回调保存残帧。任务通过短临界区 `rc::Snapshot()` 读取完整状态。
-- **掉线**: `IsOnline()` = 100ms 内收到过合法帧; 全局状态 `rc::RC` 供所有模块读取。
-- **自恢复**: 非法候选逐字节滑动重新定位，超过 100ms 无接收则清除残帧；DMA 由 BSP 在回调结束后统一重启。
-- 上层接口: `RightHorizontal/RightVertical/LeftVertical/LeftHorizontal()`、`RC.switch_left/switch_right`、`IsOnline()`。
+- **链路**: UART5 DMA+Idle；协议层在 `FSi6x.hpp`，UART 与 SBUS 通道映射在 `FSi6xConfig.hpp`。
+- **解析**: 校验 25 字节帧头、帧尾、frame-lost/failsafe 标志，解包 16 个 11 位通道；字节流解析器可跨 DMA 回调保留残帧并重新同步。
+- **映射**: 上层快照保持右 X/Y、左 X/Y 的现有顺序；左右拨杆默认映射 SBUS CH9/CH10（索引 8/9），发射机必须将两路配置为三档开关，并按实物方向核对极性。
+- **并发/掉线**: ISR 在短临界区发布快照，任务侧用 `rc::Snapshot()` 读取；`rc::IsOnline()` 以 100ms 为超时。BSP 在回调结束后重启 DMA。
+- 上层接口: `RightHorizontal/RightVertical/LeftVertical/LeftHorizontal()`、`RC_Data_s.switch_left/switch_right`、`IsOnline()`。
 
 ## safety — 急停与输出使能
 

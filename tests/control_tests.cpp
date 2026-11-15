@@ -11,9 +11,10 @@
 #include "chassis/chassis_control.h"
 #include "chassis/chassis_follow.h"
 #include "gimbal/yaw_control.h"
-#include "motor/angle_target.h"
+#include "motor/target.h"
 #include "remote_command.h"
 #include "communication/interboard_wire.h"
+#include "rc/FSi6x.hpp"
 
 namespace
 {
@@ -31,6 +32,27 @@ namespace
         }
     }
     constexpr float kGravity = 9.79140F;
+
+    std::array<std::uint8_t, rc::sbus::kFrameLength> MakeSbusFrame(
+        const std::array<std::uint16_t, rc::sbus::kChannelCount>& channels,
+        std::uint8_t flags = 0U)
+    {
+        std::array<std::uint8_t, rc::sbus::kFrameLength> frame{};
+        frame[0] = rc::sbus::kFrameHead;
+        frame[23] = flags;
+        for (std::size_t channel = 0U; channel < channels.size(); ++channel)
+        {
+            for (unsigned bit = 0U; bit < 11U; ++bit)
+            {
+                if ((channels[channel] & (1U << bit)) == 0U)
+                    continue;
+                const std::size_t frameBit = channel * 11U + bit;
+                frame[1U + frameBit / 8U] |= static_cast<std::uint8_t>(1U << (frameBit % 8U));
+            }
+        }
+        frame[24] = rc::sbus::kFrameEnd;
+        return frame;
+    }
     std::array<float, 3> Gravity(float roll, float pitch)
     {
         roll *= angleMath::kDegToRad;
@@ -232,6 +254,40 @@ namespace
             }
     }
 
+    void Sbus()
+    {
+        std::array<std::uint16_t, rc::sbus::kChannelCount> channels{};
+        channels.fill(1024U);
+        channels[0] = 172U;
+        channels[1] = 1811U;
+        channels[8] = 600U;
+        channels[15] = 1800U;
+        const auto bytes = MakeSbusFrame(channels);
+
+        rc::sbus::Frame decoded{};
+        Check(rc::sbus::DecodeFrame(bytes.data(), bytes.size(), decoded), "SBUS frame decodes");
+        Check(decoded.channels == channels, "all sixteen packed SBUS channels decode");
+
+        rc::sbus::StreamParser parser;
+        std::array<std::uint8_t, 3> noise{0xAAU, 0x55U, 0x7EU};
+        Check(parser.Push(noise.data(), noise.size(), decoded) == 0U, "stream parser ignores preamble noise");
+        Check(parser.Push(bytes.data(), 12U, decoded) == 0U, "stream parser retains a partial frame");
+        Check(parser.Push(bytes.data() + 12U, bytes.size() - 12U, decoded) == 1U,
+              "stream parser completes a frame split across DMA callbacks");
+        Check(decoded.channels == channels, "stream parser publishes the decoded frame");
+
+        auto invalid = MakeSbusFrame(channels, rc::sbus::kFlagFailsafe);
+        Check(!rc::sbus::DecodeFrame(invalid.data(), invalid.size(), decoded),
+              "failsafe SBUS frames are rejected");
+        invalid = MakeSbusFrame(channels, rc::sbus::kFlagFrameLost);
+        Check(!rc::sbus::DecodeFrame(invalid.data(), invalid.size(), decoded),
+              "frame-lost SBUS frames are rejected");
+        invalid = bytes;
+        invalid[24] = 0x01U;
+        Check(!rc::sbus::DecodeFrame(invalid.data(), invalid.size(), decoded),
+              "invalid SBUS frame end is rejected");
+    }
+
     void Coupled()
     {
         // Two independent plants: gun inertia/drag coupled to a first-order rotating chassis.
@@ -295,6 +351,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "freshness") == 0) Freshness();
     else if (std::strcmp(argv[1], "remote") == 0) Remote();
     else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
+    else if (std::strcmp(argv[1], "sbus") == 0) Sbus();
     else Check(false, "Unknown test suite");
     std::printf("%s passed\n", argv[1]);
 }
