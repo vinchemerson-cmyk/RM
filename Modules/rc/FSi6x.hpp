@@ -21,8 +21,8 @@ namespace rc::sbus
         std::uint8_t flags{};
     };
 
-    /** @brief 解码一帧标准 SBUS；失帧、failsafe 或格式错误时不修改 output。 */
-    inline bool DecodeFrame(const std::uint8_t* bytes, std::size_t size, Frame& output)
+    /** @brief 把一帧标准 SBUS分别切割,存入每个通道中；失帧、failsafe 或格式错误时不修改 output。 */
+    inline bool DecodeFrame(const std::uint8_t* bytes, const std::size_t size, Frame& output)
     {
         if (bytes == nullptr || size != kFrameLength || bytes[0] != kFrameHead ||
             bytes[24] != kFrameEnd ||
@@ -33,10 +33,10 @@ namespace rc::sbus
         decoded.flags = bytes[23];
         for (std::size_t channel = 0U; channel < kChannelCount; ++channel)
         {
-            const std::size_t bitOffset = channel * 11U;
-            const std::size_t byteIndex = 1U + bitOffset / 8U;
-            const unsigned shift = static_cast<unsigned>(bitOffset % 8U);
-            const std::uint32_t packed =
+            const std::size_t   bitOffset = channel * 11U;
+            const std::size_t   byteIndex = 1U + bitOffset / 8U;
+            const unsigned      shift     = bitOffset % 8U;
+            const std::uint32_t packed    =
                 static_cast<std::uint32_t>(bytes[byteIndex]) |
                 (static_cast<std::uint32_t>(bytes[byteIndex + 1U]) << 8U) |
                 (static_cast<std::uint32_t>(bytes[byteIndex + 2U]) << 16U);

@@ -16,21 +16,19 @@ namespace rc::config
 {
     inline constexpr auto kUartHandle = &huart5;
     inline constexpr std::uint32_t kOfflineTimeoutMs = 100U;
-
-    // SBUS indexes are zero-based. Restore the public API order: right X/Y, left X/Y.
+    //左右摇杆通道值定义
     inline constexpr std::array<std::uint8_t, CHANNEL_COUNT> kStickChannels{0U, 1U, 3U, 2U};
     // Assign two three-position transmitter switches to these channels before enabling robot output.
-    inline constexpr std::uint8_t kLeftSwitchChannel = 8U;
-    inline constexpr std::uint8_t kRightSwitchChannel = 9U;
-    inline constexpr bool kLeftSwitchHighMeansUp = true;
-    inline constexpr bool kRightSwitchHighMeansUp = true;
+    inline constexpr std::uint8_t kSWASwitchChannel = 7U;
+    inline constexpr std::uint8_t kSWBSwitchChannel = 8U;
+    inline constexpr std::uint8_t kSWCSwitchChannel = 9U;
+    inline constexpr std::uint8_t kSWDSwitchChannel = 10U;
+    inline constexpr bool kSwitchHighMeansUp = false;
+    inline constexpr bool kRightSwitchHighMeansUp = false;
 
     inline constexpr std::uint16_t kSwitchLowThreshold =
-        static_cast<std::uint16_t>((CHANNEL_MIN + CHANNEL_CENTER) / 2U);
+        (CHANNEL_MIN + CHANNEL_CENTER) / 2U;
     inline constexpr std::uint16_t kSwitchHighThreshold =
-        static_cast<std::uint16_t>((CHANNEL_CENTER + CHANNEL_MAX) / 2U);
+        (CHANNEL_CENTER + CHANNEL_MAX) / 2U;
 
-    static_assert(kLeftSwitchChannel < sbus::kChannelCount);
-    static_assert(kRightSwitchChannel < sbus::kChannelCount);
-    static_assert(kLeftSwitchChannel != kRightSwitchChannel);
 } // namespace rc::config

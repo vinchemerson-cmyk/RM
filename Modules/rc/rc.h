@@ -5,32 +5,56 @@
 
 namespace rc
 {
-    inline constexpr std::uint8_t CHANNEL_COUNT = 4U;
+    inline constexpr std::uint8_t CHANNEL_COUNT = 6U;
     inline constexpr std::uint16_t CHANNEL_MIN = 172U;
     inline constexpr std::uint16_t CHANNEL_MAX = 1811U;
     inline constexpr std::uint16_t CHANNEL_CENTER = 1024U;
     inline constexpr std::uint16_t CHANNEL_DEADBAND = 10U;
 
-    enum class Right_Switch_e : std::uint8_t
+     enum class CH_SW_Status_c
     {
-        UP = 1U,
-        DOWN = 2U,
-        MIDDLE = 3U,
+        DOWN,
+        MIDDLE,
+         UP,
     };
 
-    enum class Left_Switch_e : std::uint8_t
-    {
-        UP = 1U,
-        DOWN = 2U,
-        MIDDLE = 3U,
-    };
+     inline CH_SW_Status_c CH7_SWA_e{};
+     inline CH_SW_Status_c CH8_SWB_e{};
+     inline CH_SW_Status_c CH9_SWC_e{};
+     inline CH_SW_Status_c CH10_SWD_e{};
+    //     enum class CH7_SWA_e : std::uint8_t
+    // {
+    //     DOWN = 1U,
+    //     UP = 2U,
+    // };
+    //
+    // enum class CH8_SWB_e : std::uint8_t
+    // {
+    //     DOWN = 1U,
+    //     UP = 2U,
+    // };
+    //
+    // enum class CH9_SWC_e : std::uint8_t
+    // {
+    //     DOWN = 1U,
+    //     MIDDLE = 2U,
+    //     UP = 3U,
+    // };
+    //
+    // enum class CH10_SWD_e : std::uint8_t
+    // {
+    //     DOWN = 1U,
+    //     UP = 2U,
+    // };
 
     /** @brief 标准化后的遥控状态；摇杆通道顺序为右X、右Y、左X、左Y。 */
     struct RC_Data_s
     {
         std::uint16_t channels[CHANNEL_COUNT]{};
-        Left_Switch_e switch_left{};
-        Right_Switch_e switch_right{};
+        CH_SW_Status_c CH7_SWA_e{};
+        CH_SW_Status_c CH8_SWB_e{};
+        CH_SW_Status_c CH9_SWC_e{};
+        CH_SW_Status_c CH10_SWD_e{};
         bool received{};
         std::uint32_t last_update_tick{};
     };

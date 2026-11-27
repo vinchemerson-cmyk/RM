@@ -6,6 +6,7 @@
 #include "FSi6x.hpp"
 #include "FSi6xConfig.hpp"
 #include "FreeRTOS.h"
+#include "cmsis_os2.h"
 #include "main.h"
 #include "task.h"
 #include "usart/usart.hpp"
@@ -29,16 +30,17 @@ namespace
         for (const std::uint8_t channel : rc::config::kStickChannels)
             if (!valid(channel))
                 return false;
-        return valid(rc::config::kLeftSwitchChannel) && valid(rc::config::kRightSwitchChannel);
+        return valid(rc::config::kSWASwitchChannel) && valid(rc::config::kSWBSwitchChannel);
     }
 
-    std::uint8_t DecodeSwitch(std::uint16_t raw, bool highMeansUp)
+    rc::CH_SW_Status_c DecodeSwitch(std::uint16_t raw)
     {
         if (raw < rc::config::kSwitchLowThreshold)
-            return static_cast<std::uint8_t>(highMeansUp ? rc::Left_Switch_e::DOWN : rc::Left_Switch_e::UP);
+            return rc::CH_SW_Status_c::DOWN;
         if (raw > rc::config::kSwitchHighThreshold)
-            return static_cast<std::uint8_t>(highMeansUp ? rc::Left_Switch_e::UP : rc::Left_Switch_e::DOWN);
-        return static_cast<std::uint8_t>(rc::Left_Switch_e::MIDDLE);
+            return rc::CH_SW_Status_c::UP;
+
+        return rc::CH_SW_Status_c::MIDDLE;
     }
 
     /** @brief USART 接收回调运行于中断上下文；只解码并短暂发布一份快照。 */
@@ -59,14 +61,14 @@ namespace
             return;
 
         rc::RC_Data_s decoded{};
-        for (std::size_t i = 0U; i < rc::CHANNEL_COUNT; ++i)
+        for (std::size_t i = 1U; i <= rc::CHANNEL_COUNT; ++i)
             decoded.channels[i] = frame.channels[rc::config::kStickChannels[i]];
-        decoded.switch_left = static_cast<rc::Left_Switch_e>(
-            DecodeSwitch(frame.channels[rc::config::kLeftSwitchChannel],
-                         rc::config::kLeftSwitchHighMeansUp));
-        decoded.switch_right = static_cast<rc::Right_Switch_e>(
-            DecodeSwitch(frame.channels[rc::config::kRightSwitchChannel],
-                         rc::config::kRightSwitchHighMeansUp));
+
+        decoded.CH7_SWA_e = DecodeSwitch(frame.channels[rc::config::kSWASwitchChannel]);
+        decoded.CH8_SWB_e = DecodeSwitch(frame.channels[rc::config::kSWBSwitchChannel]);
+        decoded.CH9_SWC_e = DecodeSwitch(frame.channels[rc::config::kSWCSwitchChannel]);
+        decoded.CH10_SWD_e = DecodeSwitch(frame.channels[rc::config::kSWDSwitchChannel]);
+
         decoded.received = true;
         decoded.last_update_tick = now;
 
