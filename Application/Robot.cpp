@@ -107,8 +107,8 @@ void InfantryInit(void)
         if constexpr (InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Gimbal)
         {
             //serialTasks::CreateEncoderSerialTask(gimbal::GetAimPitchControlSnapshot);
-            //serialTasks::CreateEncoderSerialTask(gimbal::GetFoldingPitchMotorFeedbackSnapshot);
-            serialTasks::CreateAxisSerialTask(gimbal::GetAimPitchControlSnapshot);
+            serialTasks::CreateAxisSerialTask(gimbal::GetFoldingPitchMotorFeedbackSnapshot);
+            //serialTasks::CreateAxisSerialTask(gimbal::GetAimPitchControlSnapshot);
             //serialTasks::CreateAxisSerialTask( gimbal::GetYawControlSnapshot);
         }
         else

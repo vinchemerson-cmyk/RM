@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "cmsis_os2.h"
 #include "FreeRTOS.h"
@@ -513,14 +514,72 @@ namespace
         EnableAxis(yawMotor);
     }
 
-    void FoldFoldingPitchMotor()
+    /** @brief 每周期追踪当前选定的折叠轴编码器目标。 */
+    void UpdateFoldingPitchPreset(std::optional<uint16_t> rawTarget, bool outputAllowed, float dt_s)
     {
-        UpdateAxis(foldingpitchMotor,)
+        if (foldingpitchMotor == nullptr)
+            return;
+
+        auto& motor = *foldingpitchMotor;
+        const AxisFeedback feedback = FeedbackSnapshot(motor);
+        foldingControlFeedback = feedback;
+        foldingControlTargetSpeedDps = 0.0F;
+
+        const auto stop = [&motor]()
+        {
+            if (OutputRequested(motor))
+                StopAxis(motor, folding_pitchTarget, folding_pitchLqi);
+            else
+            {
+                folding_pitchTarget.Reset();
+                folding_pitchLqi.Reset();
+            }
+        };
+
+        const bool feedbackFresh = feedback.angle_initialized &&
+                                   osKernelGetTickCount() - feedback.last_update_tick <= motor.feedback_timeout_ms;
+        const bool motorHealthy = feedback.state == DM_STATE_DISABLE || feedback.state == DM_STATE_ENABLE;
+        const bool reverse = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+        const auto& limits = kFoldingPitchAngleLimits;
+        if (!outputAllowed || !kEnableFoldingPitch || !kFoldingPitchPositionMode || !rawTarget ||
+            !folding_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
+            !std::isfinite(feedback.speed_dps) || !limits.AllowsSpeed(feedback.raw_angle, reverse, 0.0F))
+        {
+            stop();
+            return;
+        }
+
+        if (!folding_pitchTarget.Ready() || folding_pitchTarget.Epoch() != feedback.angle_epoch)
+        {
+            stop();
+            if (!folding_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                                          feedback.angle_epoch, reverse))
+                return;
+        }
+
+        const float previousTarget = folding_pitchTarget.Target();
+        if (!folding_pitchTarget.Contains(limits, feedback.total_angle_deg) ||
+            !folding_pitchTarget.StepToRaw(limits, *rawTarget, reverse, kFoldingPitchTargetRateDps, dt_s))
+        {
+            stop();
+            return;
+        }
+
+        const float targetAngle = folding_pitchTarget.Target();
+        foldingControlTargetSpeedDps = (targetAngle - previousTarget) / dt_s;
+        const float torqueNm = folding_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps, dt_s);
+        DMMotorSetMITTorque(&motor, torqueNm);
+        EnableAxis(&motor);
     }
 
-    void UnfoldFoldingPitchMotor()
+    void FoldFoldingPitchMotor(bool outputAllowed, float dt_s)
     {
-        
+        UpdateFoldingPitchPreset(kFoldingPitchFoldedRaw, outputAllowed, dt_s);
+    }
+
+    void UnfoldFoldingPitchMotor(bool outputAllowed, float dt_s)
+    {
+        UpdateFoldingPitchPreset(kFoldingPitchUnfoldedRaw, outputAllowed, dt_s);
     }
 
     /** @brief 使用本次计算反馈发布诊断；禁止在此重新读取最新电机反馈。 */
@@ -599,9 +658,9 @@ namespace
     {
         if (foldingpitchMotor == nullptr)
             return;
-        serialTasks::AxisSnapshot snapshot{};
-        snapshot.encoder = {foldingControlFeedback.raw_angle, foldingControlFeedback.angle_initialized,
-                            foldingControlFeedback.last_update_tick};
+        serialTasks::AxisSnapshot snapshot;
+        snapshot.encoder = {.raw = foldingControlFeedback.raw_angle, .seen = foldingControlFeedback.angle_initialized,
+                            .last_update_tick = foldingControlFeedback.last_update_tick};
         const bool enabled           = OutputRequested(*foldingpitchMotor);
         snapshot.position_actual_deg = foldingControlFeedback.total_angle_deg;
         snapshot.position_target_deg = folding_pitchTarget.Ready()
@@ -771,12 +830,11 @@ namespace
                        kAimPitchAngleLimits, pitchStick, kAimPitchTargetRateDps, dt_s);
 
             if (remote.CH7_SWA_e == rc::CH_SW_Status_c::DOWN)
-            {
-                FoldFoldingPitchMotor();
-
-            }
-            // UpdateAxis(foldingpitchMotor, folding_pitchTarget, folding_pitchLqi, outputAllowed && kEnableFoldingPitch,
-            //            kFoldingPitchAngleLimits, pitchStick, kFoldingPitchTargetRateDps, dt_s);
+                FoldFoldingPitchMotor(outputAllowed, dt_s);
+            else if (remote.CH7_SWA_e == rc::CH_SW_Status_c::UP)
+                UnfoldFoldingPitchMotor(outputAllowed, dt_s);
+            else
+                UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
 
             //用来发送使能帧
             DMMotorTask();

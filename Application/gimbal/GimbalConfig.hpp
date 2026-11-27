@@ -8,6 +8,7 @@
 #define INFANTRY_H723_GIMBAL_CONFIG_HPP
 
 #include <cstdint>
+#include <optional>
 
 #include "fdcan.h"
 #include "main.h"
@@ -47,7 +48,7 @@ inline FDCAN_HandleTypeDef* const kGimbalCanHandle = &hfdcan3;
 /** @brief 两轴 LQI 运动使能；pitch 保留行程方向保护。 */
 inline constexpr bool kEnableYaw   = true;
 inline constexpr bool kEnableAimPitch = true;
-inline constexpr bool kEnableFoldingPitch = true; // 控制与实测限位尚未实现，保持禁用。
+inline constexpr bool kEnableFoldingPitch = true; // 注册电机并接收反馈，运动须通过限位和目标校验。
 
 /** @brief 独立于 yaw 运动使能保留编码器采集；禁用运动后仍可打印反馈。 */
 inline constexpr bool kReadYawEncoder = true;
@@ -75,7 +76,6 @@ inline constexpr bool kYawMotorReverse   = true;
 inline constexpr bool kAimPitchMotorReverse = false;
 inline constexpr bool kFoldingPitchMotorReverse = false;
 
-/** @brief 每台 DM 电机使用独立的 MIT 命令帧，不再共享 GM6020 的 0x1FE 电流帧。 */
 
 /**
  * @brief 位置模式请求；标定模式保留该配置，但禁止两轴运动。
@@ -121,19 +121,21 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
 	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
-//todo FoldingPitch 尚无实测零点和行程，保留未标定配置；启用前必须补齐。
+// 折叠、展开目标使用遥测的单圈编码器值（0..8191）。实测后分别填写。
+inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = std::nullopt;
+inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = std::nullopt;
+
+// 实测零点、行程和方向后再将 calibrated 设为 true。
 inline constexpr uint16_t kFoldingPitchBottomDeg =290;
 inline constexpr uint16_t kFoldingPitchTopDeg = 0;
 
 inline constexpr MotorAngleLimits kFoldingPitchAngleLimits{
-	.calibrated = true,
+	.calibrated = false,
 	.continuous = false,
 	.zero_raw     = kFoldingPitchZeroRaw,
 	.min_deg    = (kFoldingPitchMotorReverse ? -kFoldingPitchBottomDeg : kFoldingPitchTopDeg) + kFoldingPitchLimitMarginDeg,
 	.max_deg    = (kFoldingPitchMotorReverse ? -kFoldingPitchTopDeg : kFoldingPitchBottomDeg) - kFoldingPitchLimitMarginDeg,
 };
-// static_assert(!kEnableFoldingPitch || kFoldingPitchAngleLimits.IsConfigured(),
-// 			  "FoldingPitch requires measured limits before it can be enabled");
 
 //如果开启偏航位置模式 (kYawPositionMode=true)，则必须配置好偏航角度限制
 static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.IsConfigured(),

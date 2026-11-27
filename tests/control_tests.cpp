@@ -133,6 +133,25 @@ namespace
         Check(target.Update(27, 2, 0, 120, 30, 0.01F), "Target recovers after data restored");
         Near(target.Target(), 27, 0, "Recovery anchors to current heading");
         Check(!target.Update(0, 0, 0, 120, 30, 0.01F), "Zero epoch rejected");
+
+        const MotorAngleLimits travel{true, false, 8190U, -3.0F, 3.0F};
+        for (bool reverse : {false, true})
+        {
+            const float sign = reverse ? -1.0F : 1.0F;
+            MotorAngleTarget preset;
+            Check(preset.Sync(travel, 360.0F, travel.zero_raw, 1U, reverse), "Preset anchors to current turn");
+            Check(preset.StepToRaw(travel, 14U, reverse, 10.0F, 0.05F), "Preset crosses encoder zero");
+            Near(preset.Target(), 360.0F + sign * 0.5F, 0.001F, "Preset respects the rate limit");
+            const float endpoint = 360.0F + sign * 16.0F * (360.0F / 8192.0F);
+            for (int i = 0; i < 2; ++i)
+            {
+                Check(preset.StepToRaw(travel, 14U, reverse, 10.0F, 0.05F), "Preset remains valid at the destination");
+                Near(preset.Target(), endpoint, 0.001F, "Preset stops and holds at the requested count");
+            }
+            Check(!preset.StepToRaw(travel, 200U, reverse, 10.0F, 0.05F), "Out-of-travel preset is rejected");
+            Check(!preset.StepToRaw(travel, 8192U, reverse, 10.0F, 0.05F), "Invalid raw count is rejected");
+            Near(preset.Target(), endpoint, 0.001F, "Rejected preset leaves target unchanged");
+        }
     }
 
     void Follow()

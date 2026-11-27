@@ -4,6 +4,7 @@
 
 #ifndef INFANTRY_H723_SPEED_TARGET_H
 #define INFANTRY_H723_SPEED_TARGET_H
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -244,6 +245,23 @@ class MotorAngleTarget
 			}
 			target_deg_ = next;
 			return target_deg_;
+		}
+
+		/** @brief 将限位轴的单圈编码器目标转换为连续角度，并按最大速率推进。 */
+		[[nodiscard]] bool StepToRaw(const MotorAngleLimits& limits, uint16_t raw, bool feedback_reverse,
+									 float max_rate_dps, float dt_s)
+		{
+			if (!ready_ || limits.continuous || !limits.AllowsSpeed(raw, feedback_reverse, 0.0F) ||
+				!std::isfinite(max_rate_dps) || max_rate_dps <= 0.0F || !std::isfinite(dt_s) || dt_s <= 0.0F)
+				return false;
+
+			const float degrees_per_count = (360.0F / 8192.0F) * (feedback_reverse ? -1.0F : 1.0F);
+			const float destination = zero_offset_deg_ + MotorEncoderDelta(limits.zero_raw, raw) * degrees_per_count;
+			const float max_step = max_rate_dps * dt_s;
+			if (!std::isfinite(max_step))
+				return false;
+			target_deg_ = std::clamp(destination, target_deg_ - max_step, target_deg_ + max_step);
+			return true;
 		}
 
 		/** @brief 判断当前连续角度是否仍在标定行程内。 */
