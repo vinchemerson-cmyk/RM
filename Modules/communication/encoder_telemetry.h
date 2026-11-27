@@ -92,14 +92,14 @@ namespace serialTasks
 
 		char        v[8][24]{};
 		const float values[]{
-			sps.position_target_deg,
-			sps.position_actual_deg,
-			sps.speed_target_dps,
-			sps.speed_actual_dps,
-			sps.position_loop_torque_nm,
-			sps.speed_loop_torque_nm,
-			sps.command_torque_nm,
-			sps.feedback_torque_nm
+            sps.position_target_deg,     //目标位置角度
+            sps.position_actual_deg,     //实际位置角度
+            sps.speed_target_dps,        //目标速度dps
+            sps.speed_actual_dps,        //实际速度dps
+            sps.position_loop_torque_nm, //位置环力矩
+            sps.speed_loop_torque_nm,    //速度环力矩
+            sps.command_torque_nm,       //命令力矩
+            sps.feedback_torque_nm       //反馈力矩
 		};
 		for (size_t i = 0; i < 8U; ++i) decimal(values[i], v[i]);
 		const int count = std::snprintf(buffer, capacity,

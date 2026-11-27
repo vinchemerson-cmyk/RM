@@ -72,7 +72,7 @@ namespace chassis
         std::int16_t  relative_yaw_cdeg{};   // 枪口相对底盘前方，逆时针正，0.01°。
         std::int16_t  world_yaw_rate_ddps{}; // 枪口实测惯性航向角速度，0.1°/s。
         std::uint16_t encoder_age_ms{};      // 发布时传感器年龄，不传跨板时钟。
-        std::uint16_t imu_age_ms{};
+        std::uint16_t imu_age_ms{};         //imu数据年龄
         std::uint16_t sequence{};
         std::uint8_t  flags{};
         std::uint8_t  version{};
