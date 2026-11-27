@@ -4,7 +4,7 @@
  *
  * 控制管线 (GimbalTask, 周期约 1ms):
  *   1. 计算 dt 并检查遥控、安全和反馈时效；异常时停止输出并复位目标。
- *   2. yaw 积分惯性航向目标，pitch 积分编码器位置目标；LQI 计算转矩指令 (N·m)。
+ *   2. 过障平台用 EXAMEN 对地俯仰修正电机位置目标；LQI 计算转矩指令 (N·m)。
  *   3. DMMotorSetMITTorque() 设置目标，DMMotorTask() 按 DM 协议定时发送。
  *   4. MIT 的 Kp/Kd 均为零，位置/速度闭环由应用层 LQI 完成。
  *
@@ -33,11 +33,13 @@
 #include "remote_command.h"
 #include "RobotCommand.hpp"
 #include "RobotConfig.hpp"
+#include "platform_pitch.h"
 #include "yaw_control.h"
 #include "algorithm/LADRC/ladrc.h"
 #include "chassis/ChassisConfig.h"
 #include "communication/interboard.h"
 #include "imu/ImuTask.h"
+#include "imu/ExamenPitch.h"
 #include "message_center/message_center.h"
 #include "motor/target.h"
 #include "motor/dm/dmmotor.h"
@@ -97,6 +99,7 @@ namespace
     bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
     MotorAngleTarget          aim_pitchTarget{};     //aimpitch的目标
     MotorAngleTarget          folding_pitchTarget{}; //foldingpitch的目标
+    gimbal::PlatformPitchTarget platformPitchTarget{};
 
     LQIController yawLqi{};           //yaw的lqi
     LQIController aim_pitchLqi{};     //aimpitch的lqi
@@ -515,10 +518,10 @@ namespace
     }
 
     /** @brief 每周期追踪当前选定的折叠轴编码器目标。 */
-    void UpdateFoldingPitchPreset(std::optional<uint16_t> rawTarget, bool outputAllowed, float dt_s)
+    bool UpdateFoldingPitchPreset(std::optional<uint16_t> rawTarget, bool outputAllowed, float dt_s)
     {
         if (foldingpitchMotor == nullptr)
-            return;
+            return false;
 
         auto& motor = *foldingpitchMotor;
         const AxisFeedback feedback = FeedbackSnapshot(motor);
@@ -546,7 +549,7 @@ namespace
             !std::isfinite(feedback.speed_dps) || !limits.AllowsSpeed(feedback.raw_angle, reverse, 0.0F))
         {
             stop();
-            return;
+            return false;
         }
 
         if (!folding_pitchTarget.Ready() || folding_pitchTarget.Epoch() != feedback.angle_epoch)
@@ -554,7 +557,7 @@ namespace
             stop();
             if (!folding_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
                                           feedback.angle_epoch, reverse))
-                return;
+                return false;
         }
 
         const float previousTarget = folding_pitchTarget.Target();
@@ -562,7 +565,7 @@ namespace
             !folding_pitchTarget.StepToRaw(limits, *rawTarget, reverse, kFoldingPitchTargetRateDps, dt_s))
         {
             stop();
-            return;
+            return false;
         }
 
         const float targetAngle = folding_pitchTarget.Target();
@@ -570,6 +573,9 @@ namespace
         const float torqueNm = folding_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps, dt_s);
         DMMotorSetMITTorque(&motor, torqueNm);
         EnableAxis(&motor);
+        return OutputRequested(motor) && !motor.enable_pending && feedback.state == DM_STATE_ENABLE &&
+               std::abs(MotorEncoderDelta(*rawTarget, feedback.raw_angle)) <= kFoldingUnfoldedToleranceCounts &&
+               std::fabs(feedback.speed_dps) <= kFoldingSettledSpeedDps;
     }
 
     void FoldFoldingPitchMotor(bool outputAllowed, float dt_s)
@@ -577,9 +583,143 @@ namespace
         UpdateFoldingPitchPreset(kFoldingPitchFoldedRaw, outputAllowed, dt_s);
     }
 
-    void UnfoldFoldingPitchMotor(bool outputAllowed, float dt_s)
+    bool UnfoldFoldingPitchMotor(bool outputAllowed, float dt_s)
     {
-        UpdateFoldingPitchPreset(kFoldingPitchUnfoldedRaw, outputAllowed, dt_s);
+        return UpdateFoldingPitchPreset(kFoldingPitchUnfoldedRaw, outputAllowed, dt_s);
+    }
+
+    enum class PlatformPitchStatus { Unavailable, Enabling, Tracking, Lagging, Limited };
+
+    PlatformPitchStatus UpdatePlatformPitch(bool outputAllowed, gimbal::FoldCommand command,
+                                            float stick, float dt_s)
+    {
+        if (aimpitchMotor == nullptr)
+            return PlatformPitchStatus::Unavailable;
+
+        auto& motor = *aimpitchMotor;
+        const auto feedback = FeedbackSnapshot(motor);
+        aimControlFeedback = feedback;
+        aimControlTargetSpeedDps = 0.0F;
+        const auto stop = [&motor, command]()
+        {
+            if (OutputRequested(motor))
+                StopAxis(motor, aim_pitchTarget, aim_pitchLqi);
+            else
+            {
+                aim_pitchTarget.Reset();
+                aim_pitchLqi.Reset();
+            }
+            platformPitchTarget.Invalidate(command);
+        };
+
+        imu::examen::PitchSample sample{};
+        const bool reverse = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+        const bool feedbackFresh = feedback.angle_initialized &&
+                                   osKernelGetTickCount() - feedback.last_update_tick <= motor.feedback_timeout_ms;
+        const bool motorHealthy = feedback.state == DM_STATE_DISABLE || feedback.state == DM_STATE_ENABLE;
+        const auto& limits = kAimPitchAngleLimits;
+        if (!outputAllowed || !aim_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
+            !std::isfinite(feedback.total_angle_deg) || !std::isfinite(feedback.speed_dps) ||
+            !imu::examen::LatestPitch(sample) || std::fabs(sample.pitch_deg) >= 85.0F)
+        {
+            stop();
+            return PlatformPitchStatus::Unavailable;
+        }
+
+        if (!limits.AllowsSpeed(feedback.raw_angle, reverse, 0.0F))
+        {
+            // SWA 回中后保留原有的手动向内退回操作。
+            platformPitchTarget.Invalidate(command);
+            if (command == gimbal::FoldCommand::Neutral)
+                UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
+                           stick, kAimPitchTargetRateDps, dt_s);
+            else if (OutputRequested(motor) || aim_pitchTarget.Ready())
+                stop();
+            return PlatformPitchStatus::Limited;
+        }
+
+        if (!aim_pitchTarget.Ready() || aim_pitchTarget.Epoch() != feedback.angle_epoch)
+        {
+            if (aim_pitchTarget.Ready())
+                stop();
+            if (!aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                                      feedback.angle_epoch, reverse))
+            {
+                stop();
+                return PlatformPitchStatus::Unavailable;
+            }
+            aim_pitchLqi.Reset();
+        }
+
+        if (!aim_pitchTarget.Contains(limits, feedback.total_angle_deg))
+        {
+            stop();
+            return PlatformPitchStatus::Limited;
+        }
+
+        platformPitchTarget.Update(command, sample.pitch_deg, stick, kAimPitchTargetRateDps, dt_s);
+        EnableAxis(&motor);
+        if (!OutputRequested(motor) || motor.enable_pending || feedback.state != DM_STATE_ENABLE)
+            return PlatformPitchStatus::Enabling;
+
+        const float pitchError = platformPitchTarget.Error(sample.pitch_deg);
+        const float motorCorrection = std::clamp(kPlatformPitchKp * pitchError * kPlatformMotorToPitchSign,
+                                                 -kPlatformMaxCorrectionDeg, kPlatformMaxCorrectionDeg);
+        const float desiredAngle = feedback.total_angle_deg + motorCorrection;
+        const float previousTarget = aim_pitchTarget.Target();
+        const float step = std::clamp(desiredAngle - previousTarget,
+                                      -kAimPitchTargetRateDps * dt_s, kAimPitchTargetRateDps * dt_s);
+        const float targetAngle = aim_pitchTarget.Step(limits, step / (kAimPitchTargetRateDps * dt_s),
+                                                       kAimPitchTargetRateDps, dt_s);
+        aimControlTargetSpeedDps = (targetAngle - previousTarget) / dt_s;
+        const float torque = aim_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps, dt_s);
+        DMMotorSetMITTorque(&motor, torque);
+
+        if (std::fabs(pitchError) > kPlatformPitchToleranceDeg && !aim_pitchTarget.Contains(limits, desiredAngle))
+            return PlatformPitchStatus::Limited;
+        return std::fabs(pitchError) <= kPlatformMaxFoldingPitchErrorDeg
+                   ? PlatformPitchStatus::Tracking : PlatformPitchStatus::Lagging;
+    }
+
+    void UpdatePitchAxes(const rc::RC_Data_s& remote, bool outputAllowed, float stick, float dt_s)
+    {
+        const auto swa = remote.CH7_SWA_e;
+        if constexpr (kPlatformMotorToPitchSign == 0)
+        {
+            // 保留手动控制以便标定方向。标定完成前禁止折叠电机推进。
+            UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed && kEnableAimPitch,
+                       kAimPitchAngleLimits, stick, kAimPitchTargetRateDps, dt_s);
+            UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
+            return;
+        }
+
+        constexpr bool foldingConfigured = kEnableFoldingPitch && kFoldingPitchPositionMode &&
+                                           kFoldingPitchFoldedRaw && kFoldingPitchUnfoldedRaw &&
+                                           kFoldingPitchAngleLimits.IsConfigured();
+        auto command = gimbal::FoldCommand::Disabled;
+        if (swa == rc::CH_SW_Status_c::MIDDLE)
+            command = gimbal::FoldCommand::Neutral;
+        else if (foldingConfigured && swa == rc::CH_SW_Status_c::DOWN)
+            command = gimbal::FoldCommand::Fold;
+        else if (foldingConfigured && swa == rc::CH_SW_Status_c::UP)
+            command = gimbal::FoldCommand::Unfold;
+
+        const auto status = UpdatePlatformPitch(outputAllowed && kEnableAimPitch, command, stick, dt_s);
+        const bool foldRequested = command == gimbal::FoldCommand::Fold || command == gimbal::FoldCommand::Unfold;
+        if (foldRequested && (status == PlatformPitchStatus::Unavailable || status == PlatformPitchStatus::Limited))
+            platformPitchTarget.BlockFolding();
+
+        if (!outputAllowed || status != PlatformPitchStatus::Tracking || !platformPitchTarget.FoldingAllowed())
+            UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
+        else if (command == gimbal::FoldCommand::Fold)
+            FoldFoldingPitchMotor(outputAllowed, dt_s);
+        else if (command == gimbal::FoldCommand::Unfold)
+        {
+            if (UnfoldFoldingPitchMotor(outputAllowed, dt_s))
+                platformPitchTarget.UnfoldCompleted();
+        }
+        else
+            UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
     }
 
     /** @brief 使用本次计算反馈发布诊断；禁止在此重新读取最新电机反馈。 */
@@ -826,15 +966,7 @@ namespace
 
             UpdateAxis(yawMotor,yawTarget, yawLqi, outputAllowed && kEnableYaw,
                 kYawAngleLimits, yawStick,kYawTargetRateDps,dt_s);
-            UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed && kEnableAimPitch,
-                       kAimPitchAngleLimits, pitchStick, kAimPitchTargetRateDps, dt_s);
-
-            if (remote.CH7_SWA_e == rc::CH_SW_Status_c::DOWN)
-                FoldFoldingPitchMotor(outputAllowed, dt_s);
-            else if (remote.CH7_SWA_e == rc::CH_SW_Status_c::UP)
-                UnfoldFoldingPitchMotor(outputAllowed, dt_s);
-            else
-                UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
+            UpdatePitchAxes(remote, outputAllowed, pitchStick, dt_s);
 
             //用来发送使能帧
             DMMotorTask();

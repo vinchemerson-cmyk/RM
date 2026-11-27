@@ -85,6 +85,16 @@ inline constexpr bool kYawPositionMode   = true; // 与 pitch 一样使用位置
 inline constexpr bool kAimPitchPositionMode = true; // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 
+// 手动确认逻辑编码器角度增加时 EXAMEN pitch 的变化方向。+1 同向，-1 反向，0 保持编码器手动模式。
+inline constexpr int kPlatformMotorToPitchSign = 0;
+inline constexpr float kPlatformPitchKp = 1.0F;           // 电机角度修正 / 对地俯仰误差
+inline constexpr float kPlatformMaxCorrectionDeg = 4.0F;
+inline constexpr float kPlatformPitchToleranceDeg = 0.5F;
+inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;
+inline constexpr int kFoldingUnfoldedToleranceCounts = 12;
+inline constexpr float kFoldingSettledSpeedDps = 2.0F;
+static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1);
+
 /**
  * @brief 相对物理零位的行程。continuous 仅用于已确认可以连续旋转的 yaw 轴。
  * @note 非连续轴的行程必须落在零点 ±180 度内；跨越多圈需另配绝对位置传感器。
@@ -149,7 +159,7 @@ static_assert(!kEnableAimPitch || !kAimPitchPositionMode ||
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
 inline constexpr float kYawTargetRateDps          = 120.0F; // 与 pitch 一致。
 inline constexpr float kAimPitchTargetRateDps     = 120.0F;
-inline constexpr float kFoldingPitchTargetRateDps = 120.0F;
+inline constexpr float kFoldingPitchTargetRateDps = 15.0F; // 调试初值，为俯仰补偿留出跟踪时间。
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使枪口在俯视图中逆时针转动。
 // 必须实测该符号以及 ImuConfig.hpp 的安装矩阵，两者使用同一右手坐标系。

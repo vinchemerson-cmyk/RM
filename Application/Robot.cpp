@@ -17,6 +17,7 @@ namespace
     constexpr size_t kApplicationStackBytes = 4096U +
                                               (InfantryInitialization::ENABLE_USB_SERIAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_IMU ? 3072U : 0U) +
+                                              (InfantryInitialization::ENABLE_GIMBAL ? 1536U : 0U) +
                                               (InfantryInitialization::ENABLE_SAFETY ? 1024U : 0U) +
                                               (InfantryInitialization::ENABLE_GIMBAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_SHOOT ? 3072U : 0U) +
@@ -34,6 +35,7 @@ namespace
 #include "communication/encoder_serial_task.h"
 #include "communication/usb_serial_task.h"
 #include "gimbal/gimbal.h"
+#include "imu/ExamenPitch.h"
 #include "imu/ImuTask.h"
 #include "log/bsp_log.h"
 #include "rc/rc.h"
@@ -85,6 +87,7 @@ void InfantryInit(void)
     // 云台任务运行时每周期查询遥控和急停状态。
     if constexpr (InfantryInitialization::ENABLE_GIMBAL)
     {
+        imu::examen::CreateTask();
         gimbal::Init();
     }
 

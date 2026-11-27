@@ -6,11 +6,13 @@
 #include <cstring>
 #include <limits>
 #include "imu/AttitudeEstimator.h"
+#include "imu/ExamenProtocol.hpp"
 #include "imu/ImuConfig.hpp"
 #include "algorithm/LQI/lqi_controller.h"
 #include "chassis/chassis_control.h"
 #include "chassis/chassis_follow.h"
 #include "gimbal/yaw_control.h"
+#include "gimbal/platform_pitch.h"
 #include "motor/target.h"
 #include "remote_command.h"
 #include "communication/interboard_wire.h"
@@ -32,6 +34,72 @@ namespace
         }
     }
     constexpr float kGravity = 9.79140F;
+
+    void Examen()
+    {
+        using imu::examen::Command;
+        static_assert(Command(0x90U, std::array<std::uint8_t, 4>{0xA2U, 0x80U, 0x0CU, 0x01U}).back() == 0x8CU);
+        static_assert(Command(0x91U, std::array<std::uint8_t, 1>{0x02U}).back() == 0xB8U);
+
+        imu::examen::PitchParser parser;
+        float pitch{};
+        const auto consume = [&parser, &pitch](const auto& bytes)
+        {
+            int received = 0;
+            for (auto byte : bytes)
+                received += parser.Push(byte, pitch) ? 1 : 0;
+            return received;
+        };
+
+        const auto frame = Command(0xA3U, std::array<std::uint8_t, 6>{0x02U, 0, 0x2EU, 0xFBU, 0x05U, 0});
+        Check(!parser.Push(0x36U, pitch), "Partial header does not publish pitch");
+        for (std::size_t i = 0; i < frame.size() - 1; ++i)
+            Check(!parser.Push(frame[i], pitch), "A3 is incomplete before CRC byte");
+        Check(parser.Push(frame.back(), pitch), "A3 completes across chunks and repeated frame-head byte");
+        Near(pitch, -12.34F, 0.001F, "A3 pitch is signed little-endian centidegrees");
+
+        auto corrupted = frame;
+        corrupted.back() ^= 0x01U;
+        Check(consume(corrupted) == 0, "Bad CRC is discarded");
+        Check(consume(Command(0xA3U, std::array<std::uint8_t, 6>{0, 0, 0x29U, 0x23U, 0, 0})) == 0,
+              "A3 pitch outside +/-90 degrees is rejected");
+        Check(consume(Command(0xA2U, std::array<std::uint8_t, 12>{})) == 0, "Other frame types do not update pitch");
+        for (std::size_t i = 0; i < frame.size() - 2; ++i)
+            Check(!parser.Push(frame[i], pitch), "Truncated frame is not published");
+        Check(consume(frame) == 1, "Parser recovers on the next frame after a truncation");
+        Check(consume(frame) == 1, "Consecutive A3 frames each publish once");
+    }
+
+    void PlatformPitch()
+    {
+        using gimbal::FoldCommand;
+        gimbal::PlatformPitchTarget target;
+        const auto update = [&target](FoldCommand command, float pitch, float stick = 0.0F)
+        {
+            target.Update(command, pitch, stick, 100.0F, 0.01F);
+            return target.Error(pitch);
+        };
+
+        Near(update(FoldCommand::Neutral, 8.0F, 1.0F), 1.0F, 0.001F, "Manual stick changes the world target");
+        Near(update(FoldCommand::Fold, 10.0F, -1.0F), 0.0F, 0.001F, "Fold starts by latching measured pitch");
+        Near(update(FoldCommand::Fold, 11.0F, -1.0F), -1.0F, 0.001F, "A held fold switch and stick do not reset the reference");
+        Near(update(FoldCommand::Neutral, 9.0F), 1.0F, 0.001F, "Pausing in neutral retains the reference");
+        Near(update(FoldCommand::Unfold, 12.0F), -2.0F, 0.001F, "Unfold uses the original fold reference");
+        target.UnfoldCompleted();
+        Near(update(FoldCommand::Unfold, 12.0F), -2.0F, 0.001F, "Completing unfold does not recapture pitch");
+        Near(update(FoldCommand::Unfold, 12.0F, 1.0F), -1.0F, 0.001F, "Manual trim resumes after unfold");
+
+        target.Invalidate(FoldCommand::Unfold);
+        Near(update(FoldCommand::Unfold, 14.0F), 0.0F, 0.001F, "Sensor recovery starts from current pitch");
+        Check(!target.FoldingAllowed(), "Recovery with the switch held cannot restart the fold motor");
+        update(FoldCommand::Neutral, 14.0F);
+        Check(target.FoldingAllowed(), "Neutral rearms folded motion");
+        update(FoldCommand::Fold, 12.0F);
+        target.BlockFolding();
+        Check(!target.FoldingAllowed(), "Mechanical saturation blocks folding");
+        Near(update(FoldCommand::Neutral, 16.0F, -1.0F), -1.0F, 0.001F,
+             "After saturation neutral restores manual pitch from current angle");
+    }
 
     std::array<std::uint8_t, rc::sbus::kFrameLength> MakeSbusFrame(
         const std::array<std::uint16_t, rc::sbus::kChannelCount>& channels,
@@ -376,6 +444,8 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "remote") == 0) Remote();
     else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
     else if (std::strcmp(argv[1], "sbus") == 0) Sbus();
+    else if (std::strcmp(argv[1], "examen") == 0) Examen();
+    else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();
     else Check(false, "Unknown test suite");
     std::printf("%s passed\n", argv[1]);
 }

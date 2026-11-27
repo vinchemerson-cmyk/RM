@@ -86,6 +86,7 @@ add_executable(${CMAKE_PROJECT_NAME}
         Modules/imu/AttitudeEstimator.h
         Modules/imu/ImuTask.cpp
         Modules/imu/ImuTask.h
+        Modules/imu/ExamenPitch.cpp
         Modules/imu/Bmi088Heater.cpp
         Modules/imu/Bmi088Heater.h
         Modules/algorithm/PID/pid.cpp

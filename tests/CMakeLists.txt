@@ -8,7 +8,7 @@ add_executable(control_tests control_tests.cpp
     ../Modules/algorithm/LQI/lqi_controller.cpp)
 target_include_directories(control_tests PRIVATE ../Application ../Modules ../BSP)
 target_compile_options(control_tests PRIVATE -Wall -Wextra -Werror)
-foreach(suite estimator target follow freshness remote coupled sbus)
+foreach(suite estimator target follow freshness remote coupled sbus examen platform_pitch)
     add_test(NAME ${suite} COMMAND control_tests ${suite})
 endforeach()
 
