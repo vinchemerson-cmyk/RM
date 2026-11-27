@@ -16,13 +16,15 @@ namespace rc::config
 {
     inline constexpr auto kUartHandle = &huart5;
     inline constexpr std::uint32_t kOfflineTimeoutMs = 100U;
-    //左右摇杆通道值定义
-    inline constexpr std::array<std::uint8_t, CHANNEL_COUNT> kStickChannels{0U, 1U, 3U, 2U};
-    // Assign two three-position transmitter switches to these channels before enabling robot output.
-    inline constexpr std::uint8_t kSWASwitchChannel = 7U;
-    inline constexpr std::uint8_t kSWBSwitchChannel = 8U;
-    inline constexpr std::uint8_t kSWCSwitchChannel = 9U;
-    inline constexpr std::uint8_t kSWDSwitchChannel = 10U;
+    // SBUS 数组从零起算，摇杆依次为右 X、右 Y、左 X、左 Y。
+    inline constexpr auto kStickChannels = std::to_array<std::uint8_t>({0U, 1U, 3U, 2U});
+    static_assert(kStickChannels.size() == CHANNEL_COUNT);
+
+    // 发射机通道 CH7 到 CH10 对应数组索引 6 到 9。
+    inline constexpr std::uint8_t kSWASwitchChannel = 6U;
+    inline constexpr std::uint8_t kSWBSwitchChannel = 7U;
+    inline constexpr std::uint8_t kSWCSwitchChannel = 8U;
+    inline constexpr std::uint8_t kSWDSwitchChannel = 9U;
     inline constexpr bool kSwitchHighMeansUp = false;
     inline constexpr bool kRightSwitchHighMeansUp = false;
 

@@ -66,7 +66,7 @@ namespace
 			taskEXIT_CRITICAL();
 			const shoot::ControlInput input{
 				.allowed            = rc::IsOnline() && safety::ShouldOutput(),
-				.wheels_requested   = remote.switch_left == rc::Left_Switch_e::UP,
+				.wheels_requested   = remote.CH9_SWC_e == rc::CH_SW_Status_c::UP,
 				.left_speed_dps     = feedback[0].speed,
 			    .right_speed_dps    = feedback[1].speed,
 			};

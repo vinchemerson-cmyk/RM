@@ -9,18 +9,18 @@ namespace robot
     {
         if (!outputEnabled)
             return chassis::Mode::Disabled;
-        if (remote.switch_left == rc::Left_Switch_e::DOWN && remote.switch_right == rc::Right_Switch_e::UP)
+        if (remote.CH9_SWC_e == rc::CH_SW_Status_c::DOWN && remote.CH10_SWD_e == rc::CH_SW_Status_c::UP)
             return chassis::Mode::FollowGimbal;
         return chassis::Mode::NoFollow;
     }
 
     inline bool ChassisRunRequested(const rc::RC_Data_s& remote, bool outputEnabled,
-                                    rc::Left_Switch_e    normalRunSwitch)
+                                    rc::CH_SW_Status_c normalRunSwitch)
     {
-        const bool bothDown = remote.switch_left == rc::Left_Switch_e::DOWN &&
-                              remote.switch_right == rc::Right_Switch_e::DOWN;
+        const bool bothDown = remote.CH9_SWC_e == rc::CH_SW_Status_c::DOWN &&
+                              remote.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
         return outputEnabled && !bothDown &&
-               (remote.switch_left == normalRunSwitch ||
+               (remote.CH9_SWC_e == normalRunSwitch ||
                 SelectChassisMode(remote, outputEnabled) == chassis::Mode::FollowGimbal);
     }
 }

@@ -513,6 +513,16 @@ namespace
         EnableAxis(yawMotor);
     }
 
+    void FoldFoldingPitchMotor()
+    {
+        UpdateAxis(foldingpitchMotor,)
+    }
+
+    void UnfoldFoldingPitchMotor()
+    {
+        
+    }
+
     /** @brief 使用本次计算反馈发布诊断；禁止在此重新读取最新电机反馈。 */
     void PublishYawControlSnapshot()
     {
@@ -623,7 +633,7 @@ namespace
         const bool     outputEnabled = normalMode && outputAllowed;
         const bool     runRequested  = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
         const auto     mode          = robot::SelectChassisMode(remote, outputEnabled);
-        float          vx            = 0.0F, vy = 0.0F, yaw = 0.0F;
+        float          vx            = 0.0F, vy = 0.0F;
         if (runRequested)
         {
             const bool follow         = mode == chassis::Mode::FollowGimbal;
@@ -633,16 +643,12 @@ namespace
                                         kChassisForwardSign * kChassisMotionLimits.max_translation_mps;
             vy = CommandDeadband(rc::Normalize(remote.channels[leftChannel])) *
                  kChassisLeftSign * kChassisMotionLimits.max_translation_mps;
-            if (!follow)
-                yaw = CommandDeadband(rc::Normalize(remote.channels[kChassisYawChannel])) *
-                      kChassisYawSign * kChassisMotionLimits.max_yaw_dps;
         }
         if (chassisCommandPublisher != nullptr)
         {
             chassis::Command command{};
             command.com_vx_mmps  = QuantizeCommand(vx, 1000.0F);
             command.com_vy_mmps  = QuantizeCommand(vy, 1000.0F);
-            command.com_yaw_ddps = QuantizeCommand(yaw, 10.0F);
             command.mode         = static_cast<uint8_t>(mode);
             command.sequence     = ++chassisCommandSequence;
             (void)PubPushMessageAt(chassisCommandPublisher, &command, now);
@@ -667,10 +673,10 @@ namespace
         {
             feeder::Command feederCommand;
             const bool      feederAllowed = outputAllowed &&
-                                            (remote.switch_left == rc::Left_Switch_e::UP) && shoot::WheelsReady();
-            if (feederAllowed && remote.switch_right == rc::Right_Switch_e::MIDDLE)
+                                            (remote.CH9_SWC_e == rc::CH_SW_Status_c::UP) && shoot::WheelsReady();
+            if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::MIDDLE)
                 feederCommand.trigger = feeder::Trigger::Single;
-            else if (feederAllowed && remote.switch_right == rc::Right_Switch_e::DOWN)
+            else if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::DOWN)
                 feederCommand.trigger = feeder::Trigger::Continuous;
             else
                 feederCommand.trigger = feeder::Trigger::Stop;
@@ -743,8 +749,8 @@ namespace
             {
                 const bool allowed = outputAllowed && kEnableYaw &&
                                      yawMotor != nullptr && FeedbackSnapshot(*yawMotor).angle_initialized &&
-                                     remote.switch_left == rc::Left_Switch_e::MIDDLE;
-                const bool requested = remote.switch_right == rc::Right_Switch_e::UP;
+                                     remote.CH9_SWC_e == rc::CH_SW_Status_c::MIDDLE;
+                const bool requested = remote.CH10_SWD_e == rc::CH_SW_Status_c::UP;
                 yawStick             = remoteCommandTest.Update(now, allowed, requested,
                                                                 kYawRemoteCommandTestConfig);
                 pitchStick = 0.0F;
@@ -758,11 +764,21 @@ namespace
                            kYawAngleLimits, yawStick,
                            kYawPositionMode ? kYawTargetRateDps : kYawSpeedTestMaxDps,
                            dt_s, kYawPositionMode);
+
+            UpdateAxis(yawMotor,yawTarget, yawLqi, outputAllowed && kEnableYaw,
+                kYawAngleLimits, yawStick,kYawTargetRateDps,dt_s);
             UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed && kEnableAimPitch,
                        kAimPitchAngleLimits, pitchStick, kAimPitchTargetRateDps, dt_s);
-            UpdateAxis(foldingpitchMotor, folding_pitchTarget, folding_pitchLqi, outputAllowed && kEnableFoldingPitch,
-                       kFoldingPitchAngleLimits, pitchStick, kFoldingPitchTargetRateDps, dt_s);
 
+            if (remote.CH7_SWA_e == rc::CH_SW_Status_c::DOWN)
+            {
+                FoldFoldingPitchMotor();
+
+            }
+            // UpdateAxis(foldingpitchMotor, folding_pitchTarget, folding_pitchLqi, outputAllowed && kEnableFoldingPitch,
+            //            kFoldingPitchAngleLimits, pitchStick, kFoldingPitchTargetRateDps, dt_s);
+
+            //用来发送使能帧
             DMMotorTask();
             if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
             {

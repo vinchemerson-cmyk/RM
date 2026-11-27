@@ -30,15 +30,16 @@ namespace
         for (const std::uint8_t channel : rc::config::kStickChannels)
             if (!valid(channel))
                 return false;
-        return valid(rc::config::kSWASwitchChannel) && valid(rc::config::kSWBSwitchChannel);
+        return valid(rc::config::kSWASwitchChannel) && valid(rc::config::kSWBSwitchChannel) &&
+               valid(rc::config::kSWCSwitchChannel) && valid(rc::config::kSWDSwitchChannel);
     }
 
-    rc::CH_SW_Status_c DecodeSwitch(std::uint16_t raw)
+    rc::CH_SW_Status_c DecodeSwitch(std::uint16_t raw, bool highMeansUp)
     {
         if (raw < rc::config::kSwitchLowThreshold)
-            return rc::CH_SW_Status_c::DOWN;
+            return highMeansUp ? rc::CH_SW_Status_c::DOWN : rc::CH_SW_Status_c::UP;
         if (raw > rc::config::kSwitchHighThreshold)
-            return rc::CH_SW_Status_c::UP;
+            return highMeansUp ? rc::CH_SW_Status_c::UP : rc::CH_SW_Status_c::DOWN;
 
         return rc::CH_SW_Status_c::MIDDLE;
     }
@@ -61,13 +62,13 @@ namespace
             return;
 
         rc::RC_Data_s decoded{};
-        for (std::size_t i = 1U; i <= rc::CHANNEL_COUNT; ++i)
+        for (std::size_t i = 0U; i < rc::config::kStickChannels.size(); ++i)
             decoded.channels[i] = frame.channels[rc::config::kStickChannels[i]];
 
-        decoded.CH7_SWA_e = DecodeSwitch(frame.channels[rc::config::kSWASwitchChannel]);
-        decoded.CH8_SWB_e = DecodeSwitch(frame.channels[rc::config::kSWBSwitchChannel]);
-        decoded.CH9_SWC_e = DecodeSwitch(frame.channels[rc::config::kSWCSwitchChannel]);
-        decoded.CH10_SWD_e = DecodeSwitch(frame.channels[rc::config::kSWDSwitchChannel]);
+        decoded.CH7_SWA_e = DecodeSwitch(frame.channels[rc::config::kSWASwitchChannel], rc::config::kSwitchHighMeansUp);
+        decoded.CH8_SWB_e = DecodeSwitch(frame.channels[rc::config::kSWBSwitchChannel], rc::config::kSwitchHighMeansUp);
+        decoded.CH9_SWC_e = DecodeSwitch(frame.channels[rc::config::kSWCSwitchChannel], rc::config::kSwitchHighMeansUp);
+        decoded.CH10_SWD_e = DecodeSwitch(frame.channels[rc::config::kSWDSwitchChannel], rc::config::kRightSwitchHighMeansUp);
 
         decoded.received = true;
         decoded.last_update_tick = now;

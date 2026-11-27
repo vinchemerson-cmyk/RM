@@ -239,17 +239,22 @@ namespace
     void Remote()
     {
         rc::RC_Data_s remote{};
-        for (auto left : {rc::Left_Switch_e::UP, rc::Left_Switch_e::MIDDLE, rc::Left_Switch_e::DOWN})
-            for (auto right : {rc::Right_Switch_e::UP, rc::Right_Switch_e::MIDDLE, rc::Right_Switch_e::DOWN})
+        using Switch = rc::CH_SW_Status_c;
+        for (auto left : {Switch::UP, Switch::MIDDLE, Switch::DOWN})
+            for (auto right : {Switch::UP, Switch::MIDDLE, Switch::DOWN})
             {
-                remote.switch_left = left; remote.switch_right = right;
-                const bool follow = left == rc::Left_Switch_e::DOWN && right == rc::Right_Switch_e::UP;
-                const bool normal = left == rc::Left_Switch_e::MIDDLE;
+                remote.CH9_SWC_e = left;
+                remote.CH10_SWD_e = right;
+                const bool follow = left == Switch::DOWN && right == Switch::UP;
+                const bool normal = left == Switch::MIDDLE;
                 Check((robot::SelectChassisMode(remote, true) == chassis::Mode::FollowGimbal) == follow,
                       "Only approved DOWN/UP gesture selects follow");
-                Check(robot::ChassisRunRequested(remote, true, rc::Left_Switch_e::MIDDLE) == (normal || follow),
+                Check(robot::ChassisRunRequested(remote, true, Switch::MIDDLE) == (normal || follow),
                       "Mode selection and run permission agree for every gesture");
-                Check(!robot::ChassisRunRequested(remote, false, rc::Left_Switch_e::MIDDLE), "Safety off prevents run");
+                Check(robot::ChassisRunRequested(remote, true, Switch::DOWN) ==
+                          (left == Switch::DOWN && right != Switch::DOWN),
+                      "Configured SWC DOWN requests run unless both switches are down");
+                Check(!robot::ChassisRunRequested(remote, false, Switch::MIDDLE), "Safety off prevents run");
                 Check(robot::SelectChassisMode(remote, false) == chassis::Mode::Disabled, "Safety off selects disabled");
             }
     }

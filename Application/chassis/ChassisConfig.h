@@ -143,16 +143,14 @@ static_assert(kSpinBiasDps >= kSpinAmplitudeDps,
 static_assert(kSpinBiasDps + kSpinAmplitudeDps <= kChassisMotionLimits.max_yaw_dps,
               "Spin yaw exceeds chassis max yaw");
 
-// todo:底盘运动映射到摇杆通道
-//  通道索引与rc::RC_Data_s.channels对应；当前定义被注释，不能认为Task已经有可用映射。
-//  恢复时逐项实测：前后、左右平移、左右旋转各自使用哪个物理摇杆轴。
+// 下标与 rc::RC_Data_s.channels 的轴顺序一致，手动偏航通道暂未配置。
 inline constexpr unsigned kChassisForwardChannel = 3U;
-inline constexpr unsigned kChassisLeftChannel    = 4U;
-// inline constexpr unsigned kChassisYawChannel     = 2U;
+inline constexpr unsigned kChassisLeftChannel    = 2U;
+static_assert(kChassisForwardChannel < rc::CHANNEL_COUNT && kChassisLeftChannel < rc::CHANNEL_COUNT);
 
 // 跟随时右摇杆瞄准，左摇杆平移；平移方向相对枪口，在底盘板转换坐标。
 inline constexpr unsigned              kChassisFollowForwardChannel = 3U;
-inline constexpr unsigned              kChassisFollowLeftChannel    = 4U;
+inline constexpr unsigned              kChassisFollowLeftChannel    = 2U;
 inline constexpr chassis::FollowConfig kChassisFollowConfig{};
 inline constexpr uint32_t              kChassisFollowImuTimeoutMs = 20U;
 static_assert(kChassisFollowForwardChannel < rc::CHANNEL_COUNT && kChassisFollowLeftChannel < rc::CHANNEL_COUNT);
@@ -166,7 +164,7 @@ inline constexpr float kChassisLeftSign    = 1.0F;
 inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
-inline constexpr auto     kChassisRunSwitch         = rc::CH9_SWC_e::DOWN; // 当前用左拨杆中位请求运行，仍须安全总许可。
+inline constexpr auto     kChassisRunSwitch         = rc::CH_SW_Status_c::DOWN; // SWC 下档请求运行，仍须安全总许可。
 inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                      // 任一轮反馈达到该年龄即整组撤输出，单位ms而非tick。
 
 /**

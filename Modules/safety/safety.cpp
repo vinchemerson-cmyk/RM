@@ -75,8 +75,8 @@ namespace
 	bool RawBothDown()
 	{
 		const auto state = rc::Snapshot();
-		return state.switch_left == rc::Left_Switch_e::DOWN &&
-			   state.switch_right == rc::Right_Switch_e::DOWN;
+		return state.CH9_SWC_e == rc::CH_SW_Status_c::DOWN &&
+			   state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
 	}
 
 	/**
@@ -90,8 +90,8 @@ namespace
 			offline = !rc::IsOnline();
 
 			const auto state    = rc::Snapshot();
-			const bool bothDown = state.switch_left == rc::Left_Switch_e::DOWN &&
-								  state.switch_right == rc::Right_Switch_e::DOWN;
+			const bool bothDown = state.CH9_SWC_e == rc::CH_SW_Status_c::DOWN &&
+								  state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
 			bool neutral = true;
 			for (uint16_t channel : state.channels)
 				neutral = neutral && rc::Normalize(channel) == 0.0F;

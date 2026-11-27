@@ -5,7 +5,7 @@
 
 namespace rc
 {
-    inline constexpr std::uint8_t CHANNEL_COUNT = 6U;
+    inline constexpr std::uint8_t CHANNEL_COUNT = 4U;
     inline constexpr std::uint16_t CHANNEL_MIN = 172U;
     inline constexpr std::uint16_t CHANNEL_MAX = 1811U;
     inline constexpr std::uint16_t CHANNEL_CENTER = 1024U;
@@ -18,10 +18,6 @@ namespace rc
          UP,
     };
 
-     inline CH_SW_Status_c CH7_SWA_e{};
-     inline CH_SW_Status_c CH8_SWB_e{};
-     inline CH_SW_Status_c CH9_SWC_e{};
-     inline CH_SW_Status_c CH10_SWD_e{};
     //     enum class CH7_SWA_e : std::uint8_t
     // {
     //     DOWN = 1U,
