@@ -721,7 +721,7 @@ namespace
                 state.flags |= chassis::kSafetyRcOnline;
             if (safety::IsEStopped())
                 state.flags |= chassis::kSafetyEStopped;
-            if (safety::BothDown())
+            if (safety::SWCUp())
                 state.flags |= chassis::kSafetyBothDown;
             if (runRequested)
                 state.flags |= chassis::kSafetyRunRequested;
@@ -951,7 +951,7 @@ serialTasks::AxisSnapshot gimbal::GetYawControlSnapshot() //若要打印电机�
     return snapshot;
 }
 
-serialTasks::AxisSnapshot gimbal::GetAimPitchControlSnapshot() //或者这个
+serialTasks::AxisSnapshot gimbal::GetAimPitchControlSnapshot() //或者这个小pitch
 {
     taskENTER_CRITICAL();
     const auto aimpitchsnapshot = aim_pitchControlSnapshot;
@@ -959,7 +959,7 @@ serialTasks::AxisSnapshot gimbal::GetAimPitchControlSnapshot() //或者这个
     return aimpitchsnapshot;
 }
 
-serialTasks::AxisSnapshot gimbal::GetFoldingPitchMotorFeedbackSnapshot() //或者这个
+serialTasks::AxisSnapshot gimbal::GetFoldingPitchMotorFeedbackSnapshot() //或者这个大pitch
 {
     taskENTER_CRITICAL();
     const auto foldingpitchsnapshot = folding_pitchControlSnapshot;

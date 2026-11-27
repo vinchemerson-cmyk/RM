@@ -70,13 +70,12 @@ namespace
 	volatile bool           armed = false;//是否武装
 
 	/**
- * @brief 原始急停手势: 左右拨杆是否同时处于 DOWN。
+ * @brief 原始急停手势: SWC拨杆是否同时处于 UP。
  */
-	bool RawBothDown()
+	bool RawBothUp()
 	{
 		const auto state = rc::Snapshot();
-		return state.CH9_SWC_e == rc::CH_SW_Status_c::DOWN &&
-			   state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
+		return state.CH9_SWC_e == rc::CH_SW_Status_c::DOWN;
 	}
 
 	/**
@@ -108,7 +107,7 @@ bool safety::ShouldOutput()
 {
 	// 安全任务完成首次在线判定前保持关闭；掉线也立即失效,主要检测
 	//todo:底盘不能用offline
-	return armed && !offline && !e_stopped && !RawBothDown() && rc::IsOnline();
+	return armed && !offline && !e_stopped && !RawBothUp() && rc::IsOnline();
 }
 
 bool safety::IsEStopped()
@@ -116,9 +115,9 @@ bool safety::IsEStopped()
 	return e_stopped;
 }
 
-bool safety::BothDown()
+bool safety::SWCUp()
 {
-	return RawBothDown();
+	return RawBothUp();
 }
 
 void safety::Init()
