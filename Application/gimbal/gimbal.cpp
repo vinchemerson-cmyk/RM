@@ -683,7 +683,7 @@ namespace
 
     void UpdatePitchAxes(const rc::RC_Data_s& remote, bool outputAllowed, float stick, float dt_s)
     {
-        const auto swa = remote.CH7_SWA_e;
+        const auto swb = remote.CH8_SWB_e;
         if constexpr (kPlatformMotorToPitchSign == 0)
         {
             // 保留手动控制以便标定方向。标定完成前禁止折叠电机推进。
@@ -697,11 +697,11 @@ namespace
                                            kFoldingPitchFoldedRaw && kFoldingPitchUnfoldedRaw &&
                                            kFoldingPitchAngleLimits.IsConfigured();
         auto command = gimbal::FoldCommand::Disabled;
-        if (swa == rc::CH_SW_Status_c::MIDDLE)
+        if (swb == rc::CH_SW_Status_c::MIDDLE)
             command = gimbal::FoldCommand::Neutral;
-        else if (foldingConfigured && swa == rc::CH_SW_Status_c::DOWN)
+        else if (foldingConfigured && swb == rc::CH_SW_Status_c::DOWN)
             command = gimbal::FoldCommand::Fold;
-        else if (foldingConfigured && swa == rc::CH_SW_Status_c::UP)
+        else if (foldingConfigured && swb == rc::CH_SW_Status_c::UP)
             command = gimbal::FoldCommand::Unfold;
 
         const auto status = UpdatePlatformPitch(outputAllowed && kEnableAimPitch, command, stick, dt_s);
@@ -861,7 +861,7 @@ namespace
                 state.flags |= chassis::kSafetyRcOnline;
             if (safety::IsEStopped())
                 state.flags |= chassis::kSafetyEStopped;
-            if (safety::SWCUp())
+            if (safety::SWDUp())
                 state.flags |= chassis::kSafetyBothDown;
             if (runRequested)
                 state.flags |= chassis::kSafetyRunRequested;
@@ -872,13 +872,16 @@ namespace
         {
             feeder::Command feederCommand;
             const bool      feederAllowed = outputAllowed &&
-                                            (remote.CH9_SWC_e == rc::CH_SW_Status_c::UP) && shoot::WheelsReady();
-            if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::MIDDLE)
+                                            (remote.CH7_SWA_e == rc::CH_SW_Status_c::DOWN) && shoot::WheelsReady();
+
+            //todo:拨弹盘旋转控制逻辑
+            if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::UP)
                 feederCommand.trigger = feeder::Trigger::Single;
             else if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::DOWN)
                 feederCommand.trigger = feeder::Trigger::Continuous;
             else
                 feederCommand.trigger = feeder::Trigger::Stop;
+
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);
         }
         if (yawFollowPublisher != nullptr)
@@ -944,6 +947,7 @@ namespace
             float pitchStick = rc::Normalize(remote.channels[1]); //pitch摇杆值
 
             //YAW的调试模式
+            //todo:按键映射
             if constexpr (kYawRemoteCommandTestEnabled)
             {
                 const bool allowed = outputAllowed && kEnableYaw &&
@@ -1003,7 +1007,7 @@ void gimbal::Update()
 serialTasks::GimbalControlSnapshot gimbal::GetEncoderSnapshot()
 {
     serialTasks::GimbalControlSnapshot snapshot{};
-    taskENTER_CRITICAL();
+    taskENTER_CRITICAL();//fixme:这段临界区太复杂了
     snapshot.control_tick = osKernelGetTickCount();
 
     if (aimpitchMotor != nullptr)

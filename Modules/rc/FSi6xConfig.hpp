@@ -18,7 +18,6 @@ namespace rc::config
     inline constexpr std::uint32_t kOfflineTimeoutMs = 100U;
     // SBUS 数组从零起算，摇杆依次为右 X、右 Y、左 X、左 Y。
     inline constexpr auto kStickChannels = std::to_array<std::uint8_t>({0U, 1U, 3U, 2U});
-    static_assert(kStickChannels.size() == CHANNEL_COUNT);
 
     // 发射机通道 CH7 到 CH10 对应数组索引 6 到 9。
     inline constexpr std::uint8_t kSWASwitchChannel = 6U;

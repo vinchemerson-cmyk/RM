@@ -43,23 +43,26 @@ namespace
 #include "shoot/shoot.h"
 
 /** @brief 创建已启用的任务并注册通信接口；重复调用只装配一次。 */
-void InfantryInit(void)
+void InfantryInit()
 {
     static bool initialized = false;
     if (initialized)
     {
         return;
     }
+
     BSPLogInit();
 
     if constexpr (InfantryInitialization::ENABLE_USB_SERIAL)
     {
         serialTasks::CreateUsbSerialTask();
     }
+
     if constexpr (InfantryInitialization::ENABLE_IMU)
     {
         imu::CreateTask();
     }
+
     // 双板链路与同路设备统一注册；各模块都须在调度器启动前完成装配，不独占或重启总线。
     if constexpr (InfantryInitialization::ENABLE_INTERBOARD)
     {

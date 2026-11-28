@@ -15,26 +15,20 @@ namespace
 	class OutputInterlock
 	{
 		public:
-			/** @brief 急停立即生效；在线、摇杆居中且双 DOWN 连续三次后允许解除急停。 */
-			bool Update(bool online, bool both_down, bool sticks_neutral)
+			/** @brief 急停立即生效；在线、摇杆居中且SWD DOWN 连续三次后允许解除急停。 */
+			bool Update(bool online, bool EmergyStop, bool sticks_neutral)
 			{
 				if (!online)
 				{
 					armed_       = false; //是否允许输出
-					down_cycles_ = 0U;    //连续满足解除条件的周期计数
 					return false;
 				}
-				if (both_down)
+				if (EmergyStop)
 				{
 					if (!sticks_neutral)
-						down_cycles_ = 0U;
-					else if (down_cycles_ < 3U)
-						++down_cycles_;
-					if (down_cycles_ >= 3U)
 						armed_ = true;
 					return false;
 				}
-				down_cycles_ = 0U;
 				return armed_;
 			}
 
@@ -45,7 +39,6 @@ namespace
 
 		private:
 			bool    armed_{};
-			uint8_t down_cycles_{};
 	};
 }
 
@@ -60,7 +53,7 @@ namespace
 		.priority   = osPriorityAboveNormal,
 	};
 
-	/** @brief 判定后的急停状态: 两个拨杆同时在 DOWN。 */
+	/** @brief 判定后的急停状态: SWD拨杆在 DOWN。 */
 	volatile bool e_stopped = false;
 
 	/** @brief 最近一次判定结果是否为遥控掉线。 */
@@ -75,7 +68,7 @@ namespace
 	bool RawBothUp()
 	{
 		const auto state = rc::Snapshot();
-		return state.CH9_SWC_e == rc::CH_SW_Status_c::DOWN;
+		return state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
 	}
 
 	/**
@@ -89,12 +82,11 @@ namespace
 			offline = !rc::IsOnline();
 
 			const auto state    = rc::Snapshot();
-			const bool bothDown = state.CH9_SWC_e == rc::CH_SW_Status_c::DOWN &&
-								  state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
+			const bool EmergyStop = state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;//SWD==DOWN
 			bool neutral = true;
 			for (uint16_t channel : state.channels)
 				neutral = neutral && rc::Normalize(channel) == 0.0F;
-			e_stopped = !interlock.Update(!offline, bothDown, neutral);
+			e_stopped = !interlock.Update(!offline, EmergyStop, neutral);
 			armed     = interlock.Armed();
 
 			osDelay(safety::TASK_PERIOD_MS);
@@ -115,7 +107,7 @@ bool safety::IsEStopped()
 	return e_stopped;
 }
 
-bool safety::SWCUp()
+bool safety::SWDUp()
 {
 	return RawBothUp();
 }

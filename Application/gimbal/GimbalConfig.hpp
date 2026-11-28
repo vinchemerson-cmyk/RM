@@ -57,12 +57,12 @@ inline constexpr bool kReadYawEncoder = true;
 
 /** @brief DM MIT 命令 ID 与反馈 CAN ID；必须按实车配置核对。 */
 // TODO: 暂按原 yaw=ID2、pitch=ID1 的记录填写，须与达妙调试助手一致。
-inline constexpr uint32_t kYawMotorMasterId      = 2U;
+inline constexpr uint32_t kYawMotorMasterId      = 4U;
 inline constexpr uint32_t kAimPitchMotorMasterId = 1U;
-inline constexpr uint32_t kFoldingPitchMotorMasterId = 3U;
+inline constexpr uint32_t kFoldingPitchMotorMasterId = 7U;
 inline constexpr uint32_t kYawMotorFeedbackId      = 0x206U; // TODO: 原 DJI 记录，待核对 DM 配置。
-inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x205U; // TODO: 原 DJI 记录，待核对 DM 配置。
-inline constexpr uint32_t kFoldingPitchMotorFeedbackId = 0x207U;
+inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x3U;
+inline constexpr uint32_t kFoldingPitchMotorFeedbackId = 0x6U;
 
 static_assert(kYawMotorMasterId >= 1U && kYawMotorMasterId <= 15U &&
 			  kAimPitchMotorMasterId >= 1U && kAimPitchMotorMasterId <= 15U,
@@ -79,14 +79,14 @@ inline constexpr bool kFoldingPitchMotorReverse = false;
 
 /**
  * @brief 位置模式请求；标定模式保留该配置，但禁止两轴运动。
- * @note 开启前先记录物理零位的 13 位编码器值，并实测相对零位的可动角度。
+ *  开启前先记录物理零位的 13 位编码器值，并实测相对零位的可动角度。
  */
 inline constexpr bool kYawPositionMode   = true; // 与 pitch 一样使用位置目标，松杆保持。
 inline constexpr bool kAimPitchPositionMode = true; // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 
-// 手动确认逻辑编码器角度增加时 EXAMEN pitch 的变化方向。+1 同向，-1 反向，0 保持编码器手动模式。
-inline constexpr int kPlatformMotorToPitchSign = 0;
+//todo: 手动确认逻辑编码器角度增加时 EXAMEN pitch 的变化方向。+1 同向，-1 反向，0 保持编码器手动模式。
+inline constexpr int kPlatformMotorToPitchSign = +1;
 inline constexpr float kPlatformPitchKp = 1.0F;           // 电机角度修正 / 对地俯仰误差
 inline constexpr float kPlatformMaxCorrectionDeg = 4.0F;
 inline constexpr float kPlatformPitchToleranceDeg = 0.5F;
@@ -97,7 +97,7 @@ static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1)
 
 /**
  * @brief 相对物理零位的行程。continuous 仅用于已确认可以连续旋转的 yaw 轴。
- * @note 非连续轴的行程必须落在零点 ±180 度内；跨越多圈需另配绝对位置传感器。
+ *  非连续轴的行程必须落在零点 ±180 度内；跨越多圈需另配绝对位置传感器。
  * @fixme 根据机械安装确定
  */
 inline constexpr uint16_t kAimPitchZeroRaw     = 893U;
@@ -201,7 +201,7 @@ inline constexpr float kGimbalMaxDtS = 0.05F;
 
 /**
  * @brief pitch/yaw LQI 参数；Manual 使用手填 K，BootSolve 根据模型和 Q/R 求解 K。
- * @note 当前手填模式不依赖 A/B、Q/R，不执行启动求解；全零 K 会被拒绝。
+ *  当前手填模式不依赖 A/B、Q/R，不执行启动求解；全零 K 会被拒绝。
  *       积分上下限为零，待整定后填写。
  *       实时输出直接作为 DM MIT 转矩指令，单位 N·m；原 PID 参数已不参与两轴控制。
  */
@@ -258,6 +258,7 @@ static_assert(kYawTargetSpeedFeedforwardNmPerDps >= 0.0F &&
 /**
  * @brief LQI 的实车离散模型入口；A/B 全零表示尚未辨识，求解器会拒绝。
  * @note
+
  *		 填写角度/速度模型 x[k+1]=A*x[k]+B*T[k]，输入转矩单位 N·m。
  *       模型状态与转矩须采用电机方向处理后的逻辑坐标。
  *       仅 BootSolve 模式每次上电求解一次；占位模型或求解失败时对应轴禁止输出。

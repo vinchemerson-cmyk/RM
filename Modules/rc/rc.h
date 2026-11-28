@@ -5,7 +5,7 @@
 
 namespace rc
 {
-    inline constexpr std::uint8_t CHANNEL_COUNT = 4U;
+    inline constexpr std::uint8_t CHANNEL_COUNT = 6U;
     inline constexpr std::uint16_t CHANNEL_MIN = 172U;
     inline constexpr std::uint16_t CHANNEL_MAX = 1811U;
     inline constexpr std::uint16_t CHANNEL_CENTER = 1024U;
@@ -65,6 +65,9 @@ namespace rc
     float RightVertical();
     float LeftHorizontal();
     float LeftVertical();
+
+    float LeftRoller();
+    float RightRoller();
 
     /** @brief 只在最近收到合法且非 failsafe 的帧时返回 true。 */
     bool IsOnline();

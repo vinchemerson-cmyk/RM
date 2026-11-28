@@ -28,7 +28,7 @@ namespace safety
 	bool IsEStopped();
 
 	/** @brief 原始手势状态: C拨杆是否同时处于 UP, 未经去抖。 */
-	bool SWCUp();
+	bool SWDUp();
 
 	/** @brief 创建安全监控任务; 重复调用不重复创建。 */
 	void Init();

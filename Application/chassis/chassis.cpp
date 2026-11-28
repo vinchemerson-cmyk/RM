@@ -153,7 +153,7 @@ namespace
     /**
      * @brief 按底盘模式生成 planner 输入。
      * @return true 表示该模式当前已实现；false 时调用方必须停机。
-     * @note 只在安全、时效及轮反馈均通过后调用，不在停机期间累积控制状态。
+     * 只在安全、时效及轮反馈均通过后调用，不在停机期间累积控制状态。
      */
     bool ModeTargets(const chassis::Command& command, chassis::Mode               mode, float dt,
                      SpinOscillator&         spin, const chassis::YawFollowState& follow,

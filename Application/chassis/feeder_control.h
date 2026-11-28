@@ -7,7 +7,7 @@
 #include "RobotCommand.hpp"
 
 #ifndef FEEDER_HZ
-#define FEEDER_HZ 25.00
+#define FEEDER_HZ (25.00)
 #endif
 
 namespace feeder
@@ -122,6 +122,7 @@ namespace feeder
                 {
                     if (trigger == Trigger::Continuous)
                         state_ = State::Continuous;
+                        target_speed = feeder::Config::speed_dps;
                     else if (trigger == Trigger::Single && previous_trigger_ != Trigger::Single &&
                              state_ != State::Single)
                     {

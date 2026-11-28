@@ -109,6 +109,10 @@ float rc::RightVertical() { return Normalize(Snapshot().channels[1]); }
 float rc::LeftHorizontal() { return Normalize(Snapshot().channels[2]); }
 float rc::LeftVertical() { return Normalize(Snapshot().channels[3]); }
 
+float rc::LeftRoller(){return Normalize(Snapshot().channels[4])+1;}
+float rc::RightRoller(){return Normalize(Snapshot().channels[5]+1);}
+
+
 bool rc::IsOnline()
 {
     const RC_Data_s state = Snapshot();
@@ -122,7 +126,7 @@ void rc::Init()
         return;
 
     const usartConfig::Config config{
-        .usart_handle = rc::config::kUartHandle,
+        .usart_handle = config::kUartHandle,
         .tx_mode = usartConfig::NO_TRANSFER,
         .rx_data_len = usartConfig::RX_BUF_SIZE,
         .usart_callback_func = OnReceive,
