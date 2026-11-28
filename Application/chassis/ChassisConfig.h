@@ -32,7 +32,7 @@ inline constexpr PID_Init_Config_s kFeederSpeedPid{
 inline constexpr PID_Init_Config_s kFeederAnglePid{
     .kp           = 0.2F, .ki                                    = 0.5F, .kd = 0.0F,
     .output_min   = -kFeederControlConfig.speed_dps, .output_max = kFeederControlConfig.speed_dps,
-    .integral_min = 10.0F, .integral_max                        = 200.0F,
+    .integral_min = -10.0F, .integral_max                        = 200.0F,
 };
 
 // 原设计为实物参数确认开关；当前chassis.cpp把校验入口注释了，因此此值暂不参与运行拦截。

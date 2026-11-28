@@ -734,11 +734,13 @@ namespace
             .last_update_tick = yawControlFeedback.last_update_tick
         };
         const bool outputRequested   = OutputRequested(*yawMotor);
-        snapshot.position_actual_deg = yawControlFeedback.total_angle_deg;
-        snapshot.position_target_deg = yawTarget.Ready()
-                                           ? yawTarget.Target()
-                                           : yawControlFeedback.total_angle_deg;
-        snapshot.speed_actual_dps = yawControlFeedback.speed_dps;
+        // 编码器位置/速度快照只服务于已停用的 yaw 编码器位置模式与速度测试；
+        // 当前 yaw 仅由 UpdateInertialYaw 驱动，以下取值会被下方 if constexpr 覆盖。
+        // snapshot.position_actual_deg = yawControlFeedback.total_angle_deg;
+        // snapshot.position_target_deg = yawTarget.Ready()
+        //                                    ? yawTarget.Target()
+        //                                    : yawControlFeedback.total_angle_deg;
+        // snapshot.speed_actual_dps = yawControlFeedback.speed_dps;
         if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
         {
             snapshot.position_actual_deg = yawControlAttitude.heading_deg;
@@ -877,7 +879,7 @@ namespace
             //todo:拨弹盘旋转控制逻辑
             if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::UP)
                 feederCommand.trigger = feeder::Trigger::Single;
-            else if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::DOWN)
+            else if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::UP)
                 feederCommand.trigger = feeder::Trigger::Continuous;
             else
                 feederCommand.trigger = feeder::Trigger::Stop;
@@ -931,6 +933,7 @@ namespace
             // 调度被长时间占用时不使用异常 dt, 避免积分项和微分项出现尖峰。
             if (dt_s <= 0.0F)
                 dt_s = kGimbalControlPeriodS;
+
             //time是否可信
             const bool timingValid = dt_s <= kGimbalMaxDtS;
             if (!timingValid)
@@ -940,7 +943,6 @@ namespace
             const auto remote        = rc::Snapshot();
             const bool outputAllowed = timingValid &&
                                        rc::IsOnline() && safety::ShouldOutput();
-
 
             //对命令归一化
             float yawStick   = rc::Normalize(remote.channels[0]); //yaw摇杆值
@@ -963,13 +965,17 @@ namespace
             else if constexpr (kYawPositionMode)
                 UpdateInertialYaw(outputAllowed && kEnableYaw, yawStick, dt_s);
             else
-                UpdateAxis(yawMotor, yawTarget, yawLqi, outputAllowed && kEnableYaw,
-                           kYawAngleLimits, yawStick,
-                           kYawPositionMode ? kYawTargetRateDps : kYawSpeedTestMaxDps,
-                           dt_s, kYawPositionMode);
+            {
+                // yaw 编码器位置/速度备用路径已停用：yaw 只由 UpdateInertialYaw 驱动。
+                // 恢复时取消下列注释，并同时恢复 PublishYawControlSnapshot 的编码器快照。
+                // UpdateAxis(yawMotor, yawTarget, yawLqi, outputAllowed && kEnableYaw,
+                //            kYawAngleLimits, yawStick,
+                //            kYawPositionMode ? kYawTargetRateDps : kYawSpeedTestMaxDps,
+                //            dt_s, kYawPositionMode);
+            }
 
-            UpdateAxis(yawMotor,yawTarget, yawLqi, outputAllowed && kEnableYaw,
-                kYawAngleLimits, yawStick,kYawTargetRateDps,dt_s);
+            // UpdateAxis(yawMotor,yawTarget, yawLqi, outputAllowed && kEnableYaw,
+            //     kYawAngleLimits, yawStick,kYawTargetRateDps,dt_s);
             UpdatePitchAxes(remote, outputAllowed, pitchStick, dt_s);
 
             //用来发送使能帧

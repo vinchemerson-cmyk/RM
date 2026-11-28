@@ -67,6 +67,7 @@ namespace feeder
                 fire_armed_       = false;
                 stall_tracking_   = false;
                 target_angle_     = 0.0F;
+                target_speed_     = 0.0F;
                 epoch_valid_      = false;
             }
 
@@ -121,8 +122,10 @@ namespace feeder
                 if (state_ != State::Reversing && fire_armed_)
                 {
                     if (trigger == Trigger::Continuous)
-                        state_ = State::Continuous;
-                        target_speed = feeder::Config::speed_dps;
+                    {
+                        state_        = State::Continuous;
+                        target_speed_ = config_.speed_dps;
+                    }
                     else if (trigger == Trigger::Single && previous_trigger_ != Trigger::Single &&
                              state_ != State::Single)
                     {
@@ -171,7 +174,7 @@ namespace feeder
                 output.speed_dps     = state_ == State::Reversing
                                            ? -config_.reverse_speed_dps
                                            : state_ == State::Continuous
-                                           ? config_.speed_dps
+                                           ? target_speed_
                                            : 0.0F;
                 return output;
             }
@@ -179,6 +182,7 @@ namespace feeder
         private:
             Config        config_{};
             float         target_angle_{};
+            float         target_speed_{};
             std::uint32_t epoch_{};
             std::uint32_t stall_since_{}, reverse_since_{};
             bool          epoch_valid_{}, fire_armed_{}, stall_tracking_{};

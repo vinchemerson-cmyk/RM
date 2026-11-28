@@ -104,13 +104,13 @@ float rc::Normalize(std::uint16_t raw)
     return static_cast<float>(delta) / range;
 }
 
-float rc::RightHorizontal() { return Normalize(Snapshot().channels[0]); }
+float rc::RightHorizontal() { return Normalize(Snapshot().channels[0]); }//-1~+1
 float rc::RightVertical() { return Normalize(Snapshot().channels[1]); }
 float rc::LeftHorizontal() { return Normalize(Snapshot().channels[2]); }
 float rc::LeftVertical() { return Normalize(Snapshot().channels[3]); }
 
-float rc::LeftRoller(){return Normalize(Snapshot().channels[4])+1;}
-float rc::RightRoller(){return Normalize(Snapshot().channels[5]+1);}
+float rc::LeftRoller(){return Normalize(Snapshot().channels[4])+1;}//0~1
+float rc::RightRoller(){return Normalize(Snapshot().channels[5])+1;}
 
 
 bool rc::IsOnline()

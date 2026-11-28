@@ -17,9 +17,8 @@ namespace robot
     inline bool ChassisRunRequested(const rc::RC_Data_s& remote, bool outputEnabled,
                                     rc::CH_SW_Status_c normalRunSwitch)
     {
-        const bool bothDown = remote.CH9_SWC_e == rc::CH_SW_Status_c::DOWN &&
-                              remote.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
-        return outputEnabled && !bothDown &&
+        const bool SWDDown = remote.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
+        return outputEnabled && !SWDDown &&
                (remote.CH9_SWC_e == normalRunSwitch ||
                 SelectChassisMode(remote, outputEnabled) == chassis::Mode::FollowGimbal);
     }
