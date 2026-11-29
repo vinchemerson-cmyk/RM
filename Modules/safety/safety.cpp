@@ -25,8 +25,8 @@ namespace
 				}
 				if (EmergyStop)
 				{
-					// if (!sticks_neutral)
-					// 	armed_ = true;
+					if (!sticks_neutral)
+						armed_ = true;
 					return false;
 				}
 				return armed_;

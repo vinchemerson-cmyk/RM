@@ -58,6 +58,13 @@ namespace
     uint16_t     yawFollowSequence       = 0U;
     uint32_t     lastChassisPublishTick  = 0U;
 
+    // SWA 单发边沿检测状态；只在 PublishChassisState 内更新。
+    rc::CH_SW_Status_c previousSwaState    = rc::CH_SW_Status_c::MIDDLE;
+    bool               swaStateInitialized = false;
+    bool               feederPulseActive   = false;
+    uint32_t           feederPulseStartTick = 0U;
+    constexpr uint32_t kFeederSinglePulseMs = 50U;
+
     /** @brief 与底盘原有摇杆映射一致的连续死区。 */
     float CommandDeadband(float stick)
     {
@@ -107,7 +114,7 @@ namespace
 
     [[maybe_unused]] LADRCInstance yawLadrc{};           //yaw的ladrc
     [[maybe_unused]] LADRCInstance aim_pitchLadrc{};     //小pitch的ladrc
-    [[maybe_unused]] LADRCInstance folding_pitchLadrc{}; //note:暂缓
+    [[maybe_unused]] LADRCInstance folding_pitchLadrc{}; //todo:暂缓
 
     AxisFeedback              yawControlFeedback{};       //yaw的控制反馈
     AxisFeedback              aimControlFeedback{};       //aimpitch的控制反馈
@@ -872,18 +879,31 @@ namespace
         }
         if (feederCommandPublisher != nullptr)
         {
+            // CH5 偏离中位作为射击系统总激活；摩擦轮起转和拨弹许可共用该条件。
+            const bool rollerActive  = rc::Normalize(remote.channels[4]) != 0.0F;
+            const bool feederAllowed = outputAllowed && rollerActive && shoot::WheelsReady();
+
+            // SWA 任意档位变化触发一次单发；50ms 脉冲可容忍一帧板间消息丢失。
+            const auto swa        = remote.CH7_SWA_e;
+            const bool swaChanged = swaStateInitialized && swa != previousSwaState;
+            previousSwaState      = swa;
+            swaStateInitialized   = true;
+
+            if (!feederAllowed)
+                feederPulseActive = false;
+            else if (swaChanged)
+            {
+                feederPulseStartTick = now;
+                feederPulseActive    = true;
+            }
+            if (feederPulseActive &&
+                !angleMath::Fresh(now, feederPulseStartTick, kFeederSinglePulseMs, frequency))
+                feederPulseActive = false;
+
             feeder::Command feederCommand;
-            const bool      feederAllowed = outputAllowed &&
-                                            (remote.CH7_SWA_e == rc::CH_SW_Status_c::DOWN) && shoot::WheelsReady();
-
-            //todo:拨弹盘旋转控制逻辑
-            if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::UP)
-                feederCommand.trigger = feeder::Trigger::Single;
-            else if (feederAllowed && remote.CH10_SWD_e == rc::CH_SW_Status_c::UP)
-                feederCommand.trigger = feeder::Trigger::Continuous;
-            else
-                feederCommand.trigger = feeder::Trigger::Stop;
-
+            feederCommand.trigger = feederAllowed && feederPulseActive
+                                        ? feeder::Trigger::Single
+                                        : feeder::Trigger::Stop;
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);
         }
         if (yawFollowPublisher != nullptr)

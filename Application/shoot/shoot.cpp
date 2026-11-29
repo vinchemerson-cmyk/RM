@@ -64,9 +64,10 @@ namespace
 				if (motors[i] != nullptr)
 					feedback[i] = motors[i]->feedback;
 			taskEXIT_CRITICAL();
+			// CH5 偏离中位作为射击系统总激活，与云台板拨弹许可使用同一条件。
 			const shoot::ControlInput input{
 				.allowed            = rc::IsOnline() && safety::ShouldOutput(),
-				.wheels_requested   = remote.CH7_SWA_e == rc::CH_SW_Status_c::DOWN,
+				.wheels_requested   = rc::Normalize(remote.channels[4]) != 0.0F,
 				.left_speed_dps     = feedback[0].speed,
 			    .right_speed_dps    = feedback[1].speed,
 			};
