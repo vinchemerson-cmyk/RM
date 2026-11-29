@@ -4,7 +4,7 @@
  *
  * 控制管线 (GimbalTask, 周期约 1ms):
  *   1. 计算 dt 并检查遥控、安全和反馈时效；异常时停止输出并复位目标。
- *   2. 过障平台用 EXAMEN 对地俯仰修正电机位置目标；LQI 计算转矩指令 (N·m)。
+ *   2. yaw 用 EXAMEN 航向/角速度闭环；过障平台用 EXAMEN 对地俯仰修正 pitch 目标；LQI 计算转矩 (N·m)。
  *   3. DMMotorSetMITTorque() 设置目标，DMMotorTask() 按 DM 协议定时发送。
  *   4. MIT 的 Kp/Kd 均为零，位置/速度闭环由应用层 LQI 完成。
  *
@@ -102,7 +102,7 @@ namespace
     MotorAngleTarget          yawTarget{}; //yaw的目标
     gimbal::InertialYawTarget inertialYawTarget{};
     imu::AttitudeSample       yawControlAttitude{};
-    uint32_t                  yawImuEpoch{};
+    uint32_t                  yawAttitudeEpoch{};
     bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
     MotorAngleTarget          aim_pitchTarget{};     //aimpitch的目标
     MotorAngleTarget          folding_pitchTarget{}; //foldingpitch的目标
@@ -251,12 +251,32 @@ namespace
         lqi.Reset();
     }
 
-    /** @brief 正常 yaw 由枪口 IMU 闭环；编码器只用于相对角和机械保护。 */
+    /** @brief 正常 yaw 由枪口 EXAMEN 航向闭环；编码器只用于相对角和机械保护。 */
     void UpdateInertialYaw(bool outputAllowed, float stick, float dtS)
     {
         yawStabilizing           = yawControlRequested = false;
         yawControlTargetSpeedDps = 0.0F;
-        const bool imuAvailable  = imu::Latest(&yawControlAttitude); //获取最新欧拉角
+
+        imu::examen::EulerSample euler{};
+        const bool attitudeAvailable = imu::examen::LatestEuler(euler);
+        if (attitudeAvailable)
+        {
+            yawControlAttitude                  = {};
+            yawControlAttitude.roll_deg         = euler.roll_deg;
+            yawControlAttitude.pitch_deg        = euler.pitch_deg;
+            yawControlAttitude.yaw_deg          = kExamenYawToHeadingSign * euler.yaw_deg;
+            yawControlAttitude.heading_deg      = kExamenYawToHeadingSign * euler.heading_deg;
+            yawControlAttitude.heading_rate_dps = kExamenYawToHeadingSign * euler.heading_rate_dps;
+            yawControlAttitude.reference_epoch  = euler.reference_epoch;
+            yawControlAttitude.tick             = euler.tick;
+            yawControlAttitude.valid            = true;
+            yawControlAttitude.heading_valid    = std::fabs(euler.pitch_deg) < 85.0F;
+        }
+        else
+        {
+            yawControlAttitude = {};
+        }
+
         if (yawMotor == nullptr)
             return;
         const auto feedback         = FeedbackSnapshot(*yawMotor);
@@ -267,13 +287,13 @@ namespace
                                       angleMath::Fresh(now, feedback.last_update_tick, kYawEncoderTimeoutMs,
                                                        frequency) &&
                                       std::isfinite(feedback.total_angle_deg) && std::isfinite(feedback.speed_dps);
-        const bool imuFresh = imuAvailable && yawControlAttitude.heading_valid &&
-                              angleMath::Fresh(now, yawControlAttitude.tick, kYawImuTimeoutMs, frequency);
+        const bool attitudeFresh = attitudeAvailable && yawControlAttitude.heading_valid &&
+                                   angleMath::Fresh(now, yawControlAttitude.tick, kYawAttitudeTimeoutMs, frequency);
         if (!outputAllowed)
             yawFaultLatched = false;
         if (feedback.state != DM_STATE_ENABLE && feedback.state != DM_STATE_DISABLE)
             yawFaultLatched = true;
-        if (!outputAllowed || yawFaultLatched || !encoderFresh || !imuFresh || !yawLqi.IsConfigured() ||
+        if (!outputAllowed || yawFaultLatched || !encoderFresh || !attitudeFresh || !yawLqi.IsConfigured() ||
             !kYawAngleLimits.IsConfigured() || !std::isfinite(stick) || !std::isfinite(dtS) || dtS <= 0.0F || dtS >
             kGimbalMaxDtS)
         {
@@ -301,10 +321,10 @@ namespace
             StopAxis(*yawMotor, yawTarget, yawLqi);
             return;
         }
-        if (!inertialYawTarget.Ready() || yawImuEpoch != yawControlAttitude.reference_epoch)
+        if (!inertialYawTarget.Ready() || yawAttitudeEpoch != yawControlAttitude.reference_epoch)
             yawLqi.Reset();
-        yawImuEpoch = yawControlAttitude.reference_epoch;
-        if (!inertialYawTarget.Update(yawControlAttitude.heading_deg, yawImuEpoch,
+        yawAttitudeEpoch = yawControlAttitude.reference_epoch;
+        if (!inertialYawTarget.Update(yawControlAttitude.heading_deg, yawAttitudeEpoch,
                                       stick * kYawStickToHeadingSign, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS))
         {
             StopAxis(*yawMotor, yawTarget, yawLqi);
@@ -870,8 +890,8 @@ namespace
                 state.flags |= chassis::kSafetyRcOnline;
             if (safety::IsEStopped())
                 state.flags |= chassis::kSafetyEStopped;
-            if (safety::SWDUp())
-                state.flags |= chassis::kSafetyBothDown;
+            if (safety::SWDDown())
+                state.flags |= chassis::kSafetySwitchDown;
             if (runRequested)
                 state.flags |= chassis::kSafetyRunRequested;
             state.sequence = ++chassisSafetySequence;
@@ -923,7 +943,7 @@ namespace
                 state.flags             |= chassis::kYawFollowEncoderValid;
             }
             if (yawControlAttitude.valid && yawControlAttitude.heading_valid &&
-                angleMath::Fresh(now, yawControlAttitude.tick, kYawImuTimeoutMs, frequency) &&
+                angleMath::Fresh(now, yawControlAttitude.tick, kYawAttitudeTimeoutMs, frequency) &&
                 std::fabs(yawControlAttitude.heading_rate_dps) <= 3276.7F)
             {
                 state.world_yaw_rate_ddps = QuantizeCommand(yawControlAttitude.heading_rate_dps, 10.0F);

@@ -24,11 +24,11 @@ namespace safety
 	/** @brief 当前是否允许电机输出; 所有执行器输出必须以此为总开关。 */
 	bool ShouldOutput();
 
-	/** @brief 当前是否处于急停状态 (两个拨杆同时在 DOWN)。 */
+	/** @brief 当前是否处于急停状态 (SWD在 DOWN)。 */
 	bool IsEStopped();
 
-	/** @brief 原始手势状态: C拨杆是否同时处于 UP, 未经去抖。 */
-	bool SWDUp();
+	/** @brief 原始手势状态: C拨杆是否处于 UP, 未经去抖。 */
+	bool SWDDown();
 
 	/** @brief 创建安全监控任务; 重复调用不重复创建。 */
 	void Init();

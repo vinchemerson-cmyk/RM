@@ -162,14 +162,18 @@ inline constexpr float kAimPitchTargetRateDps     = 120.0F;
 inline constexpr float kFoldingPitchTargetRateDps = 15.0F; // 调试初值，为俯仰补偿留出跟踪时间。
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使枪口在俯视图中逆时针转动。
-// 必须实测该符号以及 ImuConfig.hpp 的安装矩阵，两者使用同一右手坐标系。
+// 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
 inline constexpr float kYawMotorToHeadingSign = 1.0F;
 inline constexpr float kYawStickToHeadingSign = 1.0F;
+// EXAMEN 航向角到俯视逆时针航向的符号；装在枪口上时先按 +1 调试。
+inline constexpr float kExamenYawToHeadingSign = 1.0F;
 inline constexpr float kYawMaxTargetLeadDeg = 30.0F;
-inline constexpr uint32_t kYawImuTimeoutMs = 20U;
+// EXAMEN 航向/角速度超时；传感器按 200Hz 输出。
+inline constexpr uint32_t kYawAttitudeTimeoutMs = 20U;
 inline constexpr uint32_t kYawEncoderTimeoutMs = 20U;
 static_assert(kYawMotorToHeadingSign == 1.0F || kYawMotorToHeadingSign == -1.0F);
 static_assert(kYawStickToHeadingSign == 1.0F || kYawStickToHeadingSign == -1.0F);
+static_assert(kExamenYawToHeadingSign == 1.0F || kExamenYawToHeadingSign == -1.0F);
 static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTargetLeadDeg < 180.0F);
 
 /** @brief 备用 yaw 速度测试参数；当前位置模式不使用这两个参数。 */

@@ -50,7 +50,7 @@ namespace chassis
     inline constexpr std::uint16_t kSafetyOutputEnabled = 1U << 0U; // 云台板 safety::ShouldOutput()
     inline constexpr std::uint16_t kSafetyRcOnline      = 1U << 1U; // 云台板 RC 在线
     inline constexpr std::uint16_t kSafetyEStopped      = 1U << 2U; // 云台板急停
-    inline constexpr std::uint16_t kSafetyBothDown      = 1U << 3U; // 双拨杆 DOWN
+    inline constexpr std::uint16_t kSafetySwitchDown      = 1U << 3U; // SWD==DOWN
     inline constexpr std::uint16_t kSafetyRunRequested  = 1U << 4U; // 底盘运行拨杆请求
 
     struct SafetyState
@@ -72,7 +72,7 @@ namespace chassis
         std::int16_t  relative_yaw_cdeg{};   // 枪口相对底盘前方，逆时针正，0.01°。
         std::int16_t  world_yaw_rate_ddps{}; // 枪口实测惯性航向角速度，0.1°/s。
         std::uint16_t encoder_age_ms{};      // 发布时传感器年龄，不传跨板时钟。
-        std::uint16_t imu_age_ms{};         //imu数据年龄
+        std::uint16_t imu_age_ms{};         // 姿态数据年龄（当前为 EXAMEN）
         std::uint16_t sequence{};
         std::uint8_t  flags{};
         std::uint8_t  version{};

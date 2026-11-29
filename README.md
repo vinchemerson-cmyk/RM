@@ -30,7 +30,7 @@
 
 | 子系统 | 状态 | 说明 |
 |---|---|---|
-| 云台 (DM4310, FDCAN3) | 🔶 配置完成 | aim pitch/yaw LQI 位置控制；folding pitch 已启用（0x207），限位待实测 |
+| 云台 (DM4310, FDCAN3) | 🔶 配置完成 | aim pitch/yaw LQI 位置控制（yaw 航向由 EXAMEN 提供）；folding pitch 已启用（0x207），限位待实测 |
 | 底盘 (M3508×4, FDCAN1) | 🔶 已实现 | 板间命令驱动；电机 ID/减速比/限幅已填，方向与 PI 待上板核对 |
 | 板间链路 | ✅ 已启用 | 云台板 CAN1 / 底盘板 CAN2；命令 topic 1（10B）与安全 topic 2（4B），100ms 超时 |
 | UART7 | ✅ 已启用 | 云台板 aim pitch 轴八通道；底盘板四轮 12 通道；10ms 周期 |
@@ -39,7 +39,7 @@
 | 发射 | 🔶 摩擦轮 + 底盘拨弹 | 云台板发布 Trigger；底盘板使用拨弹 `0x205` 反馈和 `0x1FF` 控制 |
 | DJI 驱动 | ✅ 已实现 | M3508/M2006；GM6020 已移除 |
 | PID / LQI | ✅ 已实现 | 条件积分抗饱和；云台 LQI 手填增益 |
-| IMU / USB / RTT | ✅ 已实现 | BMI088、USB CDC、RTT；IMU 加热尚未接入整车 |
+| IMU / USB / RTT | ✅ 已实现 | BMI088、USB CDC、RTT；云台 yaw 航向改用 EXAMEN；IMU 加热尚未接入整车 |
 | CMSIS-DSP / Kalman | ✅ 编译接入 | C++20；Kalman 头文件已加入，尚未用于控制 |
 
 ## 构建与烧录

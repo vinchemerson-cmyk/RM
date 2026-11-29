@@ -1,8 +1,11 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+
+#include "algorithm/angle_math.h"
 
 namespace imu::examen
 {
@@ -30,13 +33,21 @@ namespace imu::examen
         return frame;
     }
 
-    class PitchParser
+    struct EulerFrame
+    {
+        float roll_deg{};
+        float pitch_deg{};
+        float yaw_deg{};
+    };
+
+    /** @brief A3 欧拉帧：[roll][pitch][yaw]，单位 0.01°。 */
+    class EulerParser
     {
     public:
         void Reset() { used_ = 0; }
 
         // 保留跨 DMA 块的半帧，并在丢字节或 CRC 错误时逐字节重新寻找帧头。
-        bool Push(std::uint8_t byte, float& pitchDeg)
+        bool Push(std::uint8_t byte, EulerFrame& euler)
         {
             bytes_[used_++] = byte;
             while (used_ != 0U)
@@ -61,12 +72,17 @@ namespace imu::examen
 
                 if (type == kEulerType)
                 {
-                    const int raw = (static_cast<int>(bytes_[6]) << 8) | bytes_[5];
-                    const int pitch = raw >= 32768 ? raw - 65536 : raw;
+                    const int roll_raw = ReadCentidegrees(bytes_[3], bytes_[4]);
+                    const int pitch_raw = ReadCentidegrees(bytes_[5], bytes_[6]);
+                    const int yaw_raw = ReadCentidegrees(bytes_[7], bytes_[8]);
                     Discard(size);
-                    if (pitch >= -9000 && pitch <= 9000)
+                    if (pitch_raw >= -9000 && pitch_raw <= 9000 &&
+                        roll_raw >= -18000 && roll_raw <= 18000 &&
+                        yaw_raw >= -18000 && yaw_raw <= 18000)
                     {
-                        pitchDeg = 0.01F * static_cast<float>(pitch);
+                        euler.roll_deg = 0.01F * static_cast<float>(roll_raw);
+                        euler.pitch_deg = 0.01F * static_cast<float>(pitch_raw);
+                        euler.yaw_deg = 0.01F * static_cast<float>(yaw_raw);
                         return true;
                     }
                     continue;
@@ -77,6 +93,12 @@ namespace imu::examen
         }
 
     private:
+        static int ReadCentidegrees(std::uint8_t low, std::uint8_t high)
+        {
+            const int raw = (static_cast<int>(high) << 8) | low;
+            return raw >= 32768 ? raw - 65536 : raw;
+        }
+
         static constexpr std::size_t FrameSize(std::uint8_t type)
         {
             switch (type)
@@ -101,5 +123,63 @@ namespace imu::examen
 
         std::array<std::uint8_t, 16U> bytes_{};
         std::size_t used_{};
+    };
+
+    /** @brief 把 ±180° 的绝对 yaw 展开为连续航向，并用相邻帧差分得到角速度。 */
+    class HeadingTracker
+    {
+    public:
+        struct Output
+        {
+            float heading_deg{};
+            float rate_dps{};
+            std::uint32_t reference_epoch{};
+        };
+
+        Output Update(float yaw_deg, float dt_s)
+        {
+            if (!std::isfinite(yaw_deg) || !std::isfinite(dt_s) || dt_s <= 0.0F || dt_s > 0.05F)
+                return {heading_deg_, 0.0F, reference_epoch_};
+
+            if (reference_epoch_ == 0U)
+            {
+                heading_deg_      = yaw_deg;
+                previous_yaw_deg_ = yaw_deg;
+                rate_dps_         = 0.0F;
+                reference_epoch_  = 1U;
+                return {heading_deg_, rate_dps_, reference_epoch_};
+            }
+
+            const float delta = angleMath::Wrap180(yaw_deg - previous_yaw_deg_);
+            if (std::fabs(delta) > kResetJumpDeg)
+            {
+                // 传感器重启或航向被重设：重新锚定，并通知控制器重建目标。
+                heading_deg_ = yaw_deg;
+                rate_dps_    = 0.0F;
+                if (++reference_epoch_ == 0U)
+                    ++reference_epoch_;
+            }
+            else
+            {
+                heading_deg_ += delta;
+                // EXAMEN 输出已滤波，这里只做航向差分，不再叠加低通。
+                rate_dps_ = delta / dt_s;
+            }
+            previous_yaw_deg_ = yaw_deg;
+            return {heading_deg_, rate_dps_, reference_epoch_};
+        }
+
+        void Reset()
+        {
+            heading_deg_ = previous_yaw_deg_ = rate_dps_ = 0.0F;
+            reference_epoch_ = 0U;
+        }
+
+    private:
+        static constexpr float kResetJumpDeg = 90.0F;
+        float heading_deg_{};
+        float previous_yaw_deg_{};
+        float rate_dps_{};
+        std::uint32_t reference_epoch_{};
     };
 }

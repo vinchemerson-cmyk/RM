@@ -325,7 +325,7 @@ namespace
             constexpr std::uint16_t kRequiredSafety =
                 chassis::kSafetyOutputEnabled | chassis::kSafetyRcOnline | chassis::kSafetyRunRequested;
             constexpr std::uint16_t kForbiddenSafety =
-                chassis::kSafetyEStopped | chassis::kSafetyBothDown;
+                chassis::kSafetyEStopped | chassis::kSafetySwitchDown;
             const bool safetyAllows = safetyFresh &&
                                       (lastSafety.flags & kRequiredSafety) == kRequiredSafety &&
                                       (lastSafety.flags & kForbiddenSafety) == 0U;

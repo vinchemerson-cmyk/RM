@@ -7,6 +7,7 @@
 
 #include "cmsis_os2.h"
 #include "main.h"
+#include "rc/FSi6xConfig.hpp"
 #include "rc/rc.h"
 
 namespace
@@ -16,7 +17,7 @@ namespace
 	{
 		public:
 			/** @brief 急停立即生效；在线、摇杆居中且SWD DOWN 连续三次后允许解除急停。 */
-			bool Update(bool online, bool EmergyStop, bool sticks_neutral)
+			bool Update(bool online, bool EmergyStop)
 			{
 				if (!online)
 				{
@@ -25,10 +26,10 @@ namespace
 				}
 				if (EmergyStop)
 				{
-					if (!sticks_neutral)
-						armed_ = true;
+						armed_ = false;
 					return false;
 				}
+			    armed_ = true;
 				return armed_;
 			}
 
@@ -63,9 +64,9 @@ namespace
 	volatile bool           armed = false;//是否武装
 
 	/**
- * @brief 原始急停手势: SWC拨杆是否同时处于 UP。
+ * @brief 原始急停手势: SWD拨杆是否处于DOWN。
  */
-	bool RawBothUp()
+	bool RawSWDDown()
 	{
 		const auto state = rc::Snapshot();
 		return state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;
@@ -83,10 +84,7 @@ namespace
 
 			const auto state    = rc::Snapshot();
 			const bool EmergyStop = state.CH10_SWD_e == rc::CH_SW_Status_c::DOWN;//SWD==DOWN
-			bool neutral = true;
-			for (uint16_t channel : state.channels)
-				neutral = neutral && rc::Normalize(channel) == 0.0F;
-			e_stopped = !interlock.Update(!offline, EmergyStop, neutral);
+			e_stopped = !interlock.Update(!offline, EmergyStop);
 			armed     = interlock.Armed();
 
 			osDelay(safety::TASK_PERIOD_MS);
@@ -99,7 +97,7 @@ bool safety::ShouldOutput()
 {
 	// 安全任务完成首次在线判定前保持关闭；掉线也立即失效,主要检测
 	//todo:底盘不能用offline
-	return armed && !offline && !e_stopped && !RawBothUp() && rc::IsOnline();
+	return armed && !offline && !e_stopped && !RawSWDDown() && rc::IsOnline();
 }
 
 bool safety::IsEStopped()
@@ -107,9 +105,9 @@ bool safety::IsEStopped()
 	return e_stopped;
 }
 
-bool safety::SWDUp()
+bool safety::SWDDown()
 {
-	return RawBothUp();
+	return RawSWDDown();
 }
 
 void safety::Init()

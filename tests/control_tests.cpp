@@ -38,36 +38,54 @@ namespace
     void Examen()
     {
         using imu::examen::Command;
+        using imu::examen::EulerFrame;
         static_assert(Command(0x90U, std::array<std::uint8_t, 4>{0xA2U, 0x80U, 0x0CU, 0x01U}).back() == 0x8CU);
         static_assert(Command(0x91U, std::array<std::uint8_t, 1>{0x02U}).back() == 0xB8U);
 
-        imu::examen::PitchParser parser;
-        float pitch{};
-        const auto consume = [&parser, &pitch](const auto& bytes)
+        imu::examen::EulerParser parser;
+        EulerFrame euler{};
+        const auto consume = [&parser, &euler](const auto& bytes)
         {
             int received = 0;
             for (auto byte : bytes)
-                received += parser.Push(byte, pitch) ? 1 : 0;
+                received += parser.Push(byte, euler) ? 1 : 0;
             return received;
         };
 
         const auto frame = Command(0xA3U, std::array<std::uint8_t, 6>{0x02U, 0, 0x2EU, 0xFBU, 0x05U, 0});
-        Check(!parser.Push(0x36U, pitch), "Partial header does not publish pitch");
+        Check(!parser.Push(0x36U, euler), "Partial header does not publish Euler");
         for (std::size_t i = 0; i < frame.size() - 1; ++i)
-            Check(!parser.Push(frame[i], pitch), "A3 is incomplete before CRC byte");
-        Check(parser.Push(frame.back(), pitch), "A3 completes across chunks and repeated frame-head byte");
-        Near(pitch, -12.34F, 0.001F, "A3 pitch is signed little-endian centidegrees");
+            Check(!parser.Push(frame[i], euler), "A3 is incomplete before CRC byte");
+        Check(parser.Push(frame.back(), euler), "A3 completes across chunks and repeated frame-head byte");
+        Near(euler.roll_deg, 0.02F, 0.001F, "A3 roll is signed little-endian centidegrees");
+        Near(euler.pitch_deg, -12.34F, 0.001F, "A3 pitch is signed little-endian centidegrees");
+        Near(euler.yaw_deg, 0.05F, 0.001F, "A3 yaw is signed little-endian centidegrees");
 
         auto corrupted = frame;
         corrupted.back() ^= 0x01U;
         Check(consume(corrupted) == 0, "Bad CRC is discarded");
         Check(consume(Command(0xA3U, std::array<std::uint8_t, 6>{0, 0, 0x29U, 0x23U, 0, 0})) == 0,
               "A3 pitch outside +/-90 degrees is rejected");
-        Check(consume(Command(0xA2U, std::array<std::uint8_t, 12>{})) == 0, "Other frame types do not update pitch");
+        Check(consume(Command(0xA3U, std::array<std::uint8_t, 6>{0, 0, 0, 0, 0x51U, 0x46U})) == 0,
+              "A3 yaw outside +/-180 degrees is rejected");
+        Check(consume(Command(0xA2U, std::array<std::uint8_t, 12>{})) == 0, "Other frame types do not update Euler");
         for (std::size_t i = 0; i < frame.size() - 2; ++i)
-            Check(!parser.Push(frame[i], pitch), "Truncated frame is not published");
+            Check(!parser.Push(frame[i], euler), "Truncated frame is not published");
         Check(consume(frame) == 1, "Parser recovers on the next frame after a truncation");
         Check(consume(frame) == 1, "Consecutive A3 frames each publish once");
+
+        imu::examen::HeadingTracker tracker;
+        auto heading = tracker.Update(179.0F, 0.005F);
+        Near(heading.heading_deg, 179.0F, 0.001F, "Yaw tracker starts from absolute yaw");
+        Near(heading.rate_dps, 0.0F, 0.001F, "First yaw sample has no rate");
+        heading = tracker.Update(-179.0F, 0.005F);
+        Near(heading.heading_deg, 181.0F, 0.001F, "Yaw tracker unwraps +/-180 crossing");
+        Near(heading.rate_dps, 400.0F, 0.01F, "Yaw rate uses the configured sample period");
+        const auto epochBeforeJump = heading.reference_epoch;
+        heading = tracker.Update(80.0F, 0.005F);
+        Near(heading.heading_deg, 80.0F, 0.001F, "Large yaw jump re-anchors the heading");
+        Near(heading.rate_dps, 0.0F, 0.001F, "Large yaw jump suppresses the rate");
+        Check(heading.reference_epoch != epochBeforeJump, "Large yaw jump increments the reference epoch");
     }
 
     void PlatformPitch()

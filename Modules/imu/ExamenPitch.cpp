@@ -13,37 +13,60 @@ namespace imu::examen
 {
     namespace
     {
-        constexpr std::uint16_t kPitchRateHz = 200U;
+        constexpr std::uint16_t kEulerRateHz = 200U;
         constexpr auto kStop = Command(0x91U, std::array<std::uint8_t, 1>{0x02U});
         constexpr auto kSubscribe = Command(0x90U, std::array<std::uint8_t, 4>{
-            kEulerType, kPitchRateHz & 0xFFU, kPitchRateHz >> 8U, 0x01U});
+            kEulerType, kEulerRateHz & 0xFFU, kEulerRateHz >> 8U, 0x01U});
         constexpr auto kStart = Command(0x91U, std::array<std::uint8_t, 1>{0x01U});
 
         usart* uart{};
         osThreadId_t taskHandle{};
-        PitchParser parser{};
-        PitchSample latest{};
+        EulerParser parser{};
+        HeadingTracker headingTracker{};
+        EulerSample latest{};
         std::uint32_t lastReceiveTick{};
+        std::uint32_t lastEulerTick{};
 
         void Receive(usart* instance)
         {
             const auto& rx = instance->Receive();
             const std::uint32_t now = osKernelGetTickCount();
-            if (now - lastReceiveTick > kPitchTimeoutMs)
+            if (now - lastReceiveTick > kEulerTimeoutMs)
                 parser.Reset();
             lastReceiveTick = now;
 
-            PitchSample sample{.tick = now};
+            EulerFrame frame{};
+            bool gotFrame = false;
             const auto size = std::min<std::size_t>(rx.rx_size, rx.rx_buffer.size());
             for (std::size_t i = 0; i < size; ++i)
-                if (parser.Push(rx.rx_buffer[i], sample.pitch_deg))
-                    sample.valid = true;
-            if (sample.valid)
-            {
-                const auto mask = taskENTER_CRITICAL_FROM_ISR();
-                latest = sample;
-                taskEXIT_CRITICAL_FROM_ISR(mask);
-            }
+                if (parser.Push(rx.rx_buffer[i], frame))
+                    gotFrame = true;
+            if (!gotFrame)
+                return;
+
+            // 帧率固定为 200Hz；同一 DMA 回调内多帧时 tick 差为 0，回退到标称周期。
+            const std::uint32_t frequency = osKernelGetTickFreq();
+            float dt_s = lastEulerTick == 0U
+                             ? 0.0F
+                             : static_cast<float>(now - lastEulerTick) / static_cast<float>(frequency);
+            if (!(dt_s > 0.0F) || dt_s > 0.05F)
+                dt_s = 1.0F / static_cast<float>(kEulerRateHz);
+            lastEulerTick = now;
+
+            const auto heading = headingTracker.Update(frame.yaw_deg, dt_s);
+            EulerSample sample{};
+            sample.roll_deg = frame.roll_deg;
+            sample.pitch_deg = frame.pitch_deg;
+            sample.yaw_deg = frame.yaw_deg;
+            sample.heading_deg = heading.heading_deg;
+            sample.heading_rate_dps = heading.rate_dps;
+            sample.reference_epoch = heading.reference_epoch;
+            sample.tick = now;
+            sample.valid = true;
+
+            const auto mask = taskENTER_CRITICAL_FROM_ISR();
+            latest = sample;
+            taskEXIT_CRITICAL_FROM_ISR(mask);
         }
 
         template <std::size_t N>
@@ -72,7 +95,7 @@ namespace imu::examen
                 osDelay(500U);
             }
         }
-    }
+    } // namespace
 
     void CreateTask()
     {
@@ -98,12 +121,22 @@ namespace imu::examen
             Error_Handler();
     }
 
-    bool LatestPitch(PitchSample& sample)
+    bool LatestEuler(EulerSample& sample)
     {
         taskENTER_CRITICAL();
         sample = latest;
         const std::uint32_t now = osKernelGetTickCount();
         taskEXIT_CRITICAL();
-        return sample.valid && now - sample.tick <= kPitchTimeoutMs;
+        return sample.valid && now - sample.tick <= kEulerTimeoutMs;
+    }
+
+    bool LatestPitch(PitchSample& sample)
+    {
+        EulerSample euler{};
+        const bool fresh = LatestEuler(euler);
+        sample.pitch_deg = euler.pitch_deg;
+        sample.tick = euler.tick;
+        sample.valid = euler.valid;
+        return fresh;
     }
 }

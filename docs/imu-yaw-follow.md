@@ -1,6 +1,7 @@
 # 惯性稳枪与底盘跟随
 
-实现日期：2026-11-08。云台板上的 BMI088 随 yaw 和枪管 pitch 一起运动。
+实现日期：2026-11-08。云台板上的 EXAMEN 随 yaw 和枪管 pitch 一起运动；
+2026-11-29 起 yaw 的航向角与角速度改由 EXAMEN 提供，底盘板仍使用本板 BMI088。
 
 ## 行为与分工
 
@@ -11,7 +12,7 @@
 ```mermaid
 flowchart LR
     R[遥控器] --> G[云台板：惯性航向目标 + LQI]
-    I[枪管 BMI088：姿态 + 陀螺] --> G
+    I[枪管 EXAMEN：航向 + 角速度 / pitch] --> G
     G --> M[yaw 电机]
     E[yaw 绝对编码器：相对底盘偏角] --> S[云台实测状态 topic 3]
     G --> S
@@ -38,17 +39,11 @@ flowchart LR
 
 ## 坐标、反馈和控制
 
-统一采用 x 前、y 左、z 上，俯视逆时针 yaw 为正。`ImuConfig.hpp` 分别提供两块板的传感器到机体安装矩阵和传感器坐标下的陀螺零偏。当前矩阵为单位阵、零偏为零，只保留旧轴向，尚未完成实物标定。
+统一采用 x 前、y 左、z 上，俯视逆时针 yaw 为正。云台 yaw 使用枪口 EXAMEN 的 A3 欧拉帧；底盘板继续使用本板 BMI088 的安装矩阵和陀螺零偏。`ImuConfig.hpp` 的云台矩阵现在只影响 USB 姿态遥测，不再参与 yaw 控制；底盘矩阵仍参与跟随速度修正。
 
-`AttitudeSample` 保留原来的 `yaw_deg`（±180°），新增连续 `heading_deg`、三轴 `body_rate_dps`、`heading_rate_dps`、`heading_valid` 和 `reference_epoch`。因为 IMU 随 pitch 运动，航向角速度采用 ZYX 欧拉角关系：
+`EulerSample` 保存 EXAMEN 的 `roll_deg`、`pitch_deg`、`yaw_deg`（范围 ±180/±90/±180），以及连续 `heading_deg`、`heading_rate_dps`、`reference_epoch` 和 `tick`。A3 帧顺序为 Roll/Pitch/Yaw；yaw 从 ±180 展开为连续航向，角速度用相邻 200Hz 帧差分。EXAMEN 输出已经滤波，代码不再叠加额外低通。相邻帧跳变超过 90° 视为传感器重启/航向重设，递增 epoch 并重新锚定目标；`|pitch| >= 85°` 时停止航向控制，避免接近垂直时 yaw 无定义。
 
-```text
-heading_rate = (sin(roll) * gyro_y + cos(roll) * gyro_z) / cos(pitch)
-```
-
-计算使用安装转换、零偏扣除后的原始陀螺数据，单位转为 °/s；不把重力姿态修正量当作实测角速度。`|cos(pitch)| <= 0.2` 时停止航向控制，避免接近垂直时放大噪声。
-
-初次使能、传感器恢复、IMU 参考版本改变时，yaw 目标重新对齐当前航向；使能应答前保持零转矩。目标领先实际航向最多 30°，避免电机受阻后累积多圈目标。电机故障、使能失败或 CAN 入队失败锁存 yaw 停机，退出输出许可后才允许重新使能；不会自动清除电机故障。
+初次使能、EXAMEN 恢复、参考版本改变时，yaw 目标重新对齐当前航向；使能应答前保持零转矩。目标领先实际航向最多 30°，避免电机受阻后累积多圈目标。电机故障、使能失败或 CAN 入队失败锁存 yaw 停机，退出输出许可后才允许重新使能；不会自动清除电机故障。
 
 编码器偏角为：
 
@@ -70,7 +65,7 @@ relative_yaw = Wrap180(EncoderDelta(kYawZeroRaw, raw) * 360/8192
 | `relative_yaw_cdeg` | int16 | 相对偏角，0.01° |
 | `world_yaw_rate_ddps` | int16 | 枪口实测惯性航向角速度，0.1°/s |
 | `encoder_age_ms` | uint16 | 发布时编码器年龄，ms |
-| `imu_age_ms` | uint16 | 发布时 IMU 年龄，ms |
+| `imu_age_ms` | uint16 | 发布时 EXAMEN 姿态年龄，ms |
 | `sequence` | uint16 | 发布序号，供诊断 |
 | `flags` | uint8 | 编码器有效、惯性反馈有效、yaw 闭环已投入 |
 | `version` | uint8 | 业务版本，必须为 1 |
@@ -89,14 +84,14 @@ relative_yaw = Wrap180(EncoderDelta(kYawZeroRaw, raw) * 360/8192
 
 ## 实物标定与验证范围
 
-1. 分别确认两板 IMU 安装矩阵。枪管机体 x 应沿枪口前方，矩阵必须正交且行列式 +1；静置时检查重力方向，手动逆时针旋转时检查 `heading_rate_dps > 0`。
+1. 确认底盘 BMI088 安装矩阵（正交且行列式 +1，静置检查重力方向）；确认 EXAMEN 随枪口转动，A3 帧按 Roll/Pitch/Yaw 解析，yaw 正方向与俯视逆时针一致，否则调整 `kExamenYawToHeadingSign`。
 2. 对齐枪口和底盘前方，记录 yaw 的 `kYawZeroRaw`；手动旋转验证相对偏角正方向，再确认 `kYawMotorToHeadingSign` 与正转矩的作用方向一致。
-3. 记录热稳定后的陀螺零偏；重新整定惯性 yaw 的 LQI。现有增益是原编码器控制的初值，仿真参数不代表真实惯量、摩擦或载荷。
+3. 记录 EXAMEN 静止航向漂移与噪声，重新整定 yaw LQI；速度项现在来自 EXAMEN yaw 差分，原 BMI088 陀螺增益不能直接沿用。
 4. 先验证松杆稳枪，再验证底盘朝偏角减小的方向转动，并检查俯仰运动不会引入错误 yaw。最后验证急停、丢帧和反馈超时。
 
-BMI088 是六轴 IMU，没有磁航向或外部绝对参考，yaw 以上次初始化为零并会随零偏漂移；编码器能约束相对对齐，不能消除整车绝对航向漂移。
+云台 yaw 现在依赖 EXAMEN 的内部航向融合：若 EXAMEN 工作在 6 轴模式仍会缓慢漂移；9 轴模式可提供绝对航向，但电机和金属结构可能干扰磁力计。底盘板的 BMI088 仍只提供本板角速度，不能单独给出绝对航向。
 
-软件验证使用 ARM GCC 15.2.1 完成两种板角色的 Debug 编译链接；主机 GCC 15.2.0 的 7 组测试覆盖倾斜/同时 pitch 运动的航向角速度、跨 ±180°、参考重建、目标保持、跟随方向/限速/限加速度、消息时效/标志/线路编码、全部拨杆组合，以及使用真实 LQI/轮速规划代码的双机构耦合仿真。消息中心测试运行真实 C 实现，RTOS 临界区和时钟使用主机桩，不验证实际调度竞争。
+软件验证使用 ARM GCC 15.2.1 完成两种板角色的 Debug 编译链接；主机 GCC 15.2.0 的 10 组测试覆盖 EXAMEN A3 三轴解析、±180° 展开与跳变重锚、参考重建、目标保持、跟随方向/限速/限加速度、消息时效/标志/线路编码、全部拨杆组合，以及使用真实 LQI/轮速规划代码的双机构耦合仿真。消息中心测试运行真实 C 实现，RTOS 临界区和时钟使用主机桩，不验证实际调度竞争。
 
 ```powershell
 cmake -S tests -B build/imu-follow-tests -G Ninja '-DCMAKE_BUILD_TYPE=Debug'
