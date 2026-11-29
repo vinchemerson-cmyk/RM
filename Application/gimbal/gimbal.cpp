@@ -98,6 +98,9 @@ namespace
         uint8_t  state{};
     };
 
+    /** @brief 台架无 EXAMEN 时使用的占位参考版本；与传感器真实 epoch 不同，接回后强制重锚目标。 */
+    constexpr uint32_t kYawBenchReferenceEpoch = 0xFFFFFFFFU;
+
     /** @brief 角度目标在失联或重新使能时会同步到当前反馈。 */
     MotorAngleTarget          yawTarget{}; //yaw的目标
     gimbal::InertialYawTarget inertialYawTarget{};
@@ -276,6 +279,13 @@ namespace
         {
             yawControlAttitude = {};
         }
+        if constexpr (!kRequireExamenAttitude)
+        {
+            // 台架未接 EXAMEN：仅跳过有效性检测，不切换控制源。不注入航向数据，
+            // 用占位 epoch 让目标保持零角度、零转矩，只推进使能握手与遥测。
+            if (!attitudeAvailable)
+                yawControlAttitude.reference_epoch = kYawBenchReferenceEpoch;
+        }
 
         if (yawMotor == nullptr)
             return;
@@ -289,11 +299,12 @@ namespace
                                       std::isfinite(feedback.total_angle_deg) && std::isfinite(feedback.speed_dps);
         const bool attitudeFresh = attitudeAvailable && yawControlAttitude.heading_valid &&
                                    angleMath::Fresh(now, yawControlAttitude.tick, kYawAttitudeTimeoutMs, frequency);
+        const bool attitudeUsable = attitudeFresh || !kRequireExamenAttitude;
         if (!outputAllowed)
             yawFaultLatched = false;
         if (feedback.state != DM_STATE_ENABLE && feedback.state != DM_STATE_DISABLE)
             yawFaultLatched = true;
-        if (!outputAllowed || yawFaultLatched || !encoderFresh || !attitudeFresh || !yawLqi.IsConfigured() ||
+        if (!outputAllowed || yawFaultLatched || !encoderFresh || !attitudeUsable || !yawLqi.IsConfigured() ||
             !kYawAngleLimits.IsConfigured() || !std::isfinite(stick) || !std::isfinite(dtS) || dtS <= 0.0F || dtS >
             kGimbalMaxDtS)
         {
@@ -324,8 +335,10 @@ namespace
         if (!inertialYawTarget.Ready() || yawAttitudeEpoch != yawControlAttitude.reference_epoch)
             yawLqi.Reset();
         yawAttitudeEpoch = yawControlAttitude.reference_epoch;
+        // 无有效姿态时不积分摇杆，避免把目标推到没有反馈的航向上。
+        const float effectiveStick = attitudeFresh ? stick : 0.0F;
         if (!inertialYawTarget.Update(yawControlAttitude.heading_deg, yawAttitudeEpoch,
-                                      stick * kYawStickToHeadingSign, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS))
+                                      effectiveStick * kYawStickToHeadingSign, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS))
         {
             StopAxis(*yawMotor, yawTarget, yawLqi);
             return;
@@ -645,12 +658,23 @@ namespace
                                    osKernelGetTickCount() - feedback.last_update_tick <= motor.feedback_timeout_ms;
         const bool motorHealthy = feedback.state == DM_STATE_DISABLE || feedback.state == DM_STATE_ENABLE;
         const auto& limits = kAimPitchAngleLimits;
+        const bool  pitchOuterValid = imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
         if (!outputAllowed || !aim_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
             !std::isfinite(feedback.total_angle_deg) || !std::isfinite(feedback.speed_dps) ||
-            !imu::examen::LatestPitch(sample) || std::fabs(sample.pitch_deg) >= 85.0F)
+            (!pitchOuterValid && kRequireExamenAttitude))
         {
             stop();
             return PlatformPitchStatus::Unavailable;
+        }
+        if constexpr (!kRequireExamenAttitude)
+        {
+            if (!pitchOuterValid)
+            {
+                // 台架未接 EXAMEN：外环不参与，只保持当前电机角度，
+                // 避免姿态恒为 0 时误差持续存在、目标被不断前推。
+                platformPitchTarget.Invalidate(gimbal::FoldCommand::Neutral);
+                sample.pitch_deg = 0.0F;
+            }
         }
 
         if (!limits.AllowsSpeed(feedback.raw_angle, reverse, 0.0F))
@@ -684,12 +708,13 @@ namespace
             return PlatformPitchStatus::Limited;
         }
 
-        platformPitchTarget.Update(command, sample.pitch_deg, stick, kAimPitchTargetRateDps, dt_s);
+        platformPitchTarget.Update(command, sample.pitch_deg, pitchOuterValid ? stick : 0.0F,
+                                   kAimPitchTargetRateDps, dt_s);
         EnableAxis(&motor);
         if (!OutputRequested(motor) || motor.enable_pending || feedback.state != DM_STATE_ENABLE)
             return PlatformPitchStatus::Enabling;
 
-        const float pitchError = platformPitchTarget.Error(sample.pitch_deg);
+        const float pitchError = pitchOuterValid ? platformPitchTarget.Error(sample.pitch_deg) : 0.0F;
         const float motorCorrection = std::clamp(kPlatformPitchKp * pitchError * kPlatformMotorToPitchSign,
                                                  -kPlatformMaxCorrectionDeg, kPlatformMaxCorrectionDeg);
         const float desiredAngle = feedback.total_angle_deg + motorCorrection;
@@ -1172,7 +1197,8 @@ void gimbal::Init()
         aimpitchMotor = MITMotorInit(&aimpitchConfig);
     if constexpr (kEnableFoldingPitch)
         foldingpitchMotor = MITMotorInit(&foldingpitchConfig);
-    if (((kEnableYaw || kReadYawEncoder) && yawMotor == nullptr) ||
+    if (
+        // ((kEnableYaw || kReadYawEncoder) && yawMotor == nullptr) ||
         (kEnableAimPitch && aimpitchMotor == nullptr) || (kEnableFoldingPitch && foldingpitchMotor == nullptr))
         Error_Handler();
 

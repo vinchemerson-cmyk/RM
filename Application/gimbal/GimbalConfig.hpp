@@ -46,7 +46,7 @@ static_assert(static_cast<uint64_t>(kYawRemoteCommandTestConfig.initial_hold_ms)
 inline FDCAN_HandleTypeDef* const kGimbalCanHandle = &hfdcan3;
 
 /** @brief 两轴 LQI 运动使能；pitch 保留行程方向保护。 */
-inline constexpr bool kEnableYaw   = true;
+inline constexpr bool kEnableYaw   = false;
 inline constexpr bool kEnableAimPitch = true;
 inline constexpr bool kEnableFoldingPitch = true; // 注册电机并接收反馈，运动须通过限位和目标校验。
 
@@ -168,6 +168,15 @@ inline constexpr float kYawStickToHeadingSign = 1.0F;
 // EXAMEN 航向角到俯视逆时针航向的符号；装在枪口上时先按 +1 调试。
 inline constexpr float kExamenYawToHeadingSign = 1.0F;
 inline constexpr float kYawMaxTargetLeadDeg = 30.0F;
+
+/**
+ * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
+ * @note false 只跳过姿态有效性检测，不切换控制源：
+ *       yaw 仍以 EXAMEN 航向为目标（无数据时航向视为 0），因此不会随摇杆转动，只保持零转矩；
+ *       aim pitch 外环不参与，保持当前电机角度，避免无姿态反馈时目标持续前推；
+ *       底盘跟随因惯性标志无效而保持停止。接回 EXAMEN 后应改回 true。
+ */
+inline constexpr bool kRequireExamenAttitude = false;
 // EXAMEN 航向/角速度超时；传感器按 200Hz 输出。
 inline constexpr uint32_t kYawAttitudeTimeoutMs = 20U;
 inline constexpr uint32_t kYawEncoderTimeoutMs = 20U;
