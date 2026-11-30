@@ -992,12 +992,78 @@ namespace
         }
     }
 
+    /** @brief 两根 Pitch 轴各自等到使能后的首帧有效反馈，再进入控制。 */
+    void WaitForPitchFeedback(uint32_t tickFrequency)
+    {
+        struct StartupAxis
+        {
+            DMMotorInstance* motor;
+            const char* name;
+            uint32_t feedbackBeforeEnable{};
+            bool enableQueued{};
+            bool ready{};
+        };
+        StartupAxis axes[] = {{aimpitchMotor, "aimpitch"}, {foldingpitchMotor, "foldingpitch"}};
+
+        osDelay(5U);
+        for (const auto& axis : axes)
+            DMMotorClearError(axis.motor);
+        osDelay(2U);
+
+        const uint32_t pollTicks = std::max<uint32_t>(1U, tickFrequency / 100U);
+        // 进入等待循环就发送第一帧，之后每隔一秒重试。
+        uint32_t lastAttempt = osKernelGetTickCount() - tickFrequency;
+        for (;;)
+        {
+            const uint32_t now = osKernelGetTickCount();
+            const bool retryDue = now - lastAttempt >= tickFrequency;
+            bool waiting = false;
+            for (auto& axis : axes)
+            {
+                if (axis.motor == nullptr || axis.ready)
+                    continue;
+
+                bool enqueueFailed = false;
+                taskENTER_CRITICAL();
+                const uint32_t sequence = axis.motor->feedback_sequence;
+                if (axis.enableQueued && sequence != axis.feedbackBeforeEnable)
+                    axis.ready = true;
+                else if (retryDue)
+                {
+                    // 只接受首次成功入队后解码的反馈，排除清错阶段已收到的帧。
+                    if (!axis.enableQueued)
+                        axis.feedbackBeforeEnable = sequence;
+                    if (DMMotorEnableForFeedback(axis.motor))
+                        axis.enableQueued = true;
+                    else
+                        enqueueFailed = true;
+                }
+                taskEXIT_CRITICAL();
+                if (enqueueFailed)
+                    LOGERROR("[gimbal] %s startup enable enqueue failed", axis.name);
+                waiting |= !axis.ready;
+            }
+
+            if (aimpitchMotor != nullptr)
+                aimControlFeedback = FeedbackSnapshot(*aimpitchMotor);
+            if (foldingpitchMotor != nullptr)
+                foldingControlFeedback = FeedbackSnapshot(*foldingpitchMotor);
+            PublishAimPitchControlSnapshot();
+            PublishFoldingPitchControlSnapshot();
+
+            if (!waiting)
+                return;
+            if (retryDue)
+                lastAttempt = now;
+            osDelay(pollTicks);
+        }
+    }
+
     /** @brief 云台控制任务：读取遥控器、更新三轴目标，并推进 DM MIT 发送。 */
     void Task(void*)
     {
-
-
         const uint32_t frequency   = osKernelGetTickFreq();
+        WaitForPitchFeedback(frequency);
         const uint32_t periodTicks = std::max<uint32_t>(
             1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));
         uint32_t lastTick = osKernelGetTickCount();
@@ -1006,18 +1072,6 @@ namespace
             const uint32_t now  = osKernelGetTickCount();
             float          dt_s = static_cast<float>(now - lastTick) / static_cast<float>(frequency);
             lastTick            = now;
-
-
-            osDelay(5);
-            // CAN接收已注册。先让两根Pitch轴开始回传，再按正常安全条件进入转矩控制。
-            DMMotorClearError(aimpitchMotor);
-            DMMotorClearError(foldingpitchMotor);
-            osDelay(2);
-            if (aimpitchMotor != nullptr && !DMMotorEnableForFeedback(aimpitchMotor))
-                LOGERROR("[gimbal] aimpitch startup enable enqueue failed");
-            if (foldingpitchMotor != nullptr && !DMMotorEnableForFeedback(foldingpitchMotor))
-                LOGERROR("[gimbal] foldingpitch startup enable enqueue failed");
-
             // 调度被长时间占用时不使用异常 dt, 避免积分项和微分项出现尖峰。
             if (dt_s <= 0.0F)
                 dt_s = kGimbalControlPeriodS;

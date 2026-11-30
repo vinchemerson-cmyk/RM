@@ -58,11 +58,11 @@ inline constexpr bool kReadYawEncoder = false;
 /** @brief DM MIT 命令 ID 与反馈 CAN ID；必须按实车配置核对。 */
 // TODO: 暂按原 yaw=ID2、pitch=ID1 的记录填写，须与达妙调试助手一致。
 inline constexpr uint32_t kYawMotorMasterId      = 4U;
-inline constexpr uint32_t kAimPitchMotorMasterId = 2U;
-inline constexpr uint32_t kFoldingPitchMotorMasterId = 7U;
+inline constexpr uint32_t kAimPitchMotorMasterId = 3U;
+inline constexpr uint32_t kFoldingPitchMotorMasterId = 6U;
 inline constexpr uint32_t kYawMotorFeedbackId      = 0x206U; // TODO: 原 DJI 记录，待核对 DM 配置。
-inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x3U;
-inline constexpr uint32_t kFoldingPitchMotorFeedbackId = 0x6U;
+inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x2U;
+inline constexpr uint32_t kFoldingPitchMotorFeedbackId = 0x7U;
 
 static_assert(kYawMotorMasterId >= 1U && kYawMotorMasterId <= 15U &&
 			  kAimPitchMotorMasterId >= 1U && kAimPitchMotorMasterId <= 15U,
