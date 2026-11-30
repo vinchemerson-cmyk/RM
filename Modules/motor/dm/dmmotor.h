@@ -121,6 +121,9 @@ struct DMMotorInstance
 /** 调度前注册一次，返回静态对象；不自动使能。 */
 DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config);
 
+/** 任务启动后发送0xFC以获得首帧反馈，保持软件停止；返回是否入队成功。 */
+bool DMMotorEnableForFeedback(DMMotorInstance* motor);
+
 /** 显式发送0xFC；入队失败保持停止，非零输出还要求有效使能反馈。 */
 void DMMotorEnable(DMMotorInstance* motor);
 

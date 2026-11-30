@@ -165,6 +165,12 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 	return &motor;
 }
 
+bool DMMotorEnableForFeedback(DMMotorInstance* motor)
+{
+	return motor != nullptr && motor->stop_flag == MOTOR_STOP &&
+		   SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
+}
+
 void DMMotorEnable(DMMotorInstance* motor)
 {
 	if (motor == nullptr)
