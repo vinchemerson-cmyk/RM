@@ -12,7 +12,7 @@ namespace
 	uint8_t         motorcount{}; //电机数量
 	uint8_t         cycle{};      //分频系数
 
-	HAL_StatusTypeDef Send(DMMotorInstance& motor, const Fdcan::Input& input)
+	HAL_StatusTypeDef Send(DMMotorInstance& motor, const classicCan::Input& input)
 	{
 		if (motor.motor_can_instance == nullptr)
 			return HAL_ERROR;
@@ -30,8 +30,8 @@ namespace
 	 */
 	HAL_StatusTypeDef SendMode(DMMotorInstance& motor, DMMotor_Mode_e command)
 	{
-		// 容量64不改变模式帧：只发8字节，第7字节为命令。
-		Fdcan::Input input{};
+		// 模式帧使用 8 字节，最后一个字节为命令。
+		classicCan::Input input{};
 		input.tx_len = 8U;
 		input.tx_buffer.fill(0xFFU);
 		input.tx_buffer[7] = static_cast<uint8_t>(command);
@@ -58,9 +58,9 @@ namespace
 				.kd       = motor.MIT_controller.Kd
 			};
 		}
-		Fdcan::Input input{};
+		classicCan::Input input{};
 		input.tx_len = 8U;
-		std::array<uint8_t, 8> mitFrame{}; //<- MIT仍是8字节协议，与通用FD缓冲区容量解耦。
+		std::array<uint8_t, 8> mitFrame{};
 		const bool             valid = dmProtocol::Pack(command, motor.protocol_limits, mitFrame);
 		if (!valid)
 		{
@@ -76,9 +76,9 @@ namespace
      * @brief 触发can接收中断后,解码反馈数据
      * @param attribute 中断触发的回调函数
      */
-    void DecodeFeedback(FdcanType* attribute)
+    void DecodeFeedback(classicCanType* attribute)
 	{
-		// BSP已检查ID/帧格式；本层仍严格检查MIT反馈长度，不把板间长帧截为8字节解析。
+		// BSP 检查 ID 和帧格式，MIT 解码器检查反馈长度。
 		if (attribute == nullptr || attribute->module_handle == nullptr) return;
 		auto& motor = *static_cast<DMMotorInstance*>(attribute->module_handle);
 		if (motor.motor_can_instance == nullptr) return;
@@ -128,8 +128,7 @@ namespace
 DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 {
 	if (config == nullptr || motorcount >= DM_MOTOR_CNT || config->can_init_config.can_handle == nullptr ||
-		(config->can_init_config.can_handle->Init.FrameFormat != FDCAN_FRAME_FD_NO_BRS &&
-		 config->can_init_config.can_handle->Init.FrameFormat != FDCAN_FRAME_FD_BRS) ||
+		config->can_init_config.can_handle->Init.FrameFormat != FDCAN_FRAME_CLASSIC ||
 		config->can_init_config.master_id == 0U || config->can_init_config.master_id > 0xFU ||
 		config->can_init_config.can_id > 0x7FFU || !dmProtocol::Valid(config->protocol_limits) ||
 		config->feedback_timeout_ms == 0U || config->feedback_timeout_ms >= 0x80000000U ||

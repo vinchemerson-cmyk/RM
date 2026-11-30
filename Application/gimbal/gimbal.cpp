@@ -995,7 +995,10 @@ namespace
     /** @brief 云台控制任务：读取遥控器、更新三轴目标，并推进 DM MIT 发送。 */
     void Task(void*)
     {
+        osDelay(500);
         // CAN接收已注册。先让两根Pitch轴开始回传，再按正常安全条件进入转矩控制。
+        SendMode(aimpitchMotor,DM_CMD_CLEAR_ERROR);
+        SendMode(foldingpitchMotor,DM_CMD_CLEAR_ERROR);
         if (aimpitchMotor != nullptr && !DMMotorEnableForFeedback(aimpitchMotor))
             LOGERROR("[gimbal] aimpitch startup enable enqueue failed");
         if (foldingpitchMotor != nullptr && !DMMotorEnableForFeedback(foldingpitchMotor))
@@ -1010,6 +1013,7 @@ namespace
             const uint32_t now  = osKernelGetTickCount();
             float          dt_s = static_cast<float>(now - lastTick) / static_cast<float>(frequency);
             lastTick            = now;
+
 
             // 调度被长时间占用时不使用异常 dt, 避免积分项和微分项出现尖峰。
             if (dt_s <= 0.0F)

@@ -5,8 +5,8 @@
 #include "motor/motor_common.h"
 #include "motor/dji/dji.h"
 
-// 真正CAN FD帧，MIT自身仍为8字节；可与同后端的板间长帧共享控制器。
-using DmCan                            = CAN_<canConfig::Fdcan>;
+// 达妙电机默认 1 Mbit/s 使用 8 字节 Classic CAN 标准帧。
+using DmCan                            = CAN_<classicCan>;
 using DmCanInstance                    = DmCan::Instance;
 inline constexpr uint8_t DM_MOTOR_CNT  = 6U;
 
@@ -57,10 +57,10 @@ struct MIT_Controller_s
 
 struct MIT_Init_Config_s
 {
-	// 应用按本板接线传入句柄，驱动不写死总线；同路板间通信也走FD后端。
+	// 应用按本板接线传入配置为 Classic CAN 的句柄。
 	MIT_Controller_Init_s  controller_param_init_config{}; //mit控制器参数初始化
 	Motor_Reverse_Flag_e   motor_reverse_flag{MOTOR_DIRECTION_NORMAL};
-	FdcanConfigType        can_init_config{}; // master_id发送指令ID，can_id反馈CAN ID。
+	classicCanConfigType   can_init_config{}; // master_id是达妙CAN_ID，can_id是达妙Master ID。
 	dmProtocol::Limits     protocol_limits{}; // 必须与对应电机的调试助手量程一致。
 	uint32_t               feedback_timeout_ms{100U};
 	DMMotor_Type_e         Motor_Type{NONE};

@@ -30,15 +30,14 @@ typedef struct
 	uint32_t data_seg2;
 } BoardCanConfig;
 
-/* 两张表独立填写。暂保留原模式/时序：CAN1/2经典，CAN3 FD+BRS；不是已确认的实物接线表。
+/* 两张表独立配置各板的 CAN 模式和时序。
  * 时序基于实际FDCAN时钟计算：bitrate=clock/(prescaler*(1+seg1+seg2))，不得只看分频猜波特率。
- * DM与板间共线时，将该板对应总线设为FD/FD_BRS，双方电机/控制板均须配置相同总线时序。
  */
 #if INFANTRY_BOARD_GIMBAL
 static const BoardCanConfig kBoardCanConfig[3] = {
     {BOARD_CAN_FD, 8, 1,20,59,20, 1,2,13,2},
     {BOARD_CAN_CLASSIC, 4, 1,20,59,20, 1,2,13,2},
-    {BOARD_CAN_FD,  4, 1,20,59,20, 1,2,13,2},
+    {BOARD_CAN_CLASSIC, 4, 1,20,59,20, 1,2,13,2}, // CAN3: DM MIT，默认 1 Mbit/s。
 };
 #ifndef INFANTRY_INTERBOARD_FDCAN
 #define INFANTRY_INTERBOARD_FDCAN 1
