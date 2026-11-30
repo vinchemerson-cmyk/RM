@@ -51,7 +51,7 @@ inline constexpr bool kEnableAimPitch = true;
 inline constexpr bool kEnableFoldingPitch = true; // 注册电机并接收反馈，运动须通过限位和目标校验。
 
 /** @brief 独立于 yaw 运动使能保留编码器采集；禁用运动后仍可打印反馈。 */
-inline constexpr bool kReadYawEncoder = true;
+inline constexpr bool kReadYawEncoder = false;
 
 /** @brief 读取零位时只注册两轴反馈并发送零转矩，不执行云台运动；标定完成后才能关闭。 */
 

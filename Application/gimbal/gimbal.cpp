@@ -995,14 +995,7 @@ namespace
     /** @brief 云台控制任务：读取遥控器、更新三轴目标，并推进 DM MIT 发送。 */
     void Task(void*)
     {
-        osDelay(500);
-        // CAN接收已注册。先让两根Pitch轴开始回传，再按正常安全条件进入转矩控制。
-        SendMode(aimpitchMotor,DM_CMD_CLEAR_ERROR);
-        SendMode(foldingpitchMotor,DM_CMD_CLEAR_ERROR);
-        if (aimpitchMotor != nullptr && !DMMotorEnableForFeedback(aimpitchMotor))
-            LOGERROR("[gimbal] aimpitch startup enable enqueue failed");
-        if (foldingpitchMotor != nullptr && !DMMotorEnableForFeedback(foldingpitchMotor))
-            LOGERROR("[gimbal] foldingpitch startup enable enqueue failed");
+
 
         const uint32_t frequency   = osKernelGetTickFreq();
         const uint32_t periodTicks = std::max<uint32_t>(
@@ -1014,6 +1007,16 @@ namespace
             float          dt_s = static_cast<float>(now - lastTick) / static_cast<float>(frequency);
             lastTick            = now;
 
+
+            osDelay(5);
+            // CAN接收已注册。先让两根Pitch轴开始回传，再按正常安全条件进入转矩控制。
+            DMMotorClearError(aimpitchMotor);
+            DMMotorClearError(foldingpitchMotor);
+            osDelay(2);
+            if (aimpitchMotor != nullptr && !DMMotorEnableForFeedback(aimpitchMotor))
+                LOGERROR("[gimbal] aimpitch startup enable enqueue failed");
+            if (foldingpitchMotor != nullptr && !DMMotorEnableForFeedback(foldingpitchMotor))
+                LOGERROR("[gimbal] foldingpitch startup enable enqueue failed");
 
             // 调度被长时间占用时不使用异常 dt, 避免积分项和微分项出现尖峰。
             if (dt_s <= 0.0F)

@@ -164,6 +164,12 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 	return &motor;
 }
 
+void DMMotorClearError(DMMotorInstance* motor)
+{
+	if (motor == nullptr || motor->stop_flag != MOTOR_STOP) return;
+	(void)SendMode(*motor, DM_CMD_CLEAR_ERROR);
+}
+
 bool DMMotorEnableForFeedback(DMMotorInstance* motor)
 {
 	return motor != nullptr && motor->stop_flag == MOTOR_STOP &&
