@@ -83,7 +83,7 @@ namespace serialTasks
 	};
 
 
-	/** @brief 单轴八通道：目标/实际位置、目标/实际速度、位置项、速度项、指令及反馈力矩。 */
+	/** @brief 单轴 FireWater：八个控制通道，随后是单圈编码器计数及是否收到过反馈。 */
 	inline size_t FormatAxisTelemetryLine(char*                  buffer, size_t capacity,
 												  const AxisSnapshot& sps, uint32_t /*now*/)
 	{
@@ -103,8 +103,10 @@ namespace serialTasks
 		};
 		for (size_t i = 0; i < 8U; ++i) decimal(values[i], v[i]);
 		const int count = std::snprintf(buffer, capacity,
-										"%s,%s,%s,%s,%s,%s,%s,%s\n",
-										v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+										"%s,%s,%s,%s,%s,%s,%s,%s,%u,%u\n",
+										v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
+										static_cast<unsigned>(sps.encoder.seen ? sps.encoder.raw : 0U),
+										sps.encoder.seen ? 1U : 0U);
 		if (count <= 0 || static_cast<size_t>(count) >= capacity)
 		{
 			buffer[0] = '\0';

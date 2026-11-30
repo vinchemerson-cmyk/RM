@@ -15,6 +15,7 @@
 #include "gimbal/platform_pitch.h"
 #include "motor/target.h"
 #include "remote_command.h"
+#include "communication/encoder_telemetry.h"
 #include "communication/interboard_wire.h"
 #include "rc/FSi6x.hpp"
 
@@ -398,6 +399,22 @@ namespace
               "invalid SBUS frame end is rejected");
     }
 
+    void EncoderTelemetry()
+    {
+        char line[256]{};
+        serialTasks::AxisSnapshot axis{};
+        axis.position_actual_deg = 12.5F;
+        axis.encoder = {.raw = 8191U, .seen = true};
+        const char* expected = "0.000,12.500,0.000,0.000,0.000,0.000,0.000,0.000,8191,1\n";
+        Check(serialTasks::FormatAxisTelemetryLine(line, sizeof(line), axis, 0) == std::strlen(expected) &&
+                  std::strcmp(line, expected) == 0, "Axis FireWater row includes the encoder count and seen flag");
+
+        axis.encoder.seen = false;
+        expected = "0.000,12.500,0.000,0.000,0.000,0.000,0.000,0.000,0,0\n";
+        Check(serialTasks::FormatAxisTelemetryLine(line, sizeof(line), axis, 0) == std::strlen(expected) &&
+                  std::strcmp(line, expected) == 0, "Axis FireWater row distinguishes missing feedback from a valid zero");
+    }
+
     void Coupled()
     {
         // Two independent plants: gun inertia/drag coupled to a first-order rotating chassis.
@@ -464,6 +481,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "sbus") == 0) Sbus();
     else if (std::strcmp(argv[1], "examen") == 0) Examen();
     else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();
+    else if (std::strcmp(argv[1], "encoder_telemetry") == 0) EncoderTelemetry();
     else Check(false, "Unknown test suite");
     std::printf("%s passed\n", argv[1]);
 }

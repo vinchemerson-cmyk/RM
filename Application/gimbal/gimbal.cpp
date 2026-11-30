@@ -159,6 +159,7 @@ namespace
         config.can_init_config.can_handle      = kGimbalCanHandle;
         config.can_init_config.master_id       = master_id;
         config.can_init_config.can_id          = feedback_id;
+        config.can_init_config.use_fifo        = canConfig::fifo::CAN_RX_FIFO;
         config.protocol_limits                 = LimitsFor(motor_type);
         config.controller_param_init_config.Kp = 0.0F;
         config.controller_param_init_config.Kd = 0.0F;
@@ -586,7 +587,7 @@ namespace
         const auto& limits = kFoldingPitchAngleLimits;
         if (!outputAllowed || !kEnableFoldingPitch || !kFoldingPitchPositionMode || !rawTarget ||
             !folding_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
-            !std::isfinite(feedback.speed_dps) || !limits.AllowsSpeed(feedback.raw_angle, reverse, 0.0F))
+            !std::isfinite(feedback.speed_dps) || !limits.IsConfigured())
         {
             stop();
             return false;
@@ -633,6 +634,7 @@ namespace
     PlatformPitchStatus UpdatePlatformPitch(bool outputAllowed, gimbal::FoldCommand command,
                                             float stick, float dt_s)
     {
+        static bool encoderFallbackActive = false;
         if (aimpitchMotor == nullptr)
             return PlatformPitchStatus::Unavailable;
 
@@ -668,18 +670,27 @@ namespace
         }
         if constexpr (!kRequireExamenAttitude)
         {
-            if (!pitchOuterValid)
+            const bool encoderFallback = !pitchOuterValid;
+            if (encoderFallback != encoderFallbackActive)
             {
-                // 台架未接 EXAMEN：外环不参与，只保持当前电机角度，
-                // 避免姿态恒为 0 时误差持续存在、目标被不断前推。
-                platformPitchTarget.Invalidate(gimbal::FoldCommand::Neutral);
-                sample.pitch_deg = 0.0F;
+                aim_pitchTarget.Reset();
+                aim_pitchLqi.Reset();
+                platformPitchTarget.Invalidate(command);
+                encoderFallbackActive = encoderFallback;
+            }
+            if (encoderFallback)
+            {
+                // 无姿态时使用本轴编码器闭环，允许手动调俯仰，但不推进自动折叠。
+                platformPitchTarget.Invalidate(command);
+                UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
+                           stick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode);
+                return PlatformPitchStatus::Unavailable;
             }
         }
 
         if (!limits.AllowsSpeed(feedback.raw_angle, reverse, 0.0F))
         {
-            // SWA 回中后保留原有的手动向内退回操作。
+            // SWB 回中后保留原有的手动向内退回操作。
             platformPitchTarget.Invalidate(command);
             if (command == gimbal::FoldCommand::Neutral)
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
@@ -708,13 +719,12 @@ namespace
             return PlatformPitchStatus::Limited;
         }
 
-        platformPitchTarget.Update(command, sample.pitch_deg, pitchOuterValid ? stick : 0.0F,
-                                   kAimPitchTargetRateDps, dt_s);
+        platformPitchTarget.Update(command, sample.pitch_deg, stick, kAimPitchTargetRateDps, dt_s);
         EnableAxis(&motor);
         if (!OutputRequested(motor) || motor.enable_pending || feedback.state != DM_STATE_ENABLE)
             return PlatformPitchStatus::Enabling;
 
-        const float pitchError = pitchOuterValid ? platformPitchTarget.Error(sample.pitch_deg) : 0.0F;
+        const float pitchError = platformPitchTarget.Error(sample.pitch_deg);
         const float motorCorrection = std::clamp(kPlatformPitchKp * pitchError * kPlatformMotorToPitchSign,
                                                  -kPlatformMaxCorrectionDeg, kPlatformMaxCorrectionDeg);
         const float desiredAngle = feedback.total_angle_deg + motorCorrection;

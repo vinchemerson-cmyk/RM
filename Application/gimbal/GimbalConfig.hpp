@@ -58,7 +58,7 @@ inline constexpr bool kReadYawEncoder = true;
 /** @brief DM MIT 命令 ID 与反馈 CAN ID；必须按实车配置核对。 */
 // TODO: 暂按原 yaw=ID2、pitch=ID1 的记录填写，须与达妙调试助手一致。
 inline constexpr uint32_t kYawMotorMasterId      = 4U;
-inline constexpr uint32_t kAimPitchMotorMasterId = 1U;
+inline constexpr uint32_t kAimPitchMotorMasterId = 2U;
 inline constexpr uint32_t kFoldingPitchMotorMasterId = 7U;
 inline constexpr uint32_t kYawMotorFeedbackId      = 0x206U; // TODO: 原 DJI 记录，待核对 DM 配置。
 inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x3U;
@@ -110,7 +110,6 @@ inline constexpr uint16_t kYawZeroRaw          = 3741U;
  * @todo 等装车
  */
 inline constexpr float kAimPitchLimitMarginDeg     = 7.0F;
-inline constexpr float kFoldingPitchLimitMarginDeg = 7.0F;
 
 inline constexpr float kAimPitchTopDeg =
     (static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
@@ -132,19 +131,30 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
 // 折叠、展开目标使用遥测的单圈编码器值（0..8191）。实测后分别填写。
-inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = std::nullopt;
-inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = std::nullopt;
+inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 0;
+inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 800;
 
-// 实测零点、行程和方向后再将 calibrated 设为 true。
-inline constexpr uint16_t kFoldingPitchBottomDeg =290;
-inline constexpr uint16_t kFoldingPitchTopDeg = 0;
+// 填写相对 kFoldingPitchZeroRaw 的实测可用行程（反转前，单位 °）。
+// 两端须在 (-180°, 180°) 内，折叠/展开的目标计数须落在此区间内侧。
+// 折叠位 0 count 与展开位 800 count 相对零位分别为 0.00° 与 35.16°（800 × 360/8192）。
+// 两端各留 7° 保护带：MotorAngleLimits::AllowsSpeed() 在边界上返回 false，
+// 若预设正好落在端点上，StepToRaw() 会被拒绝，该轴将永远无法使能。
+inline constexpr float kFoldingPitchLimitMarginDeg = 7.0F;
+inline constexpr float kFoldingPitchCountToDeg     = 360.0F / 8192.0F;
+static_assert(kFoldingPitchZeroRaw == 0U,
+			  "Folding travel conversion assumes zero_raw == 0; recompute with MotorEncoderDelta if it changes");
+
+inline constexpr std::optional<float> kFoldingPitchTopDeg =
+	static_cast<float>(kFoldingPitchFoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg - kFoldingPitchLimitMarginDeg;
+inline constexpr std::optional<float> kFoldingPitchBottomDeg =
+	static_cast<float>(kFoldingPitchUnfoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg + kFoldingPitchLimitMarginDeg;
 
 inline constexpr MotorAngleLimits kFoldingPitchAngleLimits{
-	.calibrated = false,
+	.calibrated = kFoldingPitchTopDeg.has_value() && kFoldingPitchBottomDeg.has_value(),
 	.continuous = false,
-	.zero_raw     = kFoldingPitchZeroRaw,
-	.min_deg    = (kFoldingPitchMotorReverse ? -kFoldingPitchBottomDeg : kFoldingPitchTopDeg) + kFoldingPitchLimitMarginDeg,
-	.max_deg    = (kFoldingPitchMotorReverse ? -kFoldingPitchTopDeg : kFoldingPitchBottomDeg) - kFoldingPitchLimitMarginDeg,
+	.zero_raw   = kFoldingPitchZeroRaw,
+	.min_deg    = kFoldingPitchMotorReverse ? -kFoldingPitchBottomDeg.value_or(0.0F) : kFoldingPitchTopDeg.value_or(0.0F),
+	.max_deg    = kFoldingPitchMotorReverse ? -kFoldingPitchTopDeg.value_or(0.0F) : kFoldingPitchBottomDeg.value_or(0.0F),
 };
 
 //如果开启偏航位置模式 (kYawPositionMode=true)，则必须配置好偏航角度限制
@@ -171,9 +181,9 @@ inline constexpr float kYawMaxTargetLeadDeg = 30.0F;
 
 /**
  * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
- * @note false 只跳过姿态有效性检测，不切换控制源：
+ * @note false 时各轴可按以下方式进行无姿态反馈的台架调试：
  *       yaw 仍以 EXAMEN 航向为目标（无数据时航向视为 0），因此不会随摇杆转动，只保持零转矩；
- *       aim pitch 外环不参与，保持当前电机角度，避免无姿态反馈时目标持续前推；
+ *       aim pitch 回退到摇杆控制的编码器位置环，自动折叠等待有效的姿态反馈；
  *       底盘跟随因惯性标志无效而保持停止。接回 EXAMEN 后应改回 true。
  */
 inline constexpr bool kRequireExamenAttitude = false;
