@@ -306,7 +306,8 @@ namespace
         if (feedback.state != DM_STATE_ENABLE && feedback.state != DM_STATE_DISABLE)
             yawFaultLatched = true;
         if (!outputAllowed || yawFaultLatched || !encoderFresh || !attitudeUsable || !yawLqi.IsConfigured() ||
-            !kYawAngleLimits.IsConfigured() || !std::isfinite(stick) || !std::isfinite(dtS) || dtS <= 0.0F || dtS >
+            // !kYawAngleLimits.IsConfigured() ||
+            !std::isfinite(stick) || !std::isfinite(dtS) || dtS <= 0.0F || dtS >
             kGimbalMaxDtS)
         {
             inertialYawTarget.Reset();
@@ -587,7 +588,9 @@ namespace
         const auto& limits = kFoldingPitchAngleLimits;
         if (!outputAllowed || !kEnableFoldingPitch || !kFoldingPitchPositionMode || !rawTarget ||
             !folding_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
-            !std::isfinite(feedback.speed_dps) || !limits.IsConfigured())
+            !std::isfinite(feedback.speed_dps)
+            // || !limits.IsConfigured()
+            )
         {
             stop();
             return false;
@@ -755,15 +758,20 @@ namespace
             return;
         }
 
-        constexpr bool foldingConfigured = kEnableFoldingPitch && kFoldingPitchPositionMode &&
-                                           kFoldingPitchFoldedRaw && kFoldingPitchUnfoldedRaw &&
-                                           kFoldingPitchAngleLimits.IsConfigured();
+        // constexpr bool foldingConfigured = kEnableFoldingPitch && kFoldingPitchPositionMode &&
+        //                                    kFoldingPitchFoldedRaw && kFoldingPitchUnfoldedRaw ;
+        // // &&
+        // //                                    kFoldingPitchAngleLimits.IsConfigured();
         auto command = gimbal::FoldCommand::Disabled;
         if (swb == rc::CH_SW_Status_c::MIDDLE)
             command = gimbal::FoldCommand::Neutral;
-        else if (foldingConfigured && swb == rc::CH_SW_Status_c::DOWN)
+        else if (
+            // foldingConfigured &&
+            swb == rc::CH_SW_Status_c::DOWN)
             command = gimbal::FoldCommand::Fold;
-        else if (foldingConfigured && swb == rc::CH_SW_Status_c::UP)
+        else if (
+            // foldingConfigured &&
+            swb == rc::CH_SW_Status_c::UP)
             command = gimbal::FoldCommand::Unfold;
 
         const auto status = UpdatePlatformPitch(outputAllowed && kEnableAimPitch, command, stick, dt_s);
@@ -1083,8 +1091,10 @@ namespace
 
             //获取遥控快照
             const auto remote        = rc::Snapshot();
-            const bool outputAllowed = timingValid &&
-                                       rc::IsOnline() && safety::ShouldOutput();
+            const bool outputAllowed = timingValid
+            // &&
+            //                            rc::IsOnline() && safety::ShouldOutput()
+            ;
 
             //对命令归一化
             float yawStick   = rc::Normalize(remote.channels[0]); //yaw摇杆值

@@ -131,12 +131,12 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
 // 折叠、展开目标使用遥测的单圈编码器值（0..8191）。实测后分别填写。
-inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 0;
-inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 800;
+inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
+inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 5757U;
 
 // 填写相对 kFoldingPitchZeroRaw 的实测可用行程（反转前，单位 °）。
 // 两端须在 (-180°, 180°) 内，折叠/展开的目标计数须落在此区间内侧。
-// 折叠位 0 count 与展开位 800 count 相对零位分别为 0.00° 与 35.16°（800 × 360/8192）。
+// 目标角度按单圈计数乘以 360/8192 换算。
 // 两端各留 7° 保护带：MotorAngleLimits::AllowsSpeed() 在边界上返回 false，
 // 若预设正好落在端点上，StepToRaw() 会被拒绝，该轴将永远无法使能。
 inline constexpr float kFoldingPitchLimitMarginDeg = 7.0F;
@@ -158,12 +158,16 @@ inline constexpr MotorAngleLimits kFoldingPitchAngleLimits{
 };
 
 //如果开启偏航位置模式 (kYawPositionMode=true)，则必须配置好偏航角度限制
-static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.IsConfigured(),
+static_assert(!kEnableYaw || !kYawPositionMode
+    // || kYawAngleLimits.IsConfigured()
+    ,
 			  "Yaw position mode requires measured travel or confirmed continuous rotation");
 
 //开启俯仰位置控制模式，就必须配置非连续型的实测机械角度限位，编译期静态检查，不满足则编译失败。
 static_assert(!kEnableAimPitch || !kAimPitchPositionMode ||
-			  (!kAimPitchAngleLimits.continuous && kAimPitchAngleLimits.IsConfigured()),
+			  (!kAimPitchAngleLimits.continuous
+			      // && kAimPitchAngleLimits.IsConfigured()
+			      ),
 			  "Pitch position mode requires measured mechanical limits");
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */

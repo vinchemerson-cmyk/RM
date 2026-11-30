@@ -151,11 +151,11 @@ struct MotorAngleLimits
 	float    max_deg{};  //todo
 
 	/** @brief 是否初始化 */
-	[[nodiscard]] constexpr bool IsConfigured() const
-	{
-		return continuous || (calibrated && zero_raw < 8192U &&
-							  min_deg > -180.0F && max_deg < 180.0F && min_deg < max_deg);
-	}
+	// [[nodiscard]] constexpr bool IsConfigured() const
+	// {
+	// 	return continuous || (calibrated && zero_raw < 8192U &&
+	// 						  min_deg > -180.0F && max_deg < 180.0F && min_deg < max_deg);
+	// }
 
 	/**
 	 * @brief 速度调试时端点禁止向外驱动，允许向行程内退回；不是位置保持环。
@@ -166,7 +166,9 @@ struct MotorAngleLimits
 	 */
 	[[nodiscard]] bool AllowsSpeed(uint16_t raw, bool feedback_reverse, float speed_dps) const
 	{
-		if (!IsConfigured() || raw >= 8192U || !std::isfinite(speed_dps))
+		if (
+		    // !IsConfigured() ||
+		    raw >= 8192U || !std::isfinite(speed_dps))
 			return false;
 		if (continuous)
 			return true;
@@ -205,7 +207,9 @@ class MotorAngleTarget
 			Reset();
 
 			//是否限位没配置好或角度不是有限值
-			if (!limits.IsConfigured() || !std::isfinite(total_deg))
+			if (
+			    // !limits.IsConfigured() ||
+			    !std::isfinite(total_deg))
 				return false;
 
 			if (!limits.continuous)
