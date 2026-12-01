@@ -34,17 +34,17 @@ static_assert(static_cast<uint64_t>(kYawRemoteCommandTestConfig.initial_hold_ms)
  * @brief
  *
  * 核对清单 (以下取值需与实车接线一致, 猜错会导致电机不转或抖动):
- *   1. 电机挂在哪一路 FDCAN:
- *      FDCAN1 接 pitch; FDCAN2 接双摩擦轮，双板通信当前关闭 (RobotConfig.hpp);
- *      FDCAN3 当前空闲, 若云台实际接在 FDCAN3 请改 kGimbalCanHandle。
+ *   1. FDCAN1 接 yaw，FDCAN2 接双摩擦轮，FDCAN3 接两根 pitch 轴；
+ *      双板通信当前关闭 (RobotConfig.hpp)。
  *   2. DM 电机的 master_id 是 MIT 命令 ID，can_id 是反馈帧 CAN ID，两者不能混用。
  *      下列反馈 ID 仍沿用原接线记录，必须根据达妙调试助手重新核对。
  *   3. 转向: 若某轴转动方向相反, 把对应电机的 Reverse 配置置 true。
  *   4. 两轴使用 LQI 转矩控制；Manual 直接填写 K，BootSolve 须填写实车离散模型与 Q/R。
  */
 
-/** @brief 云台使用的 FDCAN 控制器。 */
-inline FDCAN_HandleTypeDef* const kGimbalCanHandle = &hfdcan3;
+/** @brief 云台电机按轴绑定到实际接线的 FDCAN 控制器。 */
+inline FDCAN_HandleTypeDef* const kYawCanHandle   = &hfdcan1;
+inline FDCAN_HandleTypeDef* const kPitchCanHandle = &hfdcan3;
 
 /** @brief 两轴 LQI 运动使能；pitch 保留行程方向保护。 */
 inline constexpr bool kEnableYaw   = false;

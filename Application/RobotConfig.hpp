@@ -10,7 +10,7 @@
  * 角色差异集中在本文件; 模块源码不得再按板卡角色复制逻辑。
  *
  * FDCAN 资源分配 (STM32H723 共 3 路 FDCAN, 具体模式见 board_can_config.h):
- *   云台板: FDCAN1 FD (云台 DM), FDCAN2 Classic (摩擦轮), FDCAN3 FD (空闲), 板间 FDCAN1。
+ *   云台板: FDCAN1 Classic (yaw DM), FDCAN2 Classic (摩擦轮), FDCAN3 Classic (pitch DM)。
  *   底盘板: FDCAN1 Classic (底盘 DJI), FDCAN2 FD (板间), FDCAN3 Classic (空闲)。
  */
 

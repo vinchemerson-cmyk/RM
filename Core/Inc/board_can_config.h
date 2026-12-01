@@ -35,7 +35,7 @@ typedef struct
  */
 #if INFANTRY_BOARD_GIMBAL
 static const BoardCanConfig kBoardCanConfig[3] = {
-    {BOARD_CAN_FD, 8, 1,20,59,20, 1,2,13,2},
+    {BOARD_CAN_CLASSIC, 8, 1,20,59,20, 1,2,13,2}, // CAN1: yaw DM MIT，默认 1 Mbit/s。
     {BOARD_CAN_CLASSIC, 4, 1,20,59,20, 1,2,13,2},
     {BOARD_CAN_CLASSIC, 4, 1,20,59,20, 1,2,13,2}, // CAN3: DM MIT，默认 1 Mbit/s。
 };

@@ -151,12 +151,12 @@ namespace
      * @note protocol_limits 必须与达妙调试助手中的实际量程一致，由 LimitsFor() 按型号给出。
      * @note 纯转矩模式下 Kp=Kd=0，电机只用 T_ff；但量程仍必须正确，否则力矩指令按比例失真。
      */
-    MIT_Init_Config_s MakeMotorConfig(DMMotor_Type_e motor_type, uint32_t master_id,
-        uint32_t       feedback_id, bool    reverse)
+    MIT_Init_Config_s MakeMotorConfig(FDCAN_HandleTypeDef* can_handle, DMMotor_Type_e motor_type,
+                                      uint32_t master_id, uint32_t feedback_id, bool reverse)
     {
         MIT_Init_Config_s config{};
         config.Motor_Type                      = motor_type;
-        config.can_init_config.can_handle      = kGimbalCanHandle;
+        config.can_init_config.can_handle      = can_handle;
         config.can_init_config.master_id       = master_id;
         config.can_init_config.can_id          = feedback_id;
         config.can_init_config.use_fifo        = canConfig::fifo::CAN_RX_FIFO;
@@ -1345,13 +1345,13 @@ void gimbal::Init()
         return;
 
     const MIT_Init_Config_s yawConfig = MakeMotorConfig(
-        dm4310, kYawMotorMasterId, kYawMotorFeedbackId,
+        kYawCanHandle, dm4310, kYawMotorMasterId, kYawMotorFeedbackId,
         kYawMotorReverse);
     const MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
-        dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
+        kPitchCanHandle, dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
         kAimPitchMotorReverse);
     const MIT_Init_Config_s foldingpitchConfig = MakeMotorConfig(
-        dm4340, kFoldingPitchMotorMasterId,
+        kPitchCanHandle, dm4340, kFoldingPitchMotorMasterId,
         kFoldingPitchMotorFeedbackId,
         kFoldingPitchMotorReverse
         );
