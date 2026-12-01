@@ -705,9 +705,9 @@ namespace
                 return PlatformPitchStatus::Enabling;
 
             const float previousTarget = aim_pitchTarget.Target();
-            const float maxStep = kAimPitchTargetRateDps * dt_s;
+            const float maxStep = kAimPitchPresetRateDps * dt_s;
             const float step = std::clamp(destination - previousTarget, -maxStep, maxStep);
-            const float target = aim_pitchTarget.Step(limits, step / maxStep, kAimPitchTargetRateDps, dt_s);
+            const float target = aim_pitchTarget.Step(limits, step / maxStep, kAimPitchPresetRateDps, dt_s);
             aimControlTargetSpeedDps = (target - previousTarget) / dt_s;
             DMMotorSetMITTorque(&motor, aim_pitchLqi.Update(target, feedback.total_angle_deg, feedback.speed_dps, dt_s));
             return PlatformPitchStatus::EncoderOnly;

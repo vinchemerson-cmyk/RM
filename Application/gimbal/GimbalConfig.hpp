@@ -177,7 +177,10 @@ static_assert(!kEnableYaw || !kYawPositionMode
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
 inline constexpr float kYawTargetRateDps          = 120.0F; // 与 pitch 一致。
 inline constexpr float kAimPitchTargetRateDps     = 120.0F;
-inline constexpr float kFoldingPitchTargetRateDps = 15.0F; // 调试初值，为俯仰补偿留出跟踪时间。
+
+// 自动折叠/展开的目标推进限速。全行程的指令用时约 0.72 s，余量留给电机跟踪。
+inline constexpr float kAimPitchPresetRateDps     = 450.0F;
+inline constexpr float kFoldingPitchTargetRateDps = 110.0F;
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使枪口在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
@@ -248,7 +251,7 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
 
 //pitch 独立 LQI 增益：位置项 N·m/度，速度项 N·m/(度/秒)；原数值仅作台架起点。
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
-	.k_angle            = 0.12F,
+	.k_angle            = 0.16F,
 	.k_speed            = 0.006F, .k_integral = 0.01F,
 	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 0.5F,
 	.sample_period_s    = kGimbalControlPeriodS,
@@ -257,7 +260,7 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
 };
 
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
-	.k_angle            = 0.15F,
+	.k_angle            = 0.20F,
 	.k_speed            = 0.006F, .k_integral = 0.01F,
 	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 0.5F,
 	.sample_period_s    = kGimbalControlPeriodS,
