@@ -588,9 +588,7 @@ namespace
         const auto& limits = kFoldingPitchAngleLimits;
         if (!outputAllowed || !kEnableFoldingPitch || !kFoldingPitchPositionMode || !rawTarget ||
             !folding_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
-            !std::isfinite(feedback.speed_dps)
-            // || !limits.IsConfigured()
-            )
+            !std::isfinite(feedback.speed_dps) || !limits.calibrated)
         {
             stop();
             return false;
@@ -632,12 +630,13 @@ namespace
         return UpdateFoldingPitchPreset(kFoldingPitchUnfoldedRaw, outputAllowed, dt_s);
     }
 
-    enum class PlatformPitchStatus { Unavailable, Enabling, Tracking, Lagging, Limited };
+    enum class PlatformPitchStatus { Unavailable, Enabling, Tracking, Lagging, Limited, EncoderOnly };
 
     PlatformPitchStatus UpdatePlatformPitch(bool outputAllowed, gimbal::FoldCommand command,
                                             float stick, float dt_s)
     {
-        static bool encoderFallbackActive = false;
+        static std::optional<bool> encoderFallbackActive;
+        static std::optional<gimbal::FoldCommand> interruptedFoldCommand;
         if (aimpitchMotor == nullptr)
             return PlatformPitchStatus::Unavailable;
 
@@ -674,20 +673,33 @@ namespace
         if constexpr (!kRequireExamenAttitude)
         {
             const bool encoderFallback = !pitchOuterValid;
-            if (encoderFallback != encoderFallbackActive)
+            if (!encoderFallbackActive.has_value() || encoderFallback != *encoderFallbackActive)
             {
                 aim_pitchTarget.Reset();
                 aim_pitchLqi.Reset();
-                platformPitchTarget.Invalidate(command);
+                // 运行中失去姿态时，当前折叠指令需要重新选择，兼容两档 SWB。
+                if (encoderFallback && encoderFallbackActive.has_value() &&
+                    (command == gimbal::FoldCommand::Fold || command == gimbal::FoldCommand::Unfold))
+                    interruptedFoldCommand = command;
+                platformPitchTarget.Invalidate(encoderFallbackActive.has_value()
+                                                   ? command : gimbal::FoldCommand::Disabled);
                 encoderFallbackActive = encoderFallback;
             }
             if (encoderFallback)
             {
-                // 无姿态时使用本轴编码器闭环，允许手动调俯仰，但不推进自动折叠。
-                platformPitchTarget.Invalidate(command);
+                // 回中可以解除中断运动后的锁定，无姿态时只闭环电机相对角度。
+                if (command == gimbal::FoldCommand::Neutral)
+                    platformPitchTarget.Invalidate(command);
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
                            stick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode);
-                return PlatformPitchStatus::Unavailable;
+                if (!aim_pitchTarget.Ready())
+                    return PlatformPitchStatus::Limited;
+                if (!OutputRequested(motor) || motor.enable_pending || aimControlFeedback.state != DM_STATE_ENABLE)
+                    return PlatformPitchStatus::Enabling;
+                if (interruptedFoldCommand == command)
+                    return PlatformPitchStatus::Unavailable;
+                interruptedFoldCommand.reset();
+                return PlatformPitchStatus::EncoderOnly;
             }
         }
 
@@ -779,13 +791,15 @@ namespace
         if (foldRequested && (status == PlatformPitchStatus::Unavailable || status == PlatformPitchStatus::Limited))
             platformPitchTarget.BlockFolding();
 
-        if (!outputAllowed || status != PlatformPitchStatus::Tracking || !platformPitchTarget.FoldingAllowed())
+        const bool pitchReady = status == PlatformPitchStatus::EncoderOnly ||
+                                (status == PlatformPitchStatus::Tracking && platformPitchTarget.FoldingAllowed());
+        if (!outputAllowed || !pitchReady)
             UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
         else if (command == gimbal::FoldCommand::Fold)
             FoldFoldingPitchMotor(outputAllowed, dt_s);
         else if (command == gimbal::FoldCommand::Unfold)
         {
-            if (UnfoldFoldingPitchMotor(outputAllowed, dt_s))
+            if (UnfoldFoldingPitchMotor(outputAllowed, dt_s) && status == PlatformPitchStatus::Tracking)
                 platformPitchTarget.UnfoldCompleted();
         }
         else
@@ -1128,7 +1142,7 @@ namespace
 
             // UpdateAxis(yawMotor,yawTarget, yawLqi, outputAllowed && kEnableYaw,
             //     kYawAngleLimits, yawStick,kYawTargetRateDps,dt_s);
-            UpdatePitchAxes(remote, outputAllowed, pitchStick, dt_s);
+            UpdatePitchAxes(remote, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
 
             // 周期发送MIT控制帧，并检查使能后的反馈状态。
             DMMotorTask();

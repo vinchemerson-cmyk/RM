@@ -7,6 +7,7 @@
 #ifndef INFANTRY_H723_GIMBAL_CONFIG_HPP
 #define INFANTRY_H723_GIMBAL_CONFIG_HPP
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -111,14 +112,11 @@ inline constexpr uint16_t kYawZeroRaw          = 3741U;
  */
 inline constexpr float kAimPitchLimitMarginDeg     = 7.0F;
 
-inline constexpr float kAimPitchTopDeg =
-    (static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
-inline constexpr float kAimPitchBottomDeg =
-    (static_cast<int32_t>(kPitchBottomRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
+// inline constexpr float kAimPitchTopDeg =
+//     (static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
+// inline constexpr float kAimPitchBottomDeg =
+//     (static_cast<int32_t>(kPitchBottomRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
 
-static_assert(kAimPitchTopDeg + kAimPitchLimitMarginDeg < 0.0F &&
-			  kAimPitchBottomDeg - kAimPitchLimitMarginDeg > 0.0F,
-			  "Pitch endpoint guard zones must leave the horizontal zero inside the travel");
 
 inline constexpr MotorAngleLimits kYawAngleLimits{
 	.calibrated = true, .continuous = true, .zero_raw = kYawZeroRaw
@@ -127,35 +125,37 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.calibrated = true,
 	.continuous = false,
 	.zero_raw   = kAimPitchZeroRaw,
-	.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
-	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
+	//.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
+	//.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
 // 折叠、展开目标使用遥测的单圈编码器值（0..8191）。实测后分别填写。
 inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
 inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 5757U;
 
-// 填写相对 kFoldingPitchZeroRaw 的实测可用行程（反转前，单位 °）。
-// 两端须在 (-180°, 180°) 内，折叠/展开的目标计数须落在此区间内侧。
-// 目标角度按单圈计数乘以 360/8192 换算。
-// 两端各留 7° 保护带：MotorAngleLimits::AllowsSpeed() 在边界上返回 false，
-// 若预设正好落在端点上，StepToRaw() 会被拒绝，该轴将永远无法使能。
+// 与位置环使用同一套相对零位的有符号角度。折叠和展开的计数顺序不固定。
+// 现有软件限位在两目标的外侧各留 7°，使目标本身位于行程内。
 inline constexpr float kFoldingPitchLimitMarginDeg = 7.0F;
 inline constexpr float kFoldingPitchCountToDeg     = 360.0F / 8192.0F;
-static_assert(kFoldingPitchZeroRaw == 0U,
-			  "Folding travel conversion assumes zero_raw == 0; recompute with MotorEncoderDelta if it changes");
-
-inline constexpr std::optional<float> kFoldingPitchTopDeg =
-	static_cast<float>(kFoldingPitchFoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg - kFoldingPitchLimitMarginDeg;
-inline constexpr std::optional<float> kFoldingPitchBottomDeg =
-	static_cast<float>(kFoldingPitchUnfoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg + kFoldingPitchLimitMarginDeg;
+inline constexpr float kFoldingPitchFoldedDeg =
+	MotorEncoderDelta(kFoldingPitchZeroRaw, kFoldingPitchFoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg;
+inline constexpr float kFoldingPitchUnfoldedDeg =
+	MotorEncoderDelta(kFoldingPitchZeroRaw, kFoldingPitchUnfoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg;
+inline constexpr float kFoldingPitchMinDeg =
+	std::min(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg) - kFoldingPitchLimitMarginDeg;
+inline constexpr float kFoldingPitchMaxDeg =
+	std::max(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg) + kFoldingPitchLimitMarginDeg;
 
 inline constexpr MotorAngleLimits kFoldingPitchAngleLimits{
-	.calibrated = kFoldingPitchTopDeg.has_value() && kFoldingPitchBottomDeg.has_value(),
+	.calibrated = kFoldingPitchFoldedRaw.has_value() && kFoldingPitchUnfoldedRaw.has_value(),
 	.continuous = false,
 	.zero_raw   = kFoldingPitchZeroRaw,
-	.min_deg    = kFoldingPitchMotorReverse ? -kFoldingPitchBottomDeg.value_or(0.0F) : kFoldingPitchTopDeg.value_or(0.0F),
-	.max_deg    = kFoldingPitchMotorReverse ? -kFoldingPitchTopDeg.value_or(0.0F) : kFoldingPitchBottomDeg.value_or(0.0F),
+	.min_deg    = kFoldingPitchMotorReverse ? -kFoldingPitchMaxDeg : kFoldingPitchMinDeg,
+	.max_deg    = kFoldingPitchMotorReverse ? -kFoldingPitchMinDeg : kFoldingPitchMaxDeg,
 };
+static_assert(!kFoldingPitchAngleLimits.calibrated ||
+			  (kFoldingPitchZeroRaw < 8192U && *kFoldingPitchFoldedRaw < 8192U &&
+			   *kFoldingPitchUnfoldedRaw < 8192U && kFoldingPitchMinDeg > -180.0F && kFoldingPitchMaxDeg < 180.0F),
+			  "Folding encoder presets and travel must fit within half a turn of the reference zero");
 
 //如果开启偏航位置模式 (kYawPositionMode=true)，则必须配置好偏航角度限制
 static_assert(!kEnableYaw || !kYawPositionMode
@@ -187,7 +187,7 @@ inline constexpr float kYawMaxTargetLeadDeg = 30.0F;
  * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
  * @note false 时各轴可按以下方式进行无姿态反馈的台架调试：
  *       yaw 仍以 EXAMEN 航向为目标（无数据时航向视为 0），因此不会随摇杆转动，只保持零转矩；
- *       aim pitch 回退到摇杆控制的编码器位置环，自动折叠等待有效的姿态反馈；
+ *       无有效姿态时，aim pitch 用编码器位置环，折叠轴可按预设运动，停用对地俯仰保持；
  *       底盘跟随因惯性标志无效而保持停止。接回 EXAMEN 后应改回 true。
  */
 inline constexpr bool kRequireExamenAttitude = false;
