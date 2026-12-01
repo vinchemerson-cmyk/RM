@@ -636,7 +636,7 @@ namespace
                                             float stick, float dt_s)
     {
         static std::optional<bool> encoderFallbackActive;
-        static std::optional<gimbal::FoldCommand> interruptedFoldCommand;
+        static std::optional<float> presetReferenceDeg;
         if (aimpitchMotor == nullptr)
             return PlatformPitchStatus::Unavailable;
 
@@ -646,6 +646,7 @@ namespace
         aimControlTargetSpeedDps = 0.0F;
         const auto stop = [&motor, command]()
         {
+            presetReferenceDeg.reset();
             if (OutputRequested(motor))
                 StopAxis(motor, aim_pitchTarget, aim_pitchLqi);
             else
@@ -670,6 +671,56 @@ namespace
             stop();
             return PlatformPitchStatus::Unavailable;
         }
+
+        if (command == gimbal::FoldCommand::Fold || command == gimbal::FoldCommand::Unfold)
+        {
+            constexpr uint16_t arcMidpoint = gimbal::DecreasingPitchArcMidpoint(kAimPitchFoldedRaw,
+                                                                               kAimPitchUnfoldedRaw);
+            const float countToDeg = reverse ? -gimbal::kPitchCountToDeg : gimbal::kPitchCountToDeg;
+            if (!presetReferenceDeg || !aim_pitchTarget.Ready() || aim_pitchTarget.Epoch() != feedback.angle_epoch)
+            {
+                if (!aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                                          feedback.angle_epoch, reverse))
+                {
+                    stop();
+                    return PlatformPitchStatus::Limited;
+                }
+                aim_pitchLqi.Reset();
+                platformPitchTarget.Invalidate(gimbal::FoldCommand::Neutral);
+                presetReferenceDeg = gimbal::PitchArcReferenceDeg(arcMidpoint, feedback.raw_angle,
+                                                                  feedback.total_angle_deg, countToDeg);
+            }
+
+            const uint16_t rawTarget = command == gimbal::FoldCommand::Fold ? kAimPitchFoldedRaw : kAimPitchUnfoldedRaw;
+            const float destination = gimbal::PitchArcTargetDeg(arcMidpoint, rawTarget, *presetReferenceDeg, countToDeg);
+            if (!aim_pitchTarget.Contains(limits, feedback.total_angle_deg) ||
+                !aim_pitchTarget.Contains(limits, destination))
+            {
+                stop();
+                return PlatformPitchStatus::Limited;
+            }
+
+            EnableAxis(&motor);
+            if (!OutputRequested(motor) || motor.enable_pending || feedback.state != DM_STATE_ENABLE)
+                return PlatformPitchStatus::Enabling;
+
+            const float previousTarget = aim_pitchTarget.Target();
+            const float maxStep = kAimPitchTargetRateDps * dt_s;
+            const float step = std::clamp(destination - previousTarget, -maxStep, maxStep);
+            const float target = aim_pitchTarget.Step(limits, step / maxStep, kAimPitchTargetRateDps, dt_s);
+            aimControlTargetSpeedDps = (target - previousTarget) / dt_s;
+            DMMotorSetMITTorque(&motor, aim_pitchLqi.Update(target, feedback.total_angle_deg, feedback.speed_dps, dt_s));
+            return PlatformPitchStatus::EncoderOnly;
+        }
+
+        if (presetReferenceDeg)
+        {
+            presetReferenceDeg.reset();
+            aim_pitchTarget.Reset();
+            aim_pitchLqi.Reset();
+            platformPitchTarget.Invalidate(command);
+        }
+
         if constexpr (!kRequireExamenAttitude)
         {
             const bool encoderFallback = !pitchOuterValid;
@@ -677,10 +728,6 @@ namespace
             {
                 aim_pitchTarget.Reset();
                 aim_pitchLqi.Reset();
-                // 运行中失去姿态时，当前折叠指令需要重新选择，兼容两档 SWB。
-                if (encoderFallback && encoderFallbackActive.has_value() &&
-                    (command == gimbal::FoldCommand::Fold || command == gimbal::FoldCommand::Unfold))
-                    interruptedFoldCommand = command;
                 platformPitchTarget.Invalidate(encoderFallbackActive.has_value()
                                                    ? command : gimbal::FoldCommand::Disabled);
                 encoderFallbackActive = encoderFallback;
@@ -696,9 +743,6 @@ namespace
                     return PlatformPitchStatus::Limited;
                 if (!OutputRequested(motor) || motor.enable_pending || aimControlFeedback.state != DM_STATE_ENABLE)
                     return PlatformPitchStatus::Enabling;
-                if (interruptedFoldCommand == command)
-                    return PlatformPitchStatus::Unavailable;
-                interruptedFoldCommand.reset();
                 return PlatformPitchStatus::EncoderOnly;
             }
         }

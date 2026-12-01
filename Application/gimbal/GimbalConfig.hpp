@@ -133,7 +133,13 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
 	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
-// 折叠、展开目标使用遥测的单圈编码器值（0..8191）。实测后分别填写。
+// 小 Pitch 展开沿编码器递减方向跨过零点，折叠沿同一行程反向运行。
+inline constexpr uint16_t kAimPitchFoldedRaw   = 2170U;
+inline constexpr uint16_t kAimPitchUnfoldedRaw = 3083U;
+static_assert(kAimPitchFoldedRaw < 8192U && kAimPitchUnfoldedRaw < 8192U &&
+              kAimPitchFoldedRaw != kAimPitchUnfoldedRaw);
+
+// 折叠轴的两个目标使用遥测的单圈编码器值（0..8191）。
 inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
 inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 5757U;
 

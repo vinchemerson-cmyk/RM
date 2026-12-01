@@ -92,6 +92,24 @@ namespace
     void PlatformPitch()
     {
         using gimbal::FoldCommand;
+        constexpr uint16_t folded = 2170U;
+        constexpr uint16_t unfolded = 3083U;
+        constexpr uint16_t midpoint = gimbal::DecreasingPitchArcMidpoint(folded, unfolded);
+        for (const float direction : {1.0F, -1.0F})
+        {
+            const float scale = direction * gimbal::kPitchCountToDeg;
+            const float foldedDeg = (folded + 0.5F) * scale;
+            const float reference = gimbal::PitchArcReferenceDeg(midpoint, folded, foldedDeg, scale);
+            const float unfoldedDeg = gimbal::PitchArcTargetDeg(midpoint, unfolded, reference, scale);
+            Near(unfoldedDeg - foldedDeg, -7279.0F * scale, 0.001F, "Unfold follows the decreasing arc across encoder zero");
+            const float wrappedDeg = -0.5F * scale;
+            Near(gimbal::PitchArcReferenceDeg(midpoint, 8191U, wrappedDeg, scale), reference, 0.001F,
+                 "The selected arc survives the zero crossing");
+            const float reverseReference = gimbal::PitchArcReferenceDeg(midpoint, unfolded, unfoldedDeg, scale);
+            Near(gimbal::PitchArcTargetDeg(midpoint, folded, reverseReference, scale), foldedDeg, 0.001F,
+                 "Fold returns through the same arc to the original encoder turn");
+        }
+
         gimbal::PlatformPitchTarget target;
         const auto update = [&target](FoldCommand command, float pitch, float stick = 0.0F)
         {

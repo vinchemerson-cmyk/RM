@@ -2,10 +2,39 @@
 
 #include <algorithm>
 #include <cmath>
+#include "motor/target.h"
 
 namespace gimbal
 {
     enum class FoldCommand { Disabled, Neutral, Fold, Unfold };
+
+    inline constexpr float kPitchCountToDeg = 360.0F / 8192.0F;
+
+    // 把单圈角的跳变点放在预设行程外，让两个端点始终位于同一段连续角上。
+    constexpr uint16_t DecreasingPitchArcMidpoint(uint16_t folded, uint16_t unfolded)
+    {
+        const uint32_t travel = (8192U + folded - unfolded) % 8192U;
+        return static_cast<uint16_t>((8192U + folded - travel / 2U) % 8192U);
+    }
+
+    constexpr int16_t PitchArcRelativeCount(uint16_t midpoint, uint16_t raw)
+    {
+        const int16_t delta = MotorEncoderDelta(midpoint, raw);
+        return delta == 4096 ? -4096 : delta;
+    }
+
+    inline float PitchArcReferenceDeg(uint16_t midpoint, uint16_t raw, float totalDeg, float signedCountToDeg)
+    {
+        const float singleTurnReference = midpoint * signedCountToDeg;
+        const float measuredReference = totalDeg - PitchArcRelativeCount(midpoint, raw) * signedCountToDeg;
+        return singleTurnReference + 360.0F * std::round((measuredReference - singleTurnReference) / 360.0F);
+    }
+
+    inline float PitchArcTargetDeg(uint16_t midpoint, uint16_t target, float referenceDeg, float signedCountToDeg)
+    {
+        // 对准计数区间中点，避免浮点换算误差让遥测读数跳到相邻计数。
+        return referenceDeg + (PitchArcRelativeCount(midpoint, target) + 0.5F) * signedCountToDeg;
+    }
 
     class PlatformPitchTarget
     {
