@@ -92,8 +92,8 @@ inline constexpr float kPlatformPitchKp = 1.0F;           // 电机角度修正 
 inline constexpr float kPlatformMaxCorrectionDeg = 10.0F;
 inline constexpr float kPlatformPitchToleranceDeg = 0.5F;
 inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;
-inline constexpr int kFoldingUnfoldedToleranceCounts = 12;
-inline constexpr float kFoldingSettledSpeedDps = 2.0F;
+inline constexpr int kPitchUnfoldedToleranceCounts = 12;
+inline constexpr float kPitchSettledSpeedDps = 2.0F;
 static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1);
 
 /**
@@ -260,7 +260,7 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
 };
 
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
-	.k_angle            = 0.20F,
+	.k_angle            = 0.35F,
 	.k_speed            = 0.006F, .k_integral = 0.01F,
 	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 0.5F,
 	.sample_period_s    = kGimbalControlPeriodS,

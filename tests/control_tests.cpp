@@ -92,6 +92,20 @@ namespace
     void PlatformPitch()
     {
         using gimbal::FoldCommand;
+
+        gimbal::PitchUnfoldHandoff handoff;
+        handoff.Update(FoldCommand::Unfold, true, false);
+        Check(!handoff.ManualAim(FoldCommand::Unfold), "Aim pitch arriving alone does not end the preset");
+        handoff.Update(FoldCommand::Unfold, false, true);
+        Check(!handoff.ManualAim(FoldCommand::Unfold), "Folding pitch arriving alone does not end the preset");
+        handoff.Update(FoldCommand::Unfold, true, true);
+        Check(handoff.ManualAim(FoldCommand::Unfold), "Both axes settled hands aim pitch back to the stick");
+        handoff.Update(FoldCommand::Unfold, false, true);
+        Check(handoff.ManualAim(FoldCommand::Unfold), "Manual movement away from the preset keeps stick control");
+        Check(!handoff.ManualAim(FoldCommand::Fold), "A fold command immediately takes back preset control");
+        handoff.Update(FoldCommand::Fold, true, true);
+        Check(!handoff.ManualAim(FoldCommand::Unfold), "The next unfold must settle both axes again");
+
         constexpr uint16_t folded = 2170U;
         constexpr uint16_t unfolded = 3083U;
         constexpr uint16_t midpoint = gimbal::DecreasingPitchArcMidpoint(folded, unfolded);

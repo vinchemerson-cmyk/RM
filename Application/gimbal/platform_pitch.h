@@ -8,6 +8,23 @@ namespace gimbal
 {
     enum class FoldCommand { Disabled, Neutral, Fold, Unfold };
 
+    class PitchUnfoldHandoff
+    {
+    public:
+        void Update(FoldCommand command, bool aimSettled, bool foldingSettled)
+        {
+            completed_ = command == FoldCommand::Unfold && (completed_ || (aimSettled && foldingSettled));
+        }
+
+        [[nodiscard]] bool ManualAim(FoldCommand command) const
+        {
+            return command == FoldCommand::Unfold && completed_;
+        }
+
+    private:
+        bool completed_{};
+    };
+
     inline constexpr float kPitchCountToDeg = 360.0F / 8192.0F;
 
     // 把单圈角的跳变点放在预设行程外，让两个端点始终位于同一段连续角上。
