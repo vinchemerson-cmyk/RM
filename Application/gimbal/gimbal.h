@@ -3,13 +3,13 @@
  * @brief 云台 yaw/pitch 两轴控制入口。
  *
  * 数据流 (每个控制周期, 约 1kHz):
- *   DT7 遥控器 -> UART5 中断解析 (rc 模块)
+ *   SBUS 接收机 -> UART5 中断解析 (rc 模块)
  *     -> GimbalTask 读取右摇杆归一化值 ([-1, 1])
- *     -> yaw 使用 EXAMEN 航向/角速度，过障平台用 EXAMEN 修正俯仰电机位置，LQI 输出转矩 (N·m)
+ *     -> yaw 默认使用电机编码器，过障平台可用 EXAMEN 修正俯仰电机位置，LQI 输出转矩 (N·m)
  *     -> DMMotorSetMITTorque() 设置目标，DMMotorTask() 发送 MIT 帧。
  *
  * 输入: 遥控器右摇杆。右摇杆水平 -> yaw, 右摇杆垂直 -> pitch。
- * yaw 松杆保持惯性航向；右摇杆推动航向目标，EXAMEN 参考系重建或重新使能时对齐当前朝向。
+ * yaw 仅在 SWD 为 UP 且安全联锁允许时输出；松杆保持角度，重新使能时对齐当前角度。
  *       pitch 用编码器位置内环，EXAMEN 启用后与对地姿态外环配合；当前 Manual 模式使用手填 K。
  *       原 GM6020 增益数值迁入 DM 后必须重新整定。
  *  安全: 遥控失联、急停或反馈超时时停止该轴并清除 MIT 目标。
@@ -39,7 +39,7 @@ namespace gimbal
      */
     void Update();
 
-    /** @brief 汇总三轴反馈；yaw 使用最近控制周期的 EXAMEN 目标/反馈。 */
+    /** @brief 汇总三轴反馈；yaw 使用最近控制周期的目标/反馈。 */
     serialTasks::GimbalControlSnapshot GetEncoderSnapshot();
 
     /** @brief 同一控制周期目标/反馈/输出快照，供 UART 诊断。 */

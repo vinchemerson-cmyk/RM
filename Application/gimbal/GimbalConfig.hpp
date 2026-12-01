@@ -47,7 +47,7 @@ inline FDCAN_HandleTypeDef* const kYawCanHandle   = &hfdcan1;
 inline FDCAN_HandleTypeDef* const kPitchCanHandle = &hfdcan3;
 
 /** @brief 两轴 LQI 运动使能；pitch 保留行程方向保护。 */
-inline constexpr bool kEnableYaw   = false;
+inline constexpr bool kEnableYaw   = true;
 inline constexpr bool kEnableAimPitch = true;
 inline constexpr bool kEnableFoldingPitch = true; // 注册电机并接收反馈，运动须通过限位和目标校验。
 
@@ -57,20 +57,21 @@ inline constexpr bool kReadYawEncoder = false;
 /** @brief 读取零位时只注册两轴反馈并发送零转矩，不执行云台运动；标定完成后才能关闭。 */
 
 /** @brief DM MIT 命令 ID 与反馈 CAN ID；必须按实车配置核对。 */
-// TODO: 暂按原 yaw=ID2、pitch=ID1 的记录填写，须与达妙调试助手一致。
-inline constexpr uint32_t kYawMotorMasterId      = 4U;
+// Yaw 在 FDCAN1，两根 Pitch 在 FDCAN3；不同总线可以使用相同的反馈 ID。
+inline constexpr uint32_t kYawMotorMasterId      = 2U;
 inline constexpr uint32_t kAimPitchMotorMasterId = 3U;
 inline constexpr uint32_t kFoldingPitchMotorMasterId = 6U;
-inline constexpr uint32_t kYawMotorFeedbackId      = 0x206U; // TODO: 原 DJI 记录，待核对 DM 配置。
+inline constexpr uint32_t kYawMotorFeedbackId      = 0x1U;
 inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x2U;
 inline constexpr uint32_t kFoldingPitchMotorFeedbackId = 0x7U;
 
 static_assert(kYawMotorMasterId >= 1U && kYawMotorMasterId <= 15U &&
-			  kAimPitchMotorMasterId >= 1U && kAimPitchMotorMasterId <= 15U,
+			  kAimPitchMotorMasterId >= 1U && kAimPitchMotorMasterId <= 15U &&
+			  kFoldingPitchMotorMasterId >= 1U && kFoldingPitchMotorMasterId <= 15U,
 			  "DM MIT master ID must be in [1, 15]");
-static_assert(kYawMotorMasterId != kAimPitchMotorMasterId &&
-			  kYawMotorFeedbackId != kAimPitchMotorFeedbackId,
-			  "Yaw and pitch DM command/feedback IDs must be unique");
+static_assert(kAimPitchMotorMasterId != kFoldingPitchMotorMasterId &&
+			  kAimPitchMotorFeedbackId != kFoldingPitchMotorFeedbackId,
+			  "DM command/feedback IDs must be unique on the same bus");
 
 /** @brief 电机安装方向: 置 true 表示该轴输出与期望方向相反。 */
 inline constexpr bool kYawMotorReverse   = true;
@@ -83,6 +84,7 @@ inline constexpr bool kFoldingPitchMotorReverse = false;
  *  开启前先记录物理零位的 13 位编码器值，并实测相对零位的可动角度。
  */
 inline constexpr bool kYawPositionMode   = true; // 与 pitch 一样使用位置目标，松杆保持。
+inline constexpr bool kYawUseExamen      = false; // 独立平台默认用编码器闭环。
 inline constexpr bool kAimPitchPositionMode = true; // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 
@@ -169,9 +171,10 @@ static_assert(!kFoldingPitchAngleLimits.calibrated ||
 			  "Folding encoder presets and travel must fit within half a turn of the reference zero");
 
 //如果开启偏航位置模式 (kYawPositionMode=true)，则必须配置好偏航角度限制
-static_assert(!kEnableYaw || !kYawPositionMode
-    // || kYawAngleLimits.IsConfigured()
-    ,
+static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.continuous ||
+              (kYawAngleLimits.calibrated && kYawAngleLimits.zero_raw < 8192U &&
+               kYawAngleLimits.min_deg > -180.0F && kYawAngleLimits.max_deg < 180.0F &&
+               kYawAngleLimits.min_deg < kYawAngleLimits.max_deg),
 			  "Yaw position mode requires measured travel or confirmed continuous rotation");
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
@@ -182,18 +185,17 @@ inline constexpr float kAimPitchTargetRateDps     = 120.0F;
 inline constexpr float kAimPitchPresetRateDps     = 450.0F;
 inline constexpr float kFoldingPitchTargetRateDps = 110.0F;
 
-// 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使枪口在俯视图中逆时针转动。
+// 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使平台在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
 inline constexpr float kYawMotorToHeadingSign = 1.0F;
 inline constexpr float kYawStickToHeadingSign = 1.0F;
-// EXAMEN 航向角到俯视逆时针航向的符号；装在枪口上时先按 +1 调试。
+// EXAMEN 航向角到俯视逆时针航向的符号，取决于传感器安装方向。
 inline constexpr float kExamenYawToHeadingSign = 1.0F;
 inline constexpr float kYawMaxTargetLeadDeg = 30.0F;
 
 /**
  * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
  * @note false 时各轴可按以下方式进行无姿态反馈的台架调试：
- *       yaw 仍以 EXAMEN 航向为目标（无数据时航向视为 0），因此不会随摇杆转动，只保持零转矩；
  *       无有效姿态时，aim pitch 用编码器位置环，折叠轴可按预设运动，停用对地俯仰保持；
  *       底盘跟随因惯性标志无效而保持停止。接回 EXAMEN 后应改回 true。
  */
@@ -201,6 +203,7 @@ inline constexpr bool kRequireExamenAttitude = false;
 // EXAMEN 航向/角速度超时；传感器按 200Hz 输出。
 inline constexpr uint32_t kYawAttitudeTimeoutMs = 20U;
 inline constexpr uint32_t kYawEncoderTimeoutMs = 20U;
+inline constexpr uint32_t kYawEnableRetryMs = 1000U;
 static_assert(kYawMotorToHeadingSign == 1.0F || kYawMotorToHeadingSign == -1.0F);
 static_assert(kYawStickToHeadingSign == 1.0F || kYawStickToHeadingSign == -1.0F);
 static_assert(kExamenYawToHeadingSign == 1.0F || kExamenYawToHeadingSign == -1.0F);
