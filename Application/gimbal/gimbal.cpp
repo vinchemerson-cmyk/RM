@@ -779,11 +779,11 @@ namespace
             command = gimbal::FoldCommand::Neutral;
         else if (
             // foldingConfigured &&
-            swb == rc::CH_SW_Status_c::DOWN)
+            swb == rc::CH_SW_Status_c::UP)
             command = gimbal::FoldCommand::Fold;
         else if (
             // foldingConfigured &&
-            swb == rc::CH_SW_Status_c::UP)
+            swb == rc::CH_SW_Status_c::DOWN)
             command = gimbal::FoldCommand::Unfold;
 
         const auto status = UpdatePlatformPitch(outputAllowed && kEnableAimPitch, command, stick, dt_s);

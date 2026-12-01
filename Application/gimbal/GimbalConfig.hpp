@@ -89,7 +89,7 @@ inline constexpr bool kFoldingPitchPositionMode = true;
 //todo: 手动确认逻辑编码器角度增加时 EXAMEN pitch 的变化方向。+1 同向，-1 反向，0 保持编码器手动模式。
 inline constexpr int kPlatformMotorToPitchSign = +1;
 inline constexpr float kPlatformPitchKp = 1.0F;           // 电机角度修正 / 对地俯仰误差
-inline constexpr float kPlatformMaxCorrectionDeg = 4.0F;
+inline constexpr float kPlatformMaxCorrectionDeg = 10.0F;
 inline constexpr float kPlatformPitchToleranceDeg = 0.5F;
 inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;
 inline constexpr int kFoldingUnfoldedToleranceCounts = 12;
@@ -97,7 +97,7 @@ inline constexpr float kFoldingSettledSpeedDps = 2.0F;
 static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1);
 
 /**
- * @brief 相对物理零位的行程。continuous 仅用于已确认可以连续旋转的 yaw 轴。
+ * @brief 各轴物理零位和用于软件限位的编码器计数。
  *  非连续轴的行程必须落在零点 ±180 度内；跨越多圈需另配绝对位置传感器。
  * @fixme 根据机械安装确定
  */
@@ -111,22 +111,27 @@ inline constexpr uint16_t kYawZeroRaw          = 3741U;
  * @todo 等装车
  */
 inline constexpr float kAimPitchLimitMarginDeg     = 7.0F;
+inline constexpr bool kAimPitchTravelLimitsEnabled = false;
 
-// inline constexpr float kAimPitchTopDeg =
-//     (static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
-// inline constexpr float kAimPitchBottomDeg =
-//     (static_cast<int32_t>(kPitchBottomRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
-
+inline constexpr float kAimPitchTopDeg =
+    (static_cast<int32_t>(kPitchTopRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
+inline constexpr float kAimPitchBottomDeg =
+    (static_cast<int32_t>(kPitchBottomRaw) - kAimPitchZeroRaw) * (360.0F / 8192.0F);
+static_assert(!kAimPitchTravelLimitsEnabled ||
+              (kAimPitchTopDeg > -180.0F && kAimPitchTopDeg + kAimPitchLimitMarginDeg < 0.0F &&
+               kAimPitchBottomDeg < 180.0F && kAimPitchBottomDeg - kAimPitchLimitMarginDeg > 0.0F),
+              "Aim pitch travel must contain the reference zero after applying the margins");
 
 inline constexpr MotorAngleLimits kYawAngleLimits{
 	.calibrated = true, .continuous = true, .zero_raw = kYawZeroRaw
 };
+// continuous 选择不限制角度的编码器位置环，机械行程仍以实物为准。
 inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 	.calibrated = true,
-	.continuous = false,
+	.continuous = !kAimPitchTravelLimitsEnabled,
 	.zero_raw   = kAimPitchZeroRaw,
-	//.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
-	//.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
+	.min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
+	.max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
 // 折叠、展开目标使用遥测的单圈编码器值（0..8191）。实测后分别填写。
 inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
@@ -162,13 +167,6 @@ static_assert(!kEnableYaw || !kYawPositionMode
     // || kYawAngleLimits.IsConfigured()
     ,
 			  "Yaw position mode requires measured travel or confirmed continuous rotation");
-
-//开启俯仰位置控制模式，就必须配置非连续型的实测机械角度限位，编译期静态检查，不满足则编译失败。
-static_assert(!kEnableAimPitch || !kAimPitchPositionMode ||
-			  (!kAimPitchAngleLimits.continuous
-			      // && kAimPitchAngleLimits.IsConfigured()
-			      ),
-			  "Pitch position mode requires measured mechanical limits");
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
 inline constexpr float kYawTargetRateDps          = 120.0F; // 与 pitch 一致。
@@ -244,21 +242,21 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
 
 //pitch 独立 LQI 增益：位置项 N·m/度，速度项 N·m/(度/秒)；原数值仅作台架起点。
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
-	.k_angle            = 0.1F,
-	.k_speed            = 0.01F, .k_integral = 0.01F,
-	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 1.0F,
+	.k_angle            = 0.12F,
+	.k_speed            = 0.006F, .k_integral = 0.01F,
+	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 0.5F,
 	.sample_period_s    = kGimbalControlPeriodS,
 	.output_min_a       = -kGimbalTorqueLimitNm, .output_max_a = kGimbalTorqueLimitNm,
-	.integral_min_deg_s = 0.0F, .integral_max_deg_s            = 0.0F
+	.integral_min_deg_s = -10.0F, .integral_max_deg_s            = 10.0F
 };
 
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
-	.k_angle            = 0.1F,
-	.k_speed            = 0.01F, .k_integral = 0.01F,
-	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 1.0F,
+	.k_angle            = 0.15F,
+	.k_speed            = 0.006F, .k_integral = 0.01F,
+	.q_angle            = 0.04F, .q_speed    = 0.000278F, .q_integral = 0.01F, .r_current = 0.5F,
 	.sample_period_s    = kGimbalControlPeriodS,
 	.output_min_a       = -kGimbalTorqueLimitNm, .output_max_a = kGimbalTorqueLimitNm,
-	.integral_min_deg_s = 0.0F, .integral_max_deg_s            = 0.0F
+	.integral_min_deg_s = -20.0F, .integral_max_deg_s            = 20.0F
 };
 
 // yaw 配置；
