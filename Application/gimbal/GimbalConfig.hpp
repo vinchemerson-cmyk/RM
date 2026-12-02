@@ -58,10 +58,10 @@ inline constexpr bool kReadYawEncoder = false;
 
 /** @brief DM MIT 命令 ID 与反馈 CAN ID；必须按实车配置核对。 */
 // Yaw 在 FDCAN1，两根 Pitch 在 FDCAN3；不同总线可以使用相同的反馈 ID。
-inline constexpr uint32_t kYawMotorMasterId      = 2U;
+inline constexpr uint32_t kYawMotorMasterId      = 1U;
 inline constexpr uint32_t kAimPitchMotorMasterId = 3U;
 inline constexpr uint32_t kFoldingPitchMotorMasterId = 6U;
-inline constexpr uint32_t kYawMotorFeedbackId      = 0x1U;
+inline constexpr uint32_t kYawMotorFeedbackId      = 0x2U;
 inline constexpr uint32_t kAimPitchMotorFeedbackId = 0x2U;
 inline constexpr uint32_t kFoldingPitchMotorFeedbackId = 0x7U;
 

@@ -166,15 +166,19 @@ class CAN_
 			// HAL读取补齐至合法DLC长度的数据，统一清零尾部，不发送调用方缓冲区的旧字节。
 			std::array<uint8_t, canType::DATA_SIZE> payload{};
 			std::memcpy(payload.data(), input.tx_buffer.data(), input.tx_len);
-			// HAL的“读TX put-index -> 写RAM -> 提交”没有互斥；共享总线多任务必须串行这一小段。
-			// 临界区只覆盖最多64字节入队，绝不等待FIFO空位；本接口限任务上下文调用。
-			taskENTER_CRITICAL();
-			HAL_StatusTypeDef result = HAL_ERROR;
-			if (HAL_FDCAN_GetTxFifoFreeLevel(handle) > instance.attribute.tx_reserved_slots)
+			const auto enqueue = [&]
 			{
+				if (HAL_FDCAN_GetTxFifoFreeLevel(handle) <= instance.attribute.tx_reserved_slots)
+					return HAL_ERROR;
 				instance.tx_header = header;
-				result             = HAL_FDCAN_AddMessageToTxFifoQ(handle, &header, payload.data());
-			}
+				return HAL_FDCAN_AddMessageToTxFifoQ(handle, &header, payload.data());
+			};
+			// 调度器启动前只有初始化代码会发帧，此时 FreeRTOS 任务临界区还未就绪。
+			if (osKernelGetState() == osKernelReady)
+				return enqueue();
+			// HAL 的读索引、写 RAM、提交操作须在任务间串行，入队不等待 FIFO。
+			taskENTER_CRITICAL();
+			const auto result = enqueue();
 			taskEXIT_CRITICAL();
 			return result;
 		}

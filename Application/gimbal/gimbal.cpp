@@ -261,6 +261,7 @@ namespace
 
         if (yawMotor == nullptr)
             return;
+        EnableAxis(yawMotor);
         imu::examen::EulerSample euler{};
         const bool attitudeAvailable = kYawUseExamen && imu::examen::LatestEuler(euler);
         if (attitudeAvailable)
@@ -1078,50 +1079,44 @@ namespace
         }
     }
 
-    /** @brief 等待两根 Pitch 轴各自收到使能后的首帧，期间允许 Yaw 独立运行。 */
-    bool PollPitchFeedback(uint32_t now, uint32_t tickFrequency)
+    /** @brief 上电先用模式帧请求反馈，软件输出状态保持 MOTOR_STOP。 */
+    struct StartupFeedback
     {
-        struct StartupAxis
-        {
-            DMMotorInstance* motor;
-            const char* name;
-            uint32_t feedbackBeforeEnable{};
-            bool enableQueued{};
-            bool ready{};
-        };
-        static StartupAxis axes[] = {{aimpitchMotor, "aimpitch"}, {foldingpitchMotor, "foldingpitch"}};
-        static std::optional<uint32_t> lastAttempt;
-        const bool retryDue = !lastAttempt || now - *lastAttempt >= tickFrequency;
-        bool ready = true;
-        for (auto& axis : axes)
-        {
-            if (axis.motor == nullptr || axis.ready)
-                continue;
+        DMMotorInstance* motor;
+        const char* name;
+        uint32_t feedbackBeforeEnable{};
+        std::optional<uint32_t> lastAttempt;
+        bool enableQueued{};
+        bool ready{};
 
+        bool Poll(uint32_t now, uint32_t tickFrequency)
+        {
+            if (motor == nullptr || ready)
+                return true;
+
+            const bool retryDue = !lastAttempt || now - *lastAttempt >= tickFrequency;
             bool enqueueFailed = false;
             taskENTER_CRITICAL();
-            const uint32_t sequence = axis.motor->feedback_sequence;
-            if (axis.enableQueued && sequence != axis.feedbackBeforeEnable)
-                axis.ready = true;
+            const uint32_t sequence = motor->feedback_sequence;
+            if (enableQueued && sequence != feedbackBeforeEnable)
+                ready = true;
             else if (retryDue)
             {
-                // 只接受首次成功入队后解码的反馈，排除清错阶段已收到的帧。
-                if (!axis.enableQueued)
-                    axis.feedbackBeforeEnable = sequence;
-                if (DMMotorEnableForFeedback(axis.motor))
-                    axis.enableQueued = true;
+                lastAttempt = now;
+                // 只接受首次使能帧成功入队后解码的反馈。
+                if (!enableQueued)
+                    feedbackBeforeEnable = sequence;
+                if (DMMotorEnableForFeedback(motor))
+                    enableQueued = true;
                 else
                     enqueueFailed = true;
             }
             taskEXIT_CRITICAL();
             if (enqueueFailed)
-                LOGERROR("[gimbal] %s startup enable enqueue failed", axis.name);
-            ready &= axis.ready;
+                LOGERROR("[gimbal] %s startup enable enqueue failed", name);
+            return ready;
         }
-        if (retryDue)
-            lastAttempt = now;
-        return ready;
-    }
+    };
 
     /** @brief 云台控制任务：读取遥控器、更新三轴目标，并推进 DM MIT 发送。 */
     void Task(void*)
@@ -1131,7 +1126,9 @@ namespace
         DMMotorClearError(aimpitchMotor);
         DMMotorClearError(foldingpitchMotor);
         osDelay(2U);
-        bool pitchReady = false;
+        StartupFeedback yawStartup{kEnableYaw ? yawMotor : nullptr, "yaw"};
+        StartupFeedback aimStartup{aimpitchMotor, "aimpitch"};
+        StartupFeedback foldingStartup{foldingpitchMotor, "foldingpitch"};
         const uint32_t periodTicks = std::max<uint32_t>(
             1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));
         uint32_t lastTick = osKernelGetTickCount();
@@ -1174,22 +1171,19 @@ namespace
                                                                 kYawRemoteCommandTestConfig);
                 pitchStick = 0.0F;
             }
-            if constexpr (kYawFixedTorqueTestEnabled)
-                UpdateYawFixedTorqueTest(yawOutputAllowed, yawStick, now);
-            else if constexpr (kYawPositionMode)
-                UpdateYawPosition(yawOutputAllowed, yawStick, dt_s);
-            else
+            if (yawStartup.Poll(now, frequency))
             {
-                // yaw 速度调试路径默认停用。
-                // UpdateAxis(yawMotor, yawTarget, yawLqi, yawOutputAllowed,
-                //            kYawAngleLimits, yawStick,
-                //            kYawPositionMode ? kYawTargetRateDps : kYawSpeedTestMaxDps,
-                //            dt_s, kYawPositionMode);
+                if constexpr (kYawFixedTorqueTestEnabled)
+                    UpdateYawFixedTorqueTest(yawOutputAllowed, yawStick, now);
+                else if constexpr (kYawPositionMode)
+                    UpdateYawPosition(yawOutputAllowed, yawStick, dt_s);
             }
+            else if (yawMotor != nullptr)
+                yawControlFeedback = FeedbackSnapshot(*yawMotor);
 
-            if (!pitchReady)
-                pitchReady = PollPitchFeedback(now, frequency);
-            if (pitchReady)
+            const bool aimReady = aimStartup.Poll(now, frequency);
+            const bool foldingReady = foldingStartup.Poll(now, frequency);
+            if (aimReady && foldingReady)
                 UpdatePitchAxes(remote, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
             else
             {
