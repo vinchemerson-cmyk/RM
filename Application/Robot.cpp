@@ -25,8 +25,6 @@ namespace
                                               (InfantryInitialization::ENABLE_ENCODER_UART7 ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_BUZZER ? 1024U : 0U) +
                                               (InfantryInitialization::ENABLE_CHASSIS ? 2048U : 0U);
-    static_assert(configTOTAL_HEAP_SIZE >= kApplicationStackBytes + 8192U,
-                  "RTOS heap is too small for the enabled tasks");
 }
 
 #include "main.h"

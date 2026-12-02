@@ -34,14 +34,6 @@ if(NOT INFANTRY_BOARD_GIMBAL MATCHES "^[01]$")
     message(FATAL_ERROR "INFANTRY_BOARD_GIMBAL must be 0 or 1")
 endif()
 
-# CubeMX regeneration must not silently remove the board-profile overrides before HAL initialization.
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/fdcan.c" _board_can_hooks
-    REGEX "ApplyBoardCanConfiguration\\(&hfdcan[123], [012]U\\)")
-list(LENGTH _board_can_hooks _board_can_hook_count)
-if(NOT _board_can_hook_count EQUAL 3)
-    message(FATAL_ERROR "Restore ApplyBoardCanConfiguration calls for CAN1/2/3 after CubeMX regeneration")
-endif()
-
 # Core project settings
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})

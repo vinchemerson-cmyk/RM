@@ -1125,6 +1125,7 @@ namespace
         osDelay(5U);
         DMMotorClearError(aimpitchMotor);
         DMMotorClearError(foldingpitchMotor);
+        DMMotorClearError(yawMotor);
         osDelay(2U);
         StartupFeedback yawStartup{kEnableYaw ? yawMotor : nullptr, "yaw"};
         StartupFeedback aimStartup{aimpitchMotor, "aimpitch"};
@@ -1171,14 +1172,16 @@ namespace
                                                                 kYawRemoteCommandTestConfig);
                 pitchStick = 0.0F;
             }
-            if (yawStartup.Poll(now, frequency))
-            {
+            // if (yawStartup.Poll(now, frequency))
+            // {
                 if constexpr (kYawFixedTorqueTestEnabled)
                     UpdateYawFixedTorqueTest(yawOutputAllowed, yawStick, now);
                 else if constexpr (kYawPositionMode)
                     UpdateYawPosition(yawOutputAllowed, yawStick, dt_s);
-            }
-            else if (yawMotor != nullptr)
+
+            // }
+            // else
+                if (yawMotor != nullptr)
                 yawControlFeedback = FeedbackSnapshot(*yawMotor);
 
             const bool aimReady = aimStartup.Poll(now, frequency);
