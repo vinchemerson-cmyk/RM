@@ -88,13 +88,17 @@ inline constexpr bool kYawUseExamen             = false; // 独立平台默认�
 inline constexpr bool kAimPitchPositionMode     = true;  // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 
-//todo: 手动确认逻辑编码器角度增加时 EXAMEN pitch 的变化方向。+1 同向，-1 反向，0 保持编码器手动模式。
-inline constexpr int   kPlatformMotorToPitchSign        = +1;
+/**
+ * @brief EXAMEN接入的时候对云台的修正参数
+ * @todo: 手动确认逻辑编码器角度增加时 EXAMEN pitch 的变化方向。+1 同向，-1 反向，0 保持编码器手动模式。
+ *
+ */
+inline constexpr int   kPlatformMotorToPitchSign        = +1;   //电机角度增大时对地俯仰的同/反向
 inline constexpr float kPlatformPitchKp                 = 1.0F; // 电机角度修正 / 对地俯仰误差
-inline constexpr float kPlatformMaxCorrectionDeg        = 10.0F;
-inline constexpr float kPlatformPitchToleranceDeg       = 0.5F;
-inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;
-inline constexpr int   kPitchUnfoldedToleranceCounts    = 12;
+inline constexpr float kPlatformMaxCorrectionDeg        = 10.0F;// 单次修正量限幅
+inline constexpr float kPlatformPitchToleranceDeg       = 0.5F;//容差
+inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;//
+inline constexpr int   kPitchUnfoldedToleranceCounts    = 12;//展开的到位容差
 inline constexpr float kPitchSettledSpeedDps            = 2.0F;
 static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1);
 

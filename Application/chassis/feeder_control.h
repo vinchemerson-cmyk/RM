@@ -22,10 +22,10 @@ namespace feeder
 
     struct Config
     {
-        //拨弹盘弹槽与转子比为1/8*42/17*36 = 11.12
+        //拨弹盘弹槽与转子圈数比为1/8*42/17*36 = 11.12
         //以下单位为转子速/角度
         float         speed_dps = FEEDER_HZ * 278;   //{32400.0F}; // 36:1、8槽，25槽/秒对应转子278RPM
-        float         single_shot_angle_deg{1000.8}; // 36:1、8槽,17:42，每槽转子
+        float         single_shot_angle_deg{1000.8}; //todo:感觉不太对 36:1、8槽,17:42，每槽转子
         float         single_done_tolerance_deg{50.0F};
         float         single_done_speed_dps{15000.0F};
         float         stall_speed_dps{2000.0F};

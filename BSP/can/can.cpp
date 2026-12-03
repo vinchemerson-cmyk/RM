@@ -1,4 +1,7 @@
-/** @file can.cpp @brief 统一读取共享FIFO，按物理总线模式选择唯一注册后端。 */
+/** @file can.cpp
+ * @brief 统一读取共享FIFO，按物理总线模式选择唯一注册后端。
+ *
+ */
 #include "can.h"
 
 namespace

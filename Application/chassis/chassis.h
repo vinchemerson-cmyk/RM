@@ -1,6 +1,12 @@
 //
 // Created by 19923 on 2026/10/12.
 //
+
+/**
+ * @file chassis.h
+ * @brief 底盘四轮的对外接口
+ * 名称，快照，初始化
+ */
 #pragma once
 #include <cstdint>
 #include "communication/encoder_telemetry.h"
