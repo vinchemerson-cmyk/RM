@@ -17,7 +17,7 @@ namespace imu
      * @brief 读取最新有效姿态。
      * @param output 写入姿态、连续航向、角速度、参考版本和采样时间戳。
      * @return 尚无有效采样或最近 100 ms 无新样本时返回 false。
-     * @note 仅从任务上下文调用；控制环仍须检查 heading_valid 和自身更严格的超时。
+     *  仅从任务上下文调用；控制环仍须检查 heading_valid 和自身更严格的超时。
      */
 	bool Latest(AttitudeSample * output);
 }

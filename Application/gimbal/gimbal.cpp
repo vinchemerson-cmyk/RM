@@ -145,8 +145,6 @@ namespace
      * @param master_id MIT 命令 ID，同时也用于核对反馈帧中的电机 ID。
      * @param feedback_id 电机反馈帧的 CAN ID。
      * @param reverse
-     * @note protocol_limits 必须与达妙调试助手中的实际量程一致，由 LimitsFor() 按型号给出。
-     * @note 纯转矩模式下 Kp=Kd=0，电机只用 T_ff；但量程仍必须正确，否则力矩指令按比例失真。
      */
     MIT_Init_Config_s MakeMotorConfig(FDCAN_HandleTypeDef* can_handle, DMMotor_Type_e motor_type,
                                       uint32_t master_id, uint32_t feedback_id, bool reverse)
@@ -197,10 +195,20 @@ namespace
         return motor.stop_flag == MOTOR_ENABLE;
     }
 
+    std::optional<uint32_t> lastYawEnableAttempt;
+
     void EnableAxis(DMMotorInstance* motor)
     {
-        if (!OutputRequested(*motor))
-            DMMotorEnable(motor);
+        if (OutputRequested(*motor))
+            return;
+        if (motor == yawMotor)
+        {
+            const uint32_t now = osKernelGetTickCount();
+            if (lastYawEnableAttempt && now - *lastYawEnableAttempt < kYawCanPeriodTicks)
+                return;
+            lastYawEnableAttempt = now;
+        }
+        DMMotorEnable(motor);
     }
 
     /** @brief 上电按各轴模式装载手填 K 或求解一次；非法配置时该轴保持禁用。 */
@@ -224,6 +232,7 @@ namespace
             LOGERROR("[gimbal] %s LQI gain source invalid; axis disabled", axis);
             return;
         }
+        //Region if BootSolve
         LQI_Solve_Result_s result{};
         const auto         status = LQI_Solve(model, source, result, kGimbalLqiSolverOptions);
         if (status != LQI_Solve_Status::Success)
@@ -242,6 +251,7 @@ namespace
             return;
         }
         LOGINFO("[gimbal] %s LQI ready, iterations=%u", axis, static_cast<unsigned>(result.iterations));
+        //End
     }
 
     /** @brief 软件停止单轴并清位置目标和 LQI 历史；保留已求出的 K。 */
@@ -255,13 +265,11 @@ namespace
     /** @brief 遥控允许输出后先请求使能；收到新应答后才运行 Yaw 位置环。 */
     void UpdateYawPosition(bool outputAllowed, float stick, float dtS)
     {
-        static std::optional<uint32_t> lastEnableAttempt;
         yawStabilizing           = yawControlRequested = false;
         yawControlTargetSpeedDps = 0.0F;
 
         if (yawMotor == nullptr)
             return;
-        EnableAxis(yawMotor);
         imu::examen::EulerSample euler{};
         const bool attitudeAvailable = kYawUseExamen && imu::examen::LatestEuler(euler);
         if (attitudeAvailable)
@@ -301,7 +309,6 @@ namespace
         if (!outputAllowed)
         {
             yawFaultLatched = false;
-            lastEnableAttempt.reset();
             stop();
             return;
         }
@@ -318,12 +325,8 @@ namespace
         if (!OutputRequested(*yawMotor))
         {
             stop();
-            if (!lastEnableAttempt || !angleMath::Fresh(now, *lastEnableAttempt, kYawEnableRetryMs, frequency))
-            {
-                lastEnableAttempt = now;
-                DMMotorSetMITTorque(yawMotor, 0.0F);
-                EnableAxis(yawMotor);
-            }
+            DMMotorSetMITTorque(yawMotor, 0.0F);
+            EnableAxis(yawMotor);
             return;
         }
         // 收到新的使能应答前保持零转矩，目标不在握手期间向前累积。
@@ -366,9 +369,9 @@ namespace
 
     /**
     * @brief 更新单轴目标；急停、遥控失联或反馈超时后停止输出并清除目标。
-    * @note 位置模式重新使能时先将目标同步到当前角度，避免重新追逐旧目标。
+    *  位置模式重新使能时先将目标同步到当前角度，避免重新追逐旧目标。
     * @param motor 电机实例
-    * todo read
+    * //todo read
     * @param target
     * @param lqi
     * @param outputAllowed
@@ -1088,28 +1091,37 @@ namespace
         std::optional<uint32_t> lastAttempt;
         bool enableQueued{};
         bool ready{};
+        bool enqueueFailureLogged{};
 
-        bool Poll(uint32_t now, uint32_t tickFrequency)
+        bool Poll(uint32_t retryTicks)
         {
             if (motor == nullptr || ready)
                 return true;
 
-            const bool retryDue = !lastAttempt || now - *lastAttempt >= tickFrequency;
             bool enqueueFailed = false;
             taskENTER_CRITICAL();
+            auto& lastTx = motor == yawMotor ? lastYawEnableAttempt : lastAttempt;
+            const uint32_t now = osKernelGetTickCount();
+            const bool retryDue = !lastTx || now - *lastTx >= retryTicks;
             const uint32_t sequence = motor->feedback_sequence;
             if (enableQueued && sequence != feedbackBeforeEnable)
                 ready = true;
             else if (retryDue)
             {
-                lastAttempt = now;
+                lastTx = now;
                 // 只接受首次使能帧成功入队后解码的反馈。
                 if (!enableQueued)
                     feedbackBeforeEnable = sequence;
                 if (DMMotorEnableForFeedback(motor))
+                {
                     enableQueued = true;
+                    enqueueFailureLogged = false;
+                }
                 else
-                    enqueueFailed = true;
+                {
+                    enqueueFailed = !enqueueFailureLogged;
+                    enqueueFailureLogged = true;
+                }
             }
             taskEXIT_CRITICAL();
             if (enqueueFailed)
@@ -1172,20 +1184,20 @@ namespace
                                                                 kYawRemoteCommandTestConfig);
                 pitchStick = 0.0F;
             }
-            // if (yawStartup.Poll(now, frequency))
-            // {
+            if (yawStartup.Poll(kYawCanPeriodTicks))
+            {
                 if constexpr (kYawFixedTorqueTestEnabled)
                     UpdateYawFixedTorqueTest(yawOutputAllowed, yawStick, now);
                 else if constexpr (kYawPositionMode)
                     UpdateYawPosition(yawOutputAllowed, yawStick, dt_s);
-
-            // }
-            // else
-                if (yawMotor != nullptr)
+            }
+            else if (yawMotor != nullptr)
+            {
                 yawControlFeedback = FeedbackSnapshot(*yawMotor);
+            }
 
-            const bool aimReady = aimStartup.Poll(now, frequency);
-            const bool foldingReady = foldingStartup.Poll(now, frequency);
+            const bool aimReady = aimStartup.Poll(frequency);
+            const bool foldingReady = foldingStartup.Poll(frequency);
             if (aimReady && foldingReady)
                 UpdatePitchAxes(remote, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
             else
@@ -1332,9 +1344,10 @@ void gimbal::Init()
     if (taskHandle != nullptr)
         return;
 
-    const MIT_Init_Config_s yawConfig = MakeMotorConfig(
+    MIT_Init_Config_s yawConfig = MakeMotorConfig(
         kYawCanHandle, dm4310, kYawMotorMasterId, kYawMotorFeedbackId,
         kYawMotorReverse);
+    yawConfig.control_period_ticks = kYawCanPeriodTicks;
     const MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
         kPitchCanHandle, dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
         kAimPitchMotorReverse);

@@ -93,7 +93,7 @@ class pwm
 	 * @brief 注册一个 PWM 逻辑实例.
 	 * @param config_instance 已初始化 TIM 句柄和 PWM 通道配置.
 	 * @return 已注册 PWM 实例的 Attribute 指针.
-	 * @note 注册时只将比较值清零, 不会启动 PWM 输出.
+	 *  注册时只将比较值清零, 不会启动 PWM 输出.
 	 */
 		static pwmType* Register(const pwmConfigType& config_instance)
 		{
@@ -130,7 +130,7 @@ class pwm
 	 * @brief 启动 PWM 输出.
 	 * @param attribute_instance 已注册 PWM 实例的 Attribute 指针.
 	 * @return HAL_OK 或 HAL_ERROR.
-	 * @note 已启动的实例重复调用不会再次启动.
+	 *  已启动的实例重复调用不会再次启动.
 	 */
 		static HAL_StatusTypeDef Start(const pwmType* attribute_instance)
 		{
@@ -152,7 +152,7 @@ class pwm
 	 * @brief 停止 PWM 输出并清零比较值.
 	 * @param attribute_instance 已注册 PWM 实例的 Attribute 指针.
 	 * @return HAL_OK 或 HAL_ERROR.
-	 * @note 停止操作不应在中断中调用.
+	 *  停止操作不应在中断中调用.
 	 */
 		static HAL_StatusTypeDef Stop(const pwmType* attribute_instance)
 		{

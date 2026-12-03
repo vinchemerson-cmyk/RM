@@ -66,6 +66,7 @@ struct MIT_Init_Config_s
 	DMMotor_Type_e         Motor_Type{NONE};
 	Feedfoward_Type_e      Feedforward_Type{static_cast<Feedfoward_Type_e>(MOTOR_DIRECTION_NORMAL)};
 	Feedback_Source_From_e Feedback_Source_From{MOTOR_FEED};
+	uint32_t               control_period_ticks{}; // 0 表示每次调用都发送。
 };
 
 /**
@@ -116,6 +117,9 @@ struct DMMotorInstance
 	uint32_t             enable_sequence{};                          //使能序列
 	uint32_t             enable_tick{};                              //使能的时刻
 	bool                 enable_pending{};                           //发送但未反馈
+	uint32_t             control_period_ticks{};
+	uint32_t             last_control_tx_tick{};
+	bool                 control_tx_started{};
 };
 
 /** 调度前注册一次，返回静态对象；不自动使能。 */

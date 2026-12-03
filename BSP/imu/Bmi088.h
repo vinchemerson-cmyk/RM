@@ -28,7 +28,7 @@ HAL_StatusTypeDef BMI088_Init();
 
 /**
  * @brief 检查重复配置，初始化并使能加热器，切换陀螺仪到正常工作模式，配置加速度计和陀螺仪。
- * @note 加速度计 ±3 g/800 Hz，陀螺仪 ±2000 °/s/1000 Hz。
+ *  加速度计 ±3 g/800 Hz，陀螺仪 ±2000 °/s/1000 Hz。
  */
 HAL_StatusTypeDef BMI088_ConfigureMotion();
 
@@ -42,7 +42,7 @@ HAL_StatusTypeDef BMI088_EnableTemperature();
  * @brief 读取加速度计片内温度。
  * @param temperatureCelsius 成功时写入摄氏温度。
  * @return HAL_OK 表示读取有效；未启用、SPI 出错或读到无效编码时返回 HAL_ERROR。
- * @note 温度寄存器约每 1.28 秒更新一次。
+ *  温度寄存器约每 1.28 秒更新一次。
  */
 HAL_StatusTypeDef BMI088_ReadTemperature(float* temperatureCelsius);
 

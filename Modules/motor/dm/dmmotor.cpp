@@ -42,10 +42,18 @@ namespace
 	 * @brief 发送控制帧
 	 * @param motor 控制对象
 	 * @param active 是否允许控制
-	 * @return 正常情况下是HAL_OK
+	 * @return 本次入队成功或尚未到发送时刻时返回 true
 	 */
 	bool SendControl(DMMotorInstance& motor, bool active)
 	{
+		if (motor.control_period_ticks != 0U)
+		{
+			const uint32_t now = osKernelGetTickCount();
+			if (motor.control_tx_started && now - motor.last_control_tx_tick < motor.control_period_ticks)
+				return true;
+			motor.control_tx_started   = true;
+			motor.last_control_tx_tick = now;
+		}
 		dmProtocol::Command command{};
 		if (active)
 		{
@@ -153,6 +161,7 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 	motor.motor_reverse_flag     = config->motor_reverse_flag;
 	motor.protocol_limits        = config->protocol_limits;
 	motor.feedback_timeout_ms    = config->feedback_timeout_ms;
+	motor.control_period_ticks   = config->control_period_ticks;
 	motor.MIT_controller.Kp      = config->controller_param_init_config.Kp;
 	motor.MIT_controller.Kd      = config->controller_param_init_config.Kd;
 	auto can_config              = config->can_init_config;

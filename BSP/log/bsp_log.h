@@ -43,8 +43,8 @@ extern "C" {
 
 	/**
  *  有颜色格式日志输出,建议使用这些宏来输出日志
- *  @attention 注意这些接口不支持浮点格式化输出,若有需要,请使用Float2Str()函数进行转换后再打印
- *  @note 在release版本上车使用时,与makefile中添加的宏DISABLE_LOG_SYSTEM一起使用,可以关闭日志系统
+ *   注意这些接口不支持浮点格式化输出,若有需要,请使用Float2Str()函数进行转换后再打印
+ *   在release版本上车使用时,与makefile中添加的宏DISABLE_LOG_SYSTEM一起使用,可以关闭日志系统
  */
 #if DISABLE_LOG_SYSTEM
 #define LOGINFO(format, ...)
@@ -71,7 +71,7 @@ extern "C" {
 
 	/**
  * @brief 利用sprintf(),将float转换为字符串进行打印
- * @attention 浮点数需要转换为字符串后才能通过RTT打印
+ *  浮点数需要转换为字符串后才能通过RTT打印
  *
  * @param str 转换后的字符串
  * @param va 待转换的float
