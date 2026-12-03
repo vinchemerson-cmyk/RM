@@ -8,7 +8,7 @@ CubeMX 生成的 HAL 句柄 (`hfdcanX`/`huartX`/`htimX`/`hspi2`), 向下被 `Mod
 
 | 目录      | 组件                                    | 硬件             | 说明                                         |
 |-----------|-----------------------------------------|------------------|----------------------------------------------|
-| `can/`    | `CAN_<classicCan>` / `CAN_<Fdcan>` 模板 | FDCAN1/2/3       | 电机与常规 CAN 设备收发                      |
+| `can/`    | `CAN_<classicCan>` / `CAN_<Fdcan>` 模板 | FDCAN1/2/3       | 电机、板间链路与常规 CAN 设备收发                      |
 | `usart/`  | `usart` 类                              | UART1/5/7/8/9/10 | DMA+Idle 不定长接收, 三种发送模式            |
 | `usb/`    | 规划说明                                | USB HS (CDC)     | 实际设备栈在 CubeMX 生成的 `USB_DEVICE/`     |
 | `pwm/`    | `pwm` 类                                | TIM 通道         | PWM 注册与占空比控制                         |
@@ -17,25 +17,38 @@ CubeMX 生成的 HAL 句柄 (`hfdcanX`/`huartX`/`htimX`/`hspi2`), 向下被 `Mod
 
 ## can/ — FDCAN 封装
 
-### 两种接收路径
+电机、板间链路和其他 CAN 设备都通过同一套 `CAN_<canType>::Register()` 注册，代码中已不存在整路独占接收的接口。
+每个物理控制器只能注册与它的工作模式匹配的一种后端：
 
-1. **常规注册** (`CAN_<T>::Register()`): 每个实例按 `rx_id` 占用一个标准帧硬件过滤器, `FilterIndex` 与静态注册表下标
-   **一一对应**, 中断据此直接把帧投递到实例并回调上层 — 无遍历、无映射表。
-2. **独占控制器** (`CAN_SetDedicatedRxHandler()`): 双板 interboard 这类独占整路 FDCAN 的模块, 直接接管 FIFO 接收事件,
-   自行取空硬件 FIFO, 不占用过滤器表。HAL 回调 (can.cpp) 优先派发给独占处理器。
+| 控制器模式 (`Core/Inc/board_can_config.h`) | 可注册的后端                  | 收发帧格式                          |
+|--------------------------------------------|-------------------------------|-------------------------------------|
+| `BOARD_CAN_CLASSIC`                        | 仅 `CAN_<classicCan>`         | 经典帧，最多 8 字节                 |
+| `BOARD_CAN_FD` / `BOARD_CAN_FD_BRS`        | 仅 `CAN_<Fdcan>`              | FD 帧，最多 64 字节 (`FD_BRS` 启用速率切换) |
+
+### 接收路径
+
+- 每个实例注册时占用一个标准帧硬件过滤器 (ID 精确匹配), `FilterIndex` 与该控制器的静态实例表下标 **一一对应**。
+- HAL 回调 `HAL_FDCAN_RxFifo0/1Callback` 先按控制器的 `Init.FrameFormat` 分流到经典或 FD 实例表, 再按 `FilterIndex`
+  直接找到实例, 无遍历、无映射表。
+- 实例可通过 `use_fifo` 选择 FIFO0 或 FIFO1 (默认 FIFO0)。
 
 ### 关键设计
 
-- **过滤器上限**: 以 CubeMX 配置的 `StdFiltersNbr` (而非模板常量) 为准, 防止 Release 构建下 HAL 只做 assert 导致过滤器写到
-  Message RAM 之外。
-- **启动管理**: 首个实例注册时 `HAL_FDCAN_Start()`, 后续实例只追加过滤器 (对已 BUSY 的控制器重复 Start 会返回错误)。
-- **未命中即丢弃**: `FDCAN_REJECT` 全局过滤, 总线上无关帧不进 FIFO、不产生中断。
-- **DLC 处理**: 经典 CAN 0-8 字节直通; FDCAN 的 9-64 字节按 HAL 非线性编码转换, 收发两侧都有越界防护。
-- **发送**: 每实例持有独立 `tx_header`, 同控制器多实例可并行填帧; `attribute.tx_id` 在发送前可被上层改写 (dji
-  驱动按指令帧覆盖)。发送 FIFO 满返回 `HAL_ERROR` 不阻塞。
+- **注册时机**: 只允许在调度器启动前调用。模式不匹配、句柄或参数非法时返回 `nullptr`, 不修改任何状态, 也不调用
+  `Error_Handler()`。
+- **过滤器上限**: 同时受模板容量 (经典 16、FD 12) 和该控制器的 `standard_filters` 限制, 取两者的较小值。
+- **控制器配置**: 各板每路控制器的模式、过滤器数量和位时序集中在 `Core/Inc/board_can_config.h`, 由 `Core/Src/fdcan.c`
+  在 `HAL_FDCAN_Init()` 之前写入句柄; 三路控制器的 Message RAM 按实际用量连续分配。当前标称位速率均为 1 Mbit/s
+  (FD 数据段 5 Mbit/s, 未启用 BRS), 三路均关闭自动重发。
+- **启动管理**: 某控制器的首个实例注册时设置 `FDCAN_REJECT` 全局过滤并执行 `HAL_FDCAN_Start()`, 后续实例只追加过滤器。
+- **未命中即丢弃**: 总线上与已注册 ID 无关的帧不进 FIFO、不产生中断。
+- **DLC 处理**: 经典 CAN 0-8 字节直通; FD 帧按 HAL 的非线性 DLC 编码换算 (`canFrame::DlcForLength` /
+  `PaddedLength`), 收发两侧都有越界防护。
+- **发送**: 帧的 CAN ID 取自实例的 `master_id` (即注册时的 `master_id`, 上层可在发送前改写)。发送前检查 TX FIFO
+  剩余空位, 不大于本实例的 `tx_reserved_slots` 时返回 `HAL_ERROR`, 不阻塞。`tx_reserved_slots` 表示发本实例时要给同一
+  控制器上其他模块保留的 FIFO 余量: 电机默认 0, 板间链路为 4。
 - **traits**: `classicCan` (8 字节) / `Fdcan` (64 字节) 决定缓冲区大小与帧格式, 显式实例化在 can.cpp。
-- 中断回调 (`HAL_FDCAN_RxFifo0/1Callback`) 按 `FrameFormat` 自动分流 classic/FD; 回调顺序约定为 **先更新 Output,
-  再执行上层回调**。
+- **回调顺序**: 先把数据写入实例的 `Output`, 再执行上层回调。
 
 ## usart/ — UART DMA 封装
 

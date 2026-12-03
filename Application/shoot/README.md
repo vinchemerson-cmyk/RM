@@ -1,12 +1,99 @@
-# 云台双轴与双摩擦轮遥控测试
+# 云台与发射机构操作说明
 
-> 当前双板状态以 [docs/dual-board-isolation.md](../docs/dual-board-isolation.md) 为准。本文的 GM6020、FDCAN1 云台、100ms 掉线等段落属于历史记录；当前云台为 DM4310/FDCAN3，掉线判定 1000ms。
+> 当前状态（2026-12-03）以 [docs/dual-board-isolation.md](../../docs/dual-board-isolation.md) 为准。本文前半部分是当前的
+> 配置和操作说明，文末保留了 GM6020 和 DR16 时期的历史记录。
+
+## 当前配置
+
+- 云台三轴为达妙电机，使用 MIT 纯转矩模式，参数见 [GimbalConfig.hpp](../gimbal/GimbalConfig.hpp)。yaw 接 FDCAN1，aim pitch
+  和折叠 pitch 接 FDCAN3。
+- 两个摩擦轮为 M3508，接云台板 FDCAN2：右轮反馈 `0x202`，左轮反馈 `0x203`（反向），两轮合并为一个 `0x200` 指令帧。
+- 拨弹电机为 M2006，在底盘板 FDCAN1 上，反馈 `0x205`、控制帧 `0x1FF`，由底盘板本地闭环。
+- 遥控为 FS-i6X SBUS 接收机，接云台板 UART5。开关通道原始值低于 598 判为 UP，高于 1417 判为 DOWN，其余为 MIDDLE。
+
+## 遥控映射
+
+| 控制量       | 遥控输入                           | 行为                                                             |
+|--------------|------------------------------------|------------------------------------------------------------------|
+| yaw          | 右摇杆水平（通道 1）               | 位置控制，松杆保持；需要 `SWD` 拨在 UP                           |
+| aim pitch    | 右摇杆垂直（通道 2）               | 位置控制，松杆保持                                               |
+| 折叠、展开   | `SWB`                              | UP 折叠，MIDDLE 保持，DOWN 展开                                   |
+| 底盘平移     | 左摇杆垂直（通道 4）、水平（通道 3） | 前后、左右平移指令                                               |
+| 底盘模式     | `SWC`、`SWD`                       | `SWC` 在 DOWN 且 `SWD` 在 UP 为跟随模式；其余为不跟随            |
+| 底盘运行请求 | `SWC`                              | `SWC` 在 DOWN，或处于跟随模式                                    |
+| 摩擦轮       | 通道 5                             | 非零时启动，归零时关闭                                           |
+| 拨弹单发     | `SWA`                              | 每次变化触发一次 50ms 的单发脉冲                                 |
+| 输出许可     | `SWD`                              | `SWD` 在 DOWN 时撤销所有输出；遥控离线同样撤销                   |
+
+`SWA`-`SWD` 对应发射机通道 7-10。上电后没有额外的解锁手势：遥控在线且 `SWD` 不在 DOWN 就允许输出，因此上电前应先把
+`SWD` 放在 DOWN。
+
+## 操作
+
+1. 确认机构可以安全运动。`SWD` 放在 DOWN，摇杆居中。
+2. `SWD` 拨到 UP 后 yaw 开始位置控制，右摇杆上下控制 aim pitch。先小幅试拨，出现震颤或方向异常时立即把 `SWD` 拨回 DOWN。
+3. 用 `SWB` 选择折叠、保持或展开。
+4. 通道 5 非零时，两个摩擦轮以 6000 °/s 为目标加速；两轮转速都在目标值 ±300 °/s 以内并保持 200ms 后视为就绪。
+   通道 5 归零时两轮关闭，发送零输出。
+5. 摩擦轮就绪后，每次拨动 `SWA` 触发一次拨弹单发。拨弹指令经板间链路发到底盘板；板间链路关闭时拨弹不会动作。
+6. 底盘：`SWC` 在 DOWN、`SWD` 在 MIDDLE 时为不跟随模式，左摇杆给出平移指令；`SWC` 在 DOWN 且 `SWD` 在 UP 时为跟随
+   模式。底盘指令同样经板间链路转发，链路关闭时底盘不动。
+
+## UART7 遥测
+
+VOFA+ 串口设为 **921600、8N1**、无流控，数据引擎选 **FireWater**。固件 UART7 TX 为 PE8、RX 为 PE7，输出只需把 UART7 TX
+接到 USB-TTL 的 RX 并共地，请按实际板卡接口核对。
+
+`ENABLE_ENCODER_UART7=true` 时，每 10ms 输出一行 aim pitch 轴的 10 列定点数：
+
+| 列  | 含义                   | 单位   |
+|-----|------------------------|--------|
+| 1   | 目标位置               | °      |
+| 2   | 实际位置               | °      |
+| 3   | 目标速度               | °/s    |
+| 4   | 实际速度               | °/s    |
+| 5   | 位置项转矩             | N·m    |
+| 6   | 速度项转矩             | N·m    |
+| 7   | 指令转矩（限幅后）     | N·m    |
+| 8   | 反馈转矩               | N·m    |
+| 9   | 编码器原始值           | 计数   |
+| 10  | 反馈有效标志           | 0 或 1 |
+
+10ms 的采样不能还原高频振荡。需要输出其他轴时，修改 `Robot.cpp` 中 `CreateAxisSerialTask` 的参数；重复调用不会替换已经
+设置的提供者。
+
+## 测试边界
+
+- 达妙电机的反馈超时为 100ms。超时、应答状态不是使能，或者等待使能应答超时，都会让电机锁存为停止，不会自动恢复。
+- 摩擦轮关闭后发送零电流，不做受控减速。
+- 固定转矩测试和遥控指令序列测试默认关闭；任一开启时底盘模式为 `Disabled`。
+- 拨弹当前只有单发触发，没有连发的遥控入口，也没有执行状态回传。
+
+## 验证
+
+```bash
+cmake --build --preset Debug-Gimbal --parallel
+cmake --build --preset Debug-Chassis --parallel
+
+cmake -S tests -B build/host-tests -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/host-tests --parallel
+ctest --test-dir build/host-tests --output-on-failure
+```
+
+宿主机测试覆盖姿态解算、目标限幅、底盘跟随、消息时效、遥控映射、SBUS 与 EXAMEN 协议解析、折叠 pitch 和遥测格式等纯逻辑，
+以及消息中心的 C 实现。编译和测试不能替代上板验证。
+
+## 历史记录（GM6020 和 DR16 时期，已过时）
+
+> 以下内容保留作历史参考，描述的是云台使用 GM6020、以电流为输出、遥控为 DR16 的早期版本。其中 GM6020、DBUS、
+> 双 DOWN 急停、1000ms 掉线判定、电流单位和六通道 / 八通道电流遥测的说明都已不再适用。
+
 
 当前目标为STM32H723VGT6。pitch/yaw均使用LQI位置保持（Manual）。`kYawLqiConfig`和`kPitchLqiConfig`
 独立完整声明，yaw不再复制pitch配置。保留用户当前yaw位置增益0.28 A/°、速度反馈增益0.0035 A/ (°/s)
 ；pitch仍为0.1、0.01。Q/R、积分范围、±3A限幅和120°/s目标变化率不变。yaw保留连续旋转和原方向设置。BootSolve须分别填写每轴模型。云台板 UART7 当前输出 aim pitch 轴八通道；拨弹与双板通信已启用。当前参数尚未上板验证，不代表高频振荡不会复现，须小幅试拨并准备双DOWN急停。
 
-## UART7 yaw FireWater 诊断
+### UART7 yaw FireWater 诊断
 
 yaw 正常位置模式目标速度前馈 `kYawTargetSpeedFeedforwardAperDps=0.002` A/ (°/s)，本轮仅从0.0015提高此前馈，
 P=0.28、速度反馈0.0035、积分范围为零和 ±3A总限幅不变。
@@ -39,7 +126,7 @@ CH3仅作诊断，不是独立速度闭环设定值，也不是位置误差折�
 Manual/BootSolve；当前积分范围为零，正常位置模式限幅前电流为两项之和。固定电流测试下CH3及两项为0，CH7为测试指令。停止时目标变化率、两项与指令均为0。反馈电流并非本条指令的响应，而是计算时收到的最近反馈。
 CAN入队失败统计不改变原发送策略。入队成功不代表实际发送或电调执行成功，反馈年龄也不包含电机采样到软件处理前的完整延迟。保持921600、8N1、FireWater；切换后清空旧曲线再采集，避免混合通道。100Hz抽样不能据此精确还原高频振荡。
 
-## 历史六通道格式（用于旧 CSV 对照）
+### 历史六通道格式（用于旧 CSV 对照）
 
 - VOFA+ 串口设为 **921600、8N1**、无流控，数据引擎选 **FireWater**。固件UART7 TX为PE8、RX为PE7；输出只需UART7 TX接USB-TTL
   RX，并共地，请按实际板卡接口核对接线。
@@ -59,7 +146,7 @@ CAN入队失败统计不改变原发送策略。入队成功不代表实际发�
 - 开始测试时先支撑云台并放在水平893附近，短时小幅试拨。pitch松杆保持位置目标，重力下仍须注意机构和电流；重新标定可将
   `kEncoderCalibrationOnly`改回true，先停机再手动移动。
 
-## 接线与用户确认的 ID
+### 接线与用户确认的 ID
 
 > pitch/yaw GM6020 两行为历史记录；当前云台为 DM4310，接 FDCAN3，参数见 `GimbalConfig.hpp`。
 
@@ -83,7 +170,7 @@ GM6020仍用电流控制，不发送0x1FF/0x2FF电压帧。两台电机在RoboMa
 ID 不同应改 `../gimbal/GimbalConfig.hpp` 的 `kPitchMotorFeedbackId` 和 `ShootConfig.hpp` 的左右轮反馈 ID。两轮 ID
 必须唯一。方向默认 pitch/右轮正向、左轮反向，待上板核对；输出与反馈的方向同时变换。
 
-## 操作
+### 操作
 
 1. 移除弹丸、确认机构可安全运动，摇杆居中，双拨杆 DOWN，保持至少三个安全任务周期（任务每 1ms 更新）。
 2. 确认 RTT 启动日志显示 LQI ready 后（当前 Manual
@@ -92,7 +179,7 @@ ID 不同应改 `../gimbal/GimbalConfig.hpp` 的 `kPitchMotorFeedbackId` 和 `Sh
 4. 左拨杆保持 UP 且两轮达到就绪后，右拨杆 MIDDLE 发布 `feeder::Trigger::Single`，右拨杆 DOWN 发布 `feeder::Trigger::Continuous`；右拨杆 UP 或摩擦轮未就绪时发布 `Stop`。拨弹电机由底盘板执行。
 5. 双拨杆 DOWN 急停全部输出。遥控超过 1000ms 无合法帧也立即禁止输出，恢复后重新执行解锁。
 
-## 测试模式边界
+### 测试模式边界
 
 - 已移除电机反馈超时停机。pitch/yaw位置模式均需首帧定位；之后反馈中断仍可能持续发送电流，位置保护依赖最近反馈，不能代替机械安全措施。
 - 双轮保留共同启停、相同目标和爬升，以及“两轮转速都达标才就绪”的联动；未新增转速差交叉补偿。
@@ -101,7 +188,7 @@ ID 不同应改 `../gimbal/GimbalConfig.hpp` 的 `kPitchMotorFeedbackId` 和 `Sh
 - 摩擦轮关闭后发送零电流，不执行受控减速。两轴当前用手填 K；切到 BootSolve 后求解失败不会自动回退到手填 K 或 PID。尚未进行板上整定。
 - yaw已启用；云台板只控制双摩擦轮。拨弹 Trigger 通过 `feeder/command` 转发到底盘板，由底盘板执行 `0x205` 反馈、`0x1FF` 控制和堵转反转。
 
-## yaw 固定电流隔离测试（默认关闭）
+### yaw 固定电流隔离测试（默认关闭）
 
 在 `GimbalConfig.hpp` 将 `kYawFixedCurrentTestEnabled` 改为 `true` 后重新编译烧录。
 此模式绕过 MCU 位置/速度反馈控制，GM6020 内部电流环继续工作。
@@ -114,7 +201,7 @@ ID 不同应改 `../gimbal/GimbalConfig.hpp` 的 `kPitchMotorFeedbackId` 和 `Sh
 固定电流下仍震颤，进一步排查驱动器、供电、机械与反馈；若稳定，优先排查外部速度闭环。
 测试后恢复开关为 `false`；pitch、摩擦轮和原调参值不变。本功能不等于已修复振荡。
 
-## 验证
+### 验证
 
 ```powershell
 cmake --build --preset Debug-Gimbal --parallel

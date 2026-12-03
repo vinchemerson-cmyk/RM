@@ -1,153 +1,189 @@
 # Modules 层文档
 
 Modules 层是"能力"层: 提供与应用无关的驱动、算法和服务, 不含整车业务逻辑。每个模块只依赖 BSP 和更底层的 Modules, 应用层
-(`Application/`) 通过各模块的命名空间接口使用它们。
+(`Application/`) 通过各模块的命名空间接口使用它们。本文按 2026-12-03 的代码核对; 各模块是否参与装配由
+`Application/RobotConfig.hpp` 的编译期开关决定。
 
 ## 任务与中断总览
 
-### FreeRTOS 任务 (均由各模块 Init 时创建)
+### FreeRTOS 任务
 
-| 任务名            | 优先级      | 周期/阻塞点              | 栈   | 源文件                                          | 说明                                                              |
-|-------------------|-------------|--------------------------|------|-------------------------------------------------|-------------------------------------------------------------------|
-| GimbalTask        | High        | 1ms                      | 2048 | `Application/gimbal/gimbal.cpp`                 | 云台两轴控制 (属应用层, 列此备查)                                 |
-| ShootTask         | High        | 1ms                      | 3072 | `Application/shoot/shoot.cpp`                   | 云台板双摩擦轮，合并一帧 0x200                                  |
-| SafetyTask        | AboveNormal | 1ms                      | 1024 | `Modules/safety/safety.cpp`                     | 急停判定 + 掉线监控                                               |
-| RCTask            | AboveNormal | 1ms 轮询                 | 2048 | `Modules/rc/rc.cpp`                             | 仅做超时判定, 解析在 UART 中断内                                  |
-| InterboardTask    | AboveNormal | 2ms 轮询                 | 2048 | `Modules/communication/interboard.cpp`          | 双板帧处理、心跳、话题转发                                        |
-| UartSerialTask    | Normal      | 阻塞于队列               | 2048 | `Modules/communication/uart_serial_task.cpp`    | UART7 回环                                                        |
-| EncoderSerialTask | Normal      | 50ms                     | 2048 | `Modules/communication/encoder_serial_task.cpp` | UART7 TX-only pitch目标/实际位置及反馈电流FireWater输出，当前启用 |
-| UsbSerialTask     | Normal      | 约 10ms                  | 2048 | `Modules/communication/usb_serial_task.cpp`     | USB CDC 姿态角发送                                                |
-| ImuTask           | AboveNormal | 每轮采样后间隔约 2ms     | 3072 | `Modules/imu/ImuTask.cpp`                       | BMI088 六轴采样与姿态解算                                         |
-| BuzzerTask        | Normal      | 1s 鸣响 / 1s 静音        | 1024 | `Modules/BUZZER/buzzer_task.cpp`                | 周期提示音                                                        |
-| Bmi088Heater      | BelowNormal | ~1.3s (温度寄存器刷新率) | 2048 | `Modules/imu/Bmi088Heater.cpp`                  | IMU 加热闭环 (当前未接入整车初始化)                               |
+栈单位为字节。"当前"一列按 2026-12-03 的开关取值。
+
+| 任务名            | 优先级      | 周期/阻塞点        | 栈  | 创建位置                                          | 当前                         |
+|-------------------|-------------|--------------------|-----|---------------------------------------------------|------------------------------|
+| GimbalTask        | High        | 1ms                | 2048 | `Application/gimbal/gimbal.cpp`                   | 云台板启用 (属应用层)        |
+| ShootTask         | High        | 1ms                | 3072 | `Application/shoot/shoot.cpp`                     | 云台板启用                   |
+| ChassisTask       | High        | 1ms                | 2048 | `Application/chassis/chassis.cpp`                 | 底盘板启用                   |
+| SafetyTask        | AboveNormal | 1ms                | 1024 | `Modules/safety/safety.cpp`                       | 云台板启用                   |
+| ImuTask           | AboveNormal | 2ms (500Hz)        | 3072 | `Modules/imu/ImuTask.cpp`                         | 关闭 (`ENABLE_IMU`)          |
+| InterboardTask    | AboveNormal | 2ms 轮询           | 2048 | `Modules/communication/interboard.cpp`            | 关闭 (`ENABLE_INTERBOARD`)   |
+| ExamenPitch       | Normal      | 500ms 轮询         | 1536 | `Modules/imu/ExamenPitch.cpp`                     | 云台板启用                   |
+| EncoderSerialTask | Normal      | 10ms               | 2048 | `Modules/communication/encoder_serial_task.cpp`   | 启用 (`ENABLE_ENCODER_UART7`) |
+| UsbSerialTask     | Normal      | 10ms               | 2048 | `Modules/communication/usb_serial_task.cpp`       | 关闭 (`ENABLE_USB_SERIAL`)   |
+| BuzzerTask        | Normal      | 1s                 | 1024 | `Modules/BUZZER/buzzer_task.cpp`                  | 关闭 (`ENABLE_BUZZER`)       |
+| Bmi088Heater      | BelowNormal | ~1.3s (温度刷新率) | 2048 | `Modules/imu/Bmi088Heater.cpp`                    | 未接入                       |
 
 ### 中断上下文 (ISR 内只做解析/复制/入队, 禁止阻塞)
 
-| 中断源             | 处理函数                           | 下游                                         |
-|--------------------|------------------------------------|----------------------------------------------|
-| FDCAN1 RX FIFO0    | `dji.cpp` `MotorFeedbackCallback`  | 直接更新电机反馈结构 (含 total_angle 解卷绕) |
-| FDCAN2 RX FIFO0    | `interboard.cpp` `OnCanRx`         | 帧入 osMessageQueue, 交给 InterboardTask     |
-| UART5 DMA+Idle     | `rc.cpp` `OnReceive`               | SBUS 帧解析并发布一致的 RC 快照                |
-| UART7 DMA+Idle     | `uart_serial_task.cpp` `OnReceive` | 数据分包入队                                 |
-| USB CDC OUT        | `usbd_cdc_if.c` `CDC_Receive_HS`   | 重新准备接收缓冲区，不回传收到的数据         |
-| SPI2 DMA 完成/错误 | `Bmi088.cpp` HAL 回调              | 释放信号量唤醒等待任务                       |
+| 中断源            | 处理函数                                  | 下游                                                                                   |
+|-------------------|-------------------------------------------|----------------------------------------------------------------------------------------|
+| FDCAN1/2/3 RX FIFO | `BSP/can/can.cpp` `DrainFifo`            | 按控制器模式和过滤器索引找到实例, 更新 `Output` 后回调: DJI/DM 电机反馈解析、板间帧入队 |
+| UART5 DMA+Idle    | `Modules/rc/rc.cpp` `OnReceive`          | 解析 SBUS 帧并发布遥控快照                                                             |
+| USART1 DMA+Idle   | `Modules/imu/ExamenPitch.cpp` `Receive`  | 解析 EXAMEN 姿态帧并更新最新样本                                                       |
+| SPI2 DMA 完成/错误 | `BSP/imu/Bmi088.cpp` HAL 回调            | 释放信号量唤醒 ImuTask (仅 `ENABLE_IMU`)                                               |
+| USB CDC OUT       | `usbd_cdc_if.c` `CDC_Receive_HS`         | 重新准备接收缓冲区, 不回传收到的数据                                                   |
+
+UART7 当前只用于 DMA 发送遥测, 没有接收。
 
 ---
 
-## algorithm/pid — 通用 PID
+## algorithm/ — 控制算法
 
-`pid.h` / `pid.cpp`。与 HAL、设备完全无关, 可在宿主机上单独测试 (`tests/pid_test.cpp`)。
+### pid — 通用 PID
 
-- **算法**: P + I + D (作用于测量值)。微分取测量而非误差, 目标阶跃不产生微分冲击。
+`pid.h` / `pid.cpp`。与 HAL、设备完全无关。
+
+- **算法**: P + I + D (微分作用于测量值, 目标阶跃不产生微分冲击)。
 - **抗饱和**: 积分独立限幅 (`integral_min/max`) + 条件积分 — 输出饱和且误差与饱和同向时暂停积分, 反向后自动恢复。
-- **参数校验**: `Configure()` 拒绝 NaN、输出区间不含 0 等非法配置; "全零参数"在电机场景表示该环停用 (见
-  `motor_common.cpp`)。
-- **失败安全**: `Update()` 遇到未配置/NaN/dt≤0 时返回 0 并清空状态。
-- 约定: `dt_s` 单位秒; 电机角度环单位 度/°每秒, 电流环为指令码, 加热环为 °C/占空比。
+- **参数校验**: `Configure()` 拒绝 NaN、输出区间不含 0 等非法配置; "全零参数"在电机场景表示该环停用。
+- **失败安全**: `Update()` 遇到未配置、NaN 或 `dt <= 0` 时返回 0 并清空状态。
+- 约定: `dt_s` 单位秒; 电机角度环单位为度和度每秒, 电流环为指令码, 加热环为摄氏度和占空比。
+
+### LQI
+
+`Modules/algorithm/LQI/`。`LQIController` 是云台三轴使用的状态反馈控制器: 由角度误差、速度和误差积分三项计算转矩,
+带积分限幅和条件积分抗饱和。`LQI_Solve()` 可在上电时按离散模型和 Q/R 求解增益; 当前三轴均使用手填增益。配置见
+`Application/gimbal/GimbalConfig.hpp`。
+
+### LADRC / KalmanFilter
+
+`Modules/algorithm/LADRC/` 为二阶 LADRC (三阶线性扩张状态观测器); `Modules/algorithm/KalmanFilter/` 为基于 CMSIS-DSP
+矩阵运算的通用卡尔曼滤波头文件。两者尚未接入任何控制回路。
 
 ## motor/ — 电机驱动
 
-### dji.cpp / dji.h — DJI 电调驱动 (核心)
+两类电机驱动都通过 `CAN_<classicCan>::Register()` 注册, 因此电机所在控制器必须配置为经典 CAN 模式; 注册只允许在
+调度器启动前进行。
 
-支持 GM6020 (0x1FE/0x2FE 电流指令，电机内部电流环须开启，反馈 0x205+)、M3508/M2006 (0x200/0x1FF 电流指令, 反馈 0x201+)
-。GM6020 的电流指令码 ±16384 对应 ±3A；软件速度环输出电流码，不在 MCU 重复启用电流 PID。
+### dji — DJI 电调驱动
 
-- **反馈路径**: CAN 中断 → `MotorFeedbackCallback` 校验 8 字节反馈帧，解析机械角、转速、电流及可用时的温度 → 写入
-  `motor->feedback`。M2006/C610 的末两字节为保留字节，`temperature = 0` 表示没有温度反馈。回调内完成:
-    - 单圈角度 → 度; RPM → °/s (`MOTOR_RPM_TO_DEGREES_PER_SECOND`);
-    - **连续角度** `total_angle`: 用 `MotorEncoderDelta` 对相邻反馈解卷绕累加;
-    - **角度基准**: 仅首帧以单圈角初始化 `total_angle` 并递增 `angle_epoch`；测试阶段不做反馈超时重锚或停机，中断期间转过半圈以上会使恢复后的累计角度不准确。
-- **控制路径**: 按物理总线和指令帧 ID 分组，M3508/M2006 合并一帧 `0x200`，不同总线独立。支持 GM6020 ID1..7、C610/C620
-  ID1..8；GM6020 协议限幅 ±16384、C610 ±10000。云台应用额外限制约±0.5A。未使能电机按零输出打包；无反馈或旧反馈不阻止使能电机发送指令。同帧所有电机必须在同一次控制调用中提交。
-- **实例管理**: 16 槽静态池, 无动态分配; CAN 回调经 `module_handle` 直达实例。
-- 上层职责: 每周期写 `motor_settings.speed`/`.angle` (或 `.current`), 并用 Enable/Disable 控制输出; 反馈 ID 必须唯一且在型号区间内。
+支持 M3508 (C620, 指令范围 ±16384) 和 M2006 (C610, ±10000)。GM6020 已不再支持: `GM6020` 枚举仍在, 但初始化会被拒绝。
 
-### motor_common.h — 共享类型
+- **反馈**: 反馈 ID `0x201..0x208`。CAN 回调校验 8 字节反馈帧, 解析机械角、转速和电流; M3508 带温度, M2006/C610 没有
+  温度反馈。
+- **连续角度** `total_angle`: 首帧用单圈角初始化并递增 `angle_epoch`; 之后用 `MotorEncoderDelta` 累加相邻两帧的最短增量。
+  没有反馈超时重锚, 反馈中断期间转过半圈以上会使恢复后的累计角度不准确。
+- **控制**: 按物理总线和指令帧 ID 分组打包, `0x200` 对应 ID1-4, `0x1FF` 对应 ID5-8, 每帧 4 个大端 `int16` 槽位。未使能的
+  电机按零输出打包。
+- **反向**: `reverse` 同时作用于反馈 (角度、速度、电流) 和输出。
+- **实例管理**: 16 个静态实例槽。
 
-闭环组合 (`Closeloop_Type_e`)、方向/反馈源/前馈开关、`Motor_Control_Setting_s` (上层每周期写入的期望值)、`Motor_Feedback_s`
-(含 `angle_epoch`/`angle_initialized`/`last_update_tick`)、`Motor_Controller_InitPids()` (三环 PID 装配, 全零参数 =
-该环停用)。
+上层职责: 每周期写入 `motor_settings` 中的目标值并用 Enable/Disable 控制输出; 反馈 ID 必须唯一。
 
-### angle_target.h / encoder_angle.h — 位置目标 (纯头文件, 可宿主机测试)
+### dm — 达妙 MIT 驱动
 
-- `MotorEncoderDelta(prev, cur)`: 13 位编码器跨 0/8191 边界的最短增量 (±4096 内);
-  两次反馈间转动超过半圈则无法判定。当前测试模式已移除超时重锚，不能保证反馈中断后的累计角度。
-- `MotorAngleTarget`: 位置模式的目标管理器。
-    - `Sync()`: 把目标对齐当前实测角度 (启动不自寻零), 校验零点标定与行程, 记录 `angle_epoch`;
-    - `Step()`: 按摇杆速率积分目标, 非连续轴限幅在 `[zero+min, zero+max]`;
-    - `Contains()`: 运行中持续校验是否越出行程, 越界由上层 Disable。
-- `MotorAngleLimits`: 行程标定结构 (`calibrated`/`zero_raw`/`min_deg`/`max_deg`/`continuous`), `IsConfigured()`
-  保证未实测的行程无法被启用。
+只保留 MIT 模式, 支持 `dm4310` 和 `dm4340`。接口、发送频率和停止/失能的区别见 [dmmotor.md](motor/dm/dmmotor.md)。
 
-### other_motors.h — 非 DJI 电机 (预留)
+### motor_common.h / target.h
 
-达妙 (DM)、MIT 模式、LK9025、HT04 的参数结构。协议与 DJI 不同, 接入时需另写驱动, 不复用 `DJI_Motor_Control()`。当前仅
-`DMMotor_Controller_InitPids()` 有实现。
+`motor_common.h` 定义闭环组合、方向标志、上层写入的控制设定和反馈结构。`target.h` 是与 HAL 无关的目标管理工具:
+`MotorEncoderDelta` (13 位编码器跨零最短增量)、`MotorSpeedTarget` (带加速度限制的速度目标)、`MotorAngleLimits` /
+`MotorAngleTarget` (位置目标管理: 首帧同步当前位置、按摇杆速率推进、按标定行程限幅)。
 
-## rc — 遥控器 (FSi6x / SBUS)
+## rc — 遥控器 (FS-i6X / SBUS)
 
-- **链路**: UART5 DMA+Idle；协议层在 `FSi6x.hpp`，UART 与 SBUS 通道映射在 `FSi6xConfig.hpp`。
-- **解析**: 校验 25 字节帧头、帧尾、frame-lost/failsafe 标志，解包 16 个 11 位通道；字节流解析器可跨 DMA 回调保留残帧并重新同步。
-- **映射**: 上层快照保持右 X/Y、左 X/Y 的现有顺序；左右拨杆默认映射 SBUS CH9/CH10（索引 8/9），发射机必须将两路配置为三档开关，并按实物方向核对极性。
-- **并发/掉线**: ISR 在短临界区发布快照，任务侧用 `rc::Snapshot()` 读取；`rc::IsOnline()` 以 100ms 为超时。BSP 在回调结束后重启 DMA。
-- 上层接口: `RightHorizontal/RightVertical/LeftVertical/LeftHorizontal()`、`RC_Data_s.switch_left/switch_right`、`IsOnline()`。
+- **链路**: UART5 (PC12 TX / PD2 RX), 100000 波特率、8 位数据、偶校验、2 位停止位, DMA+Idle 接收, 只收不发。
+- **协议**: `FSi6x.hpp` 解析 25 字节 SBUS 帧 (帧头 `0x0F`、帧尾 `0x00`、16 个 11 位通道)。带掉帧或失控标志的帧, 以及
+  任一已映射通道超出 172..1811 的帧都会被丢弃。
+- **通道映射** (`FSi6xConfig.hpp`): 通道 1-6 依次对应右摇杆水平、右摇杆垂直、左摇杆垂直、左摇杆水平、左旋钮、右旋钮;
+  发射机通道 7-10 对应拨杆 `SWA`-`SWD`。开关原始值低于 598 判为 UP, 高于 1417 判为 DOWN, 其余为 MIDDLE。
+- **接口**: 没有独立任务, 解析在串口中断内完成并在临界区发布快照。任务侧用 `rc::Snapshot()` 读取完整快照,
+  `RightHorizontal()` 等函数返回归一化并去死区后的摇杆值。`rc::IsOnline()` 要求最近 100ms 内收到过合法帧。
 
-## safety — 急停与输出使能
+## safety — 急停与输出许可
 
-- **急停**: 双拨杆 DOWN 立即撤销输出。
-- **解锁**: 上电及失联恢复后，摇杆居中、双 DOWN 持续至少三个安全判定周期，再离开双 DOWN。
-- **掉线**: 100ms 无合法遥控帧即撤输出和解锁状态；恢复收帧不会自动恢复运动或续发。
-- **接口**: `ShouldOutput()` 是所有执行器输出的总开关 (上电首次判定前返回 false); `IsEStopped()`/`BothDown()` 供状态展示。
-- 上电默认: 输出关闭。
+只在云台板运行 (`ENABLE_SAFETY`), 每 1ms 判定一次。
+
+- **急停**: `SWD` 拨杆处于 DOWN 时立即撤销输出许可; 遥控离线同样撤销。
+- **许可**: 遥控在线且 `SWD` 不在 DOWN 时, 下一个判定周期就允许输出。头文件和注释里提到的"摇杆居中、连续三次判定后
+  解锁"没有实现 (`DEBOUNCE_COUNT` 未被使用), 因此上电前应先把 `SWD` 放在 DOWN 位置。
+- **接口**: `ShouldOutput()` 是云台板执行器输出的总开关 (首次判定前返回 false); `IsEStopped()`、`SWDDown()` 供状态展示。
+  底盘板不运行本模块, 以板间转发的安全状态为准。
 
 ## communication/ — 通信
 
-### interboard — 双板 CAN 链路 (详见 [interboard.md](communication/interboard.md))
+### interboard — 双板 CAN 链路
 
-- 独占一路 FDCAN (`INFANTRY_INTERBOARD_FDCAN` 选择), 经 `CAN_SetDedicatedRxHandler` 接管接收, 不占用 CAN_ 模板过滤器表。
-- 协议: 云台→底盘 0x301, 底盘→云台 0x302; 字节 0 = 话题 ID (0 = 心跳), 字节 1 = 序号 (高4位)+分片号 (低4位), 每片负载 ≤6
-  字节; 话题定长 ≤48 字节。
-- 接收: 按序号+分片连续+50ms 限时重组; 无应用层确认/重发, 依赖消息中心"最新值邮箱"容忍丢帧。
-- 链路状态: 收帧即在线, 300ms 无帧离线; 经 `interboard/link` 话题 (LinkStatus) 发布, **应用须自行实现失联保护**。
-- 话题注册: 必须在 `interboard::Start()` 之后、调度器启动之前; 两板同 ID 同长度, 一端 Tx 一端 Rx。
+板间话题的名称、布局和超时见 [docs/dual-board-isolation.md](../docs/dual-board-isolation.md)。
 
-### message_center — 板内发布/订阅 (第三方, 来自 NeoZeng 的 RM 框架)
+- **控制器**: 由 `Core/Inc/board_can_config.h` 的 `INFANTRY_INTERBOARD_FDCAN` 选择 (云台板 FDCAN1, 底盘板 FDCAN2), 与同一路
+  上的电机共用 `CAN_<T>::Register()` 注册, 不独占控制器。
+- **帧格式**: 跟随该控制器的模式。经典模式下每个话题分片发送 (2 字节头: 话题 ID、序号高 4 位 + 分片号低 4 位; 每片最多
+  6 字节); FD 模式下单帧发送 (4 字节头: 话题 ID、序号、业务长度、版本 `0xA1`; 业务数据最多 60 字节)。两块板必须使用
+  相同的帧格式和协议版本。
+- **标识**: 云台板发送 `0x301`、接收 `0x302`, 底盘板相反; 话题 0 用作心跳。
+- **时序**: 任务每 2ms 轮询, 每轮最多发送 2 帧 (含心跳)。心跳周期 100ms, 300ms 没有有效帧判定离线, 经典分片重组限时
+  50ms。发送时始终为同路电机保留 4 个 TX FIFO 槽位。
+- **可靠性**: 没有应用层确认和重发, 依赖消息中心的"最新值"语义。接收侧按本板中断到达时刻记录时间, 应用须自行检查
+  超时; 链路在线不代表某条指令仍然有效。
+- **链路状态**: 经 `interboard/link` 主题 (`LinkStatus`) 发布在线标志、收发帧数、丢帧数和发送失败数。
+- **话题注册**: `RegisterTxTopic()` / `RegisterRxTopic()` 必须在 `interboard::Start()` 之后、调度器启动之前调用; 两端使用
+  相同的 ID 和长度, 一端发送、另一端接收。
+- 当前 `ENABLE_INTERBOARD=false`, 两块板都不启动该任务。
 
-C 实现, 最新值邮箱 (队列深度 1): `PubRegister/PubPushMessage` 发布, `SubRegister/SubGetMessage`
-订阅。发布快于消费时覆盖旧值 — 使用方必须意识到读到的是"最新值"而非"每条消息"。全局话题表最多 12 个, 话题名 ≤32
-字符。interboard 的跨板话题即构建在它之上。
+### message_center — 板内发布/订阅
+
+C 实现, 最新值邮箱 (队列深度 1): `PubRegister` / `PubPushMessage` 发布, `SubRegister` / `SubGetMessage` 订阅。发布快于消费时
+覆盖旧值, 使用方读到的是"最新值"而不是每一条消息。带时间戳的接口 `PubPushMessageAt` / `SubGetMessageWithTick` 可以随消息
+传递发布或到达时刻。话题名最多 31 个字符; 话题在注册时分配内存, 只应在调度器启动前注册。板间话题建立在此基础上。
 
 ### usb_serial_task / uart_serial_task / encoder_serial_task — 调试串口
 
-USB CDC 在主机完成配置后，约每 10ms 发送一行 `Roll=+0.00,Pitch=+0.00,Yaw=+0.00`（单位：度）。没有最近 100ms 的有效姿态时，每秒发送一次
-`IMU not ready`；收到的 CDC 数据不回传。UART7 当前由 `EncoderSerialTask` 独占，每50ms通过DMA发送FireWater文本
-`目标位置,实际位置,实际电流\n`（前两项相对水平零位，单位°；第三项A）；使用整数格式，无浮点printf。反馈超过100ms未更新时后两项显示
-`0.000`，不改变电机使能。数据复制至BSP的AXI SRAM长期缓冲，DMA BUSY时跳过当前行。旧回环任务保留但关闭，两种UART7任务不可同时启用。操作见
-`Application/shoot/README.md`。
+- **usb_serial_task**: USB CDC 连接后约每 10ms 发送一行 `Roll=...,Pitch=...,Yaw=...` (单位度), 数据来自板载 IMU; 最近
+  100ms 没有有效姿态时每秒发送一次 `IMU not ready`。需要同时启用 `ENABLE_IMU` 和 `ENABLE_USB_SERIAL`, 当前两者都关闭。
+- **uart_serial_task**: 早期的 UART7 回环任务, 没有调用方。
+- **encoder_serial_task**: 当前使用的 UART7 遥测任务 (PE8 TX / PE7 RX, 921600 8N1), 只发送不接收, DMA 发送, 每 10ms 读取
+  最新快照并输出一行 FireWater 格式的定点数。每个任务只接受一个快照提供者, 再次调用创建函数不会替换提供者。
+  - 云台板输出 aim pitch 轴 10 列: 目标位置、实际位置、目标速度、实际速度、位置项转矩、速度项转矩、指令转矩、反馈转矩、
+    编码器原始值、反馈有效标志。
+  - 底盘板输出 FL/FR/BL/BR 四轮的目标转速、实际转速、反馈电流, 共 12 列。
 
-## imu/ — 惯性测量单元
+## imu/ — 姿态传感器
 
-### Bmi088 — 芯片驱动 (部分实现)
+### EXAMEN 外置姿态传感器 (云台板)
 
-SPI2 共总线 + 双片选 (ACC/GYRO), DMA 传输, 信号量同步, 互斥锁保护总线; 加速度计读时序多一个哑字节。收发缓冲区置于
-`.axi_bss` (DMA 不可访问 DTCM 栈, 见 BSP 文档内存布局节)。
-已实现: 芯片 ID 识别、温度读取、加速度计 ±3g/800Hz 与陀螺仪 ±2000°/s/1000Hz 配置、三轴六字节连续读取及物理单位换算。
-`ImuTask` 调用四元数互补估计器输出 Roll/Pitch/Yaw；Yaw 以上电朝向为零，没有磁力计或外部航向源时会漂移。芯片轴与整车轴的对应关系需上机核对。
+`ExamenProtocol.hpp` 定义纯逻辑的帧解析, `ExamenPitch.cpp` 负责串口接收和任务。
+
+- **链路**: USART1 (PA9 TX / PB7 RX, 921600 8N1), DMA+Idle 接收。
+- **帧格式**: 帧头 `0x36 0xAF`; 欧拉角帧类型 `0xA3`, 负载为 roll、pitch、yaw 三个小端 `int16` (单位 0.01°), 末尾为 CRC-8。
+- **订阅**: 上电后依次发送停止、订阅 (200Hz)、启动三条命令; 超过 50ms 没有新样本视为无效, 任务每 500ms 检查一次,
+  无数据时重新订阅。
+- **接口**: `LatestEuler()` 返回欧拉角、由 ±180° 展开的连续航向角和差分得到的航向角速度; `LatestPitch()` 只取俯仰角。
+  解析在串口中断中完成, 任务侧在临界区内读取最新样本。
+
+### 板载 BMI088 (当前关闭)
+
+`BSP/imu/Bmi088.cpp` 通过 SPI2 + DMA 读取加速度计和陀螺仪 (各自片选), 缓冲区放在 AXI SRAM。`ImuTask` 每 2ms 采样一次,
+用四元数互补滤波器 `AttitudeEstimator` 输出横滚、俯仰、偏航和补偿后的航向角速度; 偏航以上电朝向为零, 没有磁力计时会
+漂移。以上由 `ENABLE_IMU` 控制, 当前为 false。`ImuConfig.hpp` 的安装矩阵和陀螺零偏只在 ImuTask 中使用 (当前是单位矩阵
+和零偏), 不参与云台 yaw 控制。`imu::Latest()` 在最近 100ms 没有新样本时返回 false。
 
 ### Bmi088Heater — 加热温控 (已实现, 未接入整车)
 
-PID (0~1 占空比输出) → TIM3 CH4 PWM → 加热片; 目标温度必须低于截止温度 (≤85°C), 读温失败/过温即停机。`Start()` 会阻塞等待约
-1.3s 首笔温度, 只能在任务中调用。接入整车时需在 `RobotConfig.hpp` 增加开关并在 `InfantryInit()` 调用
-`bmi088Heater::CreateTask()`。
+PID (输出 0~1 占空比) 控制 TIM3 CH4 PWM 驱动加热片; 目标温度必须低于截止温度, 读温失败或过温即停机。目前没有任何调用
+点; 接入整车时需要在 `RobotConfig.hpp` 增加开关, 并在 `InfantryInit()` 中创建任务。
 
 ## BUZZER / LED — 人机交互
 
-- **BUZZER**: BSP 层 TIM12 CH2 PWM (`BuzzerOn/Off/SetDuty`), 任务层周期鸣响 (1s/1s)。`ENABLE_BUZZER` 当前为 false。
-- **LED**: 规划保留在 [LED/README.md](LED/README.md)，目前没有任务实现或初始化开关。
+- **BUZZER**: BSP 层用 TIM12 CH2 (PB15) PWM 驱动 (`BuzzerOn/Off/SetDuty`), 任务层按 1s 鸣响、1s 静音的意图编写, 但静音
+  延时没有执行, 启用后实际为持续鸣响。`ENABLE_BUZZER` 当前为 false。
+- **LED**: 只保留说明文档 [LED/README.md](LED/README.md), 没有实现。
 
 ## 模块开发约定
 
 1. **ISR 最小化**: 中断回调只做解析、标量写入或入队; 跨上下文数据用"最后写 tick + fence"或消息队列同步, 不自旋。
 2. **失败安全**: 一切校验失败时输出收敛到零 (PID 返回 0、电机 Disable), 宁可不动不可乱动。
-3. **静态分配**: 任务栈/实例池/队列容量全部编译期确定, 运行期无 malloc。
-4. **参数集中**: PID 初值、ID、限幅等放各 `*Config.hpp` 或头文件常量, 实车整定只改一处。
+3. **内存**: 电机实例池为静态数组; 任务栈和队列在创建时从 FreeRTOS 堆分配, 消息中心话题在启动阶段的注册时分配。
+   控制路径上不做动态分配。
+4. **参数集中**: PID 初值、ID、限幅等放在各 `*Config.hpp` 或头文件常量中, 实车整定只改一处。

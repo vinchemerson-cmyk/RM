@@ -1,15 +1,8 @@
 # Application 层文档
 
-## 当前双板状态（2026-11）
-
-- 角色装配由 `RobotConfig.hpp` 的 `BoardRole` 决定，`Robot.cpp` 使用 `if constexpr`。
-- 云台板：RC、SAFETY、GIMBAL、SHOOT；底盘板：CHASSIS、IMU、UART7、USB；两板都启用 interboard。
-- 云台板每 10ms 发布 `chassis/command`（10 字节）与 `chassis/safety`（4 字节）；底盘板订阅并检查 100ms 超时。
-- 云台板 UART7 输出 aim pitch 轴八通道；yaw 的第二次 provider 调用不会创建任务；底盘板 UART7 输出四轮 12 通道。
-- 本文以下历史章节中的 GM6020、六通道等旧描述已过时；当前架构以 [docs/dual-board-isolation.md](../docs/dual-board-isolation.md) 为准。
-
 Application 层是"整车业务"层: 决定 **这台机器人要做什么**。它向下调用 `Modules/` 提供的驱动与算法, 通过 `BSP/` 访问硬件,
 自身不直接操作寄存器。与 CubeMX 生成代码 (`Core/`) 的唯一边界是 `Robot.h` 暴露的 C 接口 `InfantryInit()`。
+本文按 2026-12-03 的代码核对。
 
 ```
 Core/Src/main.c        外设初始化 (CubeMX 生成)
@@ -18,39 +11,102 @@ Core/Src/main.c        外设初始化 (CubeMX 生成)
             └─ osKernelStart() 后, 各模块任务并行运行
 ```
 
+## 当前状态（2026-12）
+
+- 角色装配由 `RobotConfig.hpp` 的 `BoardRole` 决定, `Robot.cpp` 使用 `if constexpr`。
+- 云台板装配遥控、安全、云台、发射和 EXAMEN 姿态任务; 底盘板装配底盘。两板都启用 UART7 遥测。
+- 板间链路、板载 IMU 和 USB 虚拟串口当前都在编译期关闭 (`ENABLE_INTERBOARD`、`ENABLE_IMU`、`ENABLE_USB_SERIAL` 均为
+  false)。链路关闭时底盘板收不到命令, 轮子保持停止。
+- 云台板 UART7 输出 aim pitch 轴 10 列; 底盘板 UART7 输出四轮 12 列。
+- 遥控为 FS-i6X SBUS, 掉线判定 100ms。
+- 双板装配、CAN 分配和板间协议以 [docs/dual-board-isolation.md](../docs/dual-board-isolation.md) 为准。
+
 ## 目录
 
 | 文件/目录               | 职责                                        | 状态                               |
 |-------------------------|---------------------------------------------|------------------------------------|
 | `Robot.h` / `Robot.cpp` | 整车初始化入口, 装配各模块任务              | 已实现                             |
-| `RobotConfig.hpp`       | 板卡角色、FDCAN 分配、模块启停开关 (编译期) | 已实现                             |
-| `gimbal/`               | 云台控制及编码器快照                        | 两轴 LQI，当前手填 K，可选上电求解 |
-| `chassis/`              | 四轮 M3508 控制与板间命令/安全状态消费      | 已实现，硬件参数待实测             |
-| `shoot/`                | 云台板双摩擦轮                             | 右轮 0x202、左轮 0x203             |
+| `RobotConfig.hpp`       | 板卡角色、模块启停开关 (编译期)             | 已实现                             |
+| `RobotCommand.hpp`      | 板间主题的消息布局、ID 和超时               | 已实现                             |
+| `remote_command.h`      | 遥控拨杆到底盘模式、运行请求的映射          | 已实现                             |
+| `gimbal/`               | 三轴云台控制及轴快照                        | 三轴 LQI, 当前手填增益             |
+| `chassis/`              | 四轮、拨弹控制与板间命令消费                | 已实现, 参数待实测                 |
+| `shoot/`                | 云台板双摩擦轮                              | 右轮 0x202、左轮 0x203             |
 
 ## RobotConfig.hpp — 编译期配置
 
 烧录前必须核对的三件事:
 
 1. **板卡角色**: `INFANTRY_BOARD_GIMBAL` — 云台板为 `1`, 底盘板为 `0`, 两块板必须相反。
-2. **安全来源**: `ENABLE_SAFETY` 只在云台板为 true；底盘板消费转发到 `chassis/safety` 的状态，不再运行本地安全任务。
-3. **FDCAN 分配**:
+2. **模块开关**: 两板共用的 `ENABLE_INTERBOARD`、`ENABLE_IMU`、`ENABLE_USB_SERIAL`、`ENABLE_ENCODER_UART7`、
+   `ENABLE_BUZZER`, 以及按角色派生的遥控、安全、云台、发射、底盘开关。
+3. **FDCAN 分配** (控制器模式在 `Core/Inc/board_can_config.h`):
 
-| 板卡 | 控制器 | 用途 | 配置位置 |
-|---|---|---|---|
-| 云台板 | FDCAN1 | FD，板间链路 | `board_can_config.h` / `interboard.cpp` |
-| 云台板 | FDCAN2 | Classic，双摩擦轮 | `ShootConfig.hpp` |
-| 云台板 | FDCAN3 | FD，yaw/aim pitch DM | `GimbalConfig.hpp` |
-| 底盘板 | FDCAN1 | Classic，四轮 M3508 + 拨弹 M2006（ID5） | `ChassisConfig.h` |
-| 底盘板 | FDCAN2 | FD，板间链路 | `board_can_config.h` / `interboard.cpp` |
-| 底盘板 | FDCAN3 | Classic，空闲 | — |
+| 板卡 | 控制器 | 模式 | 用途                                 | 参数位置                             |
+|---|---|---|---|---|------|
+| 云台板 | FDCAN1 | 经典 | yaw DM4310; 板间链路默认所在控制器   | `GimbalConfig.hpp` / `board_can_config.h` |
+| 云台板 | FDCAN2 | 经典 | 双摩擦轮                             | `ShootConfig.hpp`                    |
+| 云台板 | FDCAN3 | 经典 | aim pitch DM4310 和折叠 pitch DM4340 | `GimbalConfig.hpp`                   |
+| 底盘板 | FDCAN1 | 经典 | 四轮 M3508 和拨弹 M2006              | `ChassisConfig.h`                    |
+| 底盘板 | FDCAN2 | FD   | 板间链路                             | `board_can_config.h`                 |
+| 底盘板 | FDCAN3 | 经典 | 空闲                                 | —                                    |
 
-`ENABLE_INTERBOARD=true` 两板都启动板间任务。云台板注册 TX 主题 `chassis/command`（10B）、`chassis/safety`（4B）和 `feeder/command`（1B）；底盘板注册对应 RX 主题并在 100ms 超时后停机。云台板只发送 `feeder::Trigger`，底盘板本地读取拨弹反馈并执行状态机和闭环控制。
-`ENABLE_ENCODER_UART7=true`：云台板输出 aim pitch 轴八通道（yaw 的第二次 provider 调用不生效），底盘板输出四轮十二通道。RC 掉线判定为 1000ms。
+## gimbal — 云台控制
 
-## gimbal — 云台控制 (已实现)
+三轴都使用达妙电机的纯转矩 MIT 模式 (Kp、Kd 为 0), 由 `LQIController` 以 1kHz 计算转矩, 限幅 `kGimbalTorqueLimitNm`
+(3 N·m)。电机按轴绑定到实际接线的控制器, 参数集中在 `GimbalConfig.hpp`:
 
-### 数据流
+| 轴          | 电机    | 控制器 | 命令 ID | 反馈 ID | 方向 | 零点 (编码器原始值) | 行程限位                                   |
+|-------------|---------|--------|---------|---------|------|---------------------|--------------------------------------------|
+| yaw         | DM4310  | FDCAN1 | 1       | `0x002` | 反向 | 3741                | 连续旋转                                   |
+| aim pitch   | DM4310  | FDCAN3 | 3       | `0x002` | 正向 | 893                 | 当前关闭                                   |
+| 折叠 pitch  | DM4340  | FDCAN3 | 6       | `0x007` | 正向 | 0                   | 已标定: 折叠 7559、展开 5757, 两端各留 7° 余量 |
+
+- **控制**: 三轴都是位置控制。右摇杆水平 (通道 1) 控制 yaw, 右摇杆垂直 (通道 2) 控制 aim pitch, 目标变化率均为 120 °/s,
+  松杆后保持目标。yaw 的输出许可还要求 `SWD` 拨在 UP。
+- **折叠与展开**: `SWB` 选择动作, UP 折叠、MIDDLE 保持、DOWN 展开。展开时 aim pitch 沿跨过编码器零点的弧线运动到预设位置;
+  aim pitch 和折叠 pitch 都到位后, aim pitch 交回手动瞄准。
+- **姿态反馈**: yaw 默认使用电机编码器闭环 (`kYawUseExamen=false`)。EXAMEN 的俯仰角可用时, aim pitch 叠加对地俯仰修正;
+  不可用时 (`kRequireExamenAttitude=false`) 退回纯编码器控制。
+- **LQI 增益**: 三轴当前都是手填增益 (`GimbalLqiGainSource::Manual`), 取值和参数含义见 `GimbalConfig.hpp` 中各轴的 LQI
+  配置及其注释。`BootSolve` 模式需要先辨识并填写模型, 当前模型为空, 求解失败时该轴保持禁用。
+- **启动**: 每个轴在收到使能应答之前保持停止, 并周期性重发使能帧; yaw 的重发间隔为 2ms, 两根 pitch 轴为 1s。
+- **快照**: `GetYawControlSnapshot()`、`GetAimPitchControlSnapshot()`、`GetFoldingPitchMotorFeedbackSnapshot()` 提供轴
+  快照, 供 UART7 遥测使用。
+- **诊断模式**: 固定转矩单次测试和可重复的遥控指令序列测试默认关闭, 由 `GimbalConfig.hpp` 中的开关控制。两者互斥,
+  任一开启时底盘模式为 `Disabled`。
+
+## chassis — 底盘
+
+见 [chassis/README.md](chassis/README.md)。底盘板使用 FDCAN1 控制四轮 M3508 和拨弹 M2006, 通过板间链路接收速度指令、
+安全状态、跟随反馈和拨弹触发。命令或安全状态超过 100ms 未刷新即停机。
+
+## shoot — 发射机构
+
+云台板 FDCAN2 上有两个 M3508 摩擦轮: 右轮反馈 `0x202`, 左轮反馈 `0x203` (反向)。`ShootTask` 以 1kHz 运行, 速度环为 PI,
+目标转速 6000 °/s (台架值), 以 6000 °/s² 爬升。两轮转速都在目标值 ±300 °/s 以内并保持 200ms 后, `WheelsReady()` 为真。
+遥控在线、安全许可满足且遥控通道 5 非零时启动摩擦轮, 否则发送零输出。
+
+拨弹电机 (M2006) 在底盘板上, 由底盘板本地闭环, 云台板只经板间话题 `feeder/command` 发送触发。云台板当前只发布 `Stop`
+和 `Single`: 摩擦轮就绪且遥控通道 5 非零时, `SWA` 每次变化触发一次 50ms 的单发脉冲。操作和测试说明见
+[shoot/README.md](shoot/README.md)。
+
+## 约定
+
+- 云台板本地执行器以 `safety::ShouldOutput()` 为总开关; 底盘板以转发的 `chassis::SafetyState` 加 100ms 超时为总闸门,
+  不得绕过。
+- "必须与实车一致"的硬件事实 (CAN ID、转向、行程、PID) 一律集中在各 `*Config.hpp`, 禁止散落在逻辑代码中。
+- 应用层每个模块一个 FreeRTOS 任务, 任务内禁止长时间阻塞; 共享数据的读写遵循各模块头注释声明的线程模型。
+
+## 历史记录: GM6020 时期的云台调试说明 (已过时)
+
+> 以下内容保留作历史参考, 描述的是云台使用 GM6020、以电流为输出、遥控为 DR16 的早期版本。其中提到的
+> `kEncoderCalibrationOnly`、`kPitchLqiConfig`、`RemoteCommandTest.hpp` 等符号已经不存在, 电流单位和保护区的说明也不再
+> 适用。当前实现见上面的"gimbal — 云台控制"一节。
+
+### gimbal — 云台控制 (已实现)
+
+#### 数据流
 
 ```
 DT7 遥控器 ──2.4G──> DR16 ──DBUS──> UART5 中断 (rc 模块解析)
@@ -64,7 +120,7 @@ DT7 遥控器 ──2.4G──> DR16 ──DBUS──> UART5 中断 (rc 模块�
    └─ LQI 电流计算 ──> DJI_Motor_Control(): 打包 0x1FE ──> FDCAN1 ──> 双轴GM6020
 ```
 
-### 可重复 yaw 遥控指令测试（默认关闭）
+#### 可重复 yaw 遥控指令测试（默认关闭）
 
 `GimbalConfig.hpp` 的 `kYawRemoteCommandTestEnabled=true` 启用测试；
 `kYawRemoteCommandTestConfig` 配置半杆幅值和各段毫秒时长。
@@ -84,7 +140,7 @@ DT7 遥控器 ──2.4G──> DR16 ──DBUS──> UART5 中断 (rc 模块�
 每轮尽量从同一实际角度、静止状态开始，并保持相同负载、电源和测试配置，
 仅改变一个控制参数，再比较超调、稳定时间与峰值电流。该序列不是机构仿真。
 
-### 控制模式
+#### 控制模式
 
 由`GimbalConfig.hpp`决定：两轴均使用 LQI 位置控制（`kYawPositionMode=true`），当前均为 Manual。`kYawLqiConfig` 和
 `kPitchLqiConfig`
@@ -97,7 +153,7 @@ DT7 遥控器 ──2.4G──> DR16 ──DBUS──> UART5 中断 (rc 模块�
 - **备用速度测试（默认关闭）**: `kYawPositionMode=false` 时才使用速度目标及 `kYawSpeedTestMaxDps`。实际输出限幅以
   `kYawLqiConfig` 为准，切换测试前须单独检查参数。
 
-### LQI 参数预留
+#### LQI 参数预留
 
 当前 yaw 目标速度前馈：`kYawTargetSpeedFeedforwardAperDps=0.002` A/ (°/s)，本轮仅从0.0015提高此前馈。
 仅正常位置模式使用。总电流为 `clip(位置项 + 速度反馈项 + 0.002*目标速度, -3, 3)`；
@@ -145,7 +201,7 @@ if (LQI_Solve(kPitchLqiModel, config, result) == LQI_Solve_Status::Success)
 保护区内只接受向内摇杆，临时使用已求出 K 的速度反馈项，清空积分和位置目标；松杆/向外时零输出，回到安全区后重新同步当前位置。UART7
 六通道为 yaw 目标速度、实际连续角度、实际速度、指令电流、反馈年龄、反馈转矩电流；禁用时目标速度和指令电流显示零。
 
-### 安全行为 (每个周期判定)
+#### 安全行为 (每个周期判定)
 
 | 条件                                                  | 行为                                                                             |
 |-------------------------------------------------------|----------------------------------------------------------------------------------|
@@ -160,7 +216,7 @@ if (LQI_Solve(kPitchLqiModel, config, result) == LQI_Solve_Status::Success)
 重新使能的语义: 所有目标状态被清空, 位置目标从 **当前实测角度**重新开始, 不会追逐失联前的旧目标; PID 历史被
 `DJI_Motor_Enable()` 清零。
 
-### 位置标定状态与后续流程
+#### 位置标定状态与后续流程
 
 pitch零位893、当前代码配置上顶点120、下顶点1490；位置目标限制在两端各内收10°的行程内。当前位置进入保护区后只允许手动向内退回，无法保证惯性制动距离。编码器计数增大对应向下。yaw零位3741，经用户确认无限位且线束允许连续旋转，已设continuous=true并启用。
 `static_assert`检查非连续轴标定。机构变化时须重新核对：
@@ -170,7 +226,7 @@ pitch零位893、当前代码配置上顶点120、下顶点1490；位置目标�
 3. yaw 若确认可以连续旋转 (滑环), 可改用 `continuous = true` 而不做行程限位; pitch 有机械限位, **禁止**使用 continuous;
 4. 方向不对时核对 `kYawMotorReverse` / `kPitchMotorReverse`，模型 A/B 与反馈、电流须使用方向处理后的同一逻辑坐标。
 
-### 实车整定参数 (均在 GimbalConfig.hpp)
+#### 实车整定参数 (均在 GimbalConfig.hpp)
 
 | 参数           | yaw                 | pitch                 | 说明                                      |
 |----------------|---------------------|-----------------------|-------------------------------------------|
@@ -184,18 +240,10 @@ pitch零位893、当前代码配置上顶点120、下顶点1490；位置目标�
 启动求解在调度器启动前使用 MSP；Debug 栈用量报告显示求解调用链超过原 1KB 预留，因此链接脚本与 CubeMX 的主栈配置同步增加至
 4KB。GimbalTask 的 2KB 任务栈不承担 Riccati 求解。
 
-## chassis — 底盘 (已实现)
 
-见 [chassis/README.md](chassis/README.md)。底盘板使用 FDCAN1 控制四轮 M3508；通过 `chassis/command` 接收速度/模式，通过 `chassis/safety` 接收云台板安全状态。命令或安全状态超过 100ms 未刷新即停机；`FollowGimbal` 尚未实现。硬件方向、轮速与 PI 仍需实车核对。
+## 历史记录: 发射机构与拨盘的早期说明
 
-## shoot — 发射机构
+> 以下为早期说明。拨弹机构后来迁移到了底盘板, 裁判系统仍未接入。
 
-操作、硬件默认值及堵转处理见 [shoot/README.md](shoot/README.md)。已实现摩擦轮、单发、连发及有限堵转反转，裁判热量管理尚未接入。
-
-注意：拨弹 Trigger 通过 `feeder/command` 发送到底盘板；底盘板使用拨弹反馈 `0x205`/控制帧 `0x1FF`，避免与四个底盘轮 `0x201..0x204` 冲突。
-
-## 约定
-
-- 云台板本地执行器仍以 `safety::ShouldOutput()` 为总开关；底盘板以转发的 `chassis::SafetyState` + 100ms 超时为总闸门，不得绕过;
-- "必须与实车一致"的硬件事实 (CAN ID、转向、行程、PID) 一律集中在各 `*Config.hpp`, 禁止散落在逻辑代码中;
-- 应用层每个模块一个 FreeRTOS 任务, 任务内禁止长时间阻塞, 共享数据的读写遵循各模块头注释声明的线程模型。
+发射机构已实现摩擦轮、单发、连发及有限堵转反转, 裁判热量管理尚未接入。拨弹电机使用反馈 `0x205`、控制帧 `0x1FF`, 与四个
+底盘轮 `0x201`..`0x204` 不冲突。

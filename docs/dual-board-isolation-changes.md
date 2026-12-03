@@ -3,6 +3,10 @@
 > 工程：RoboMaster 步兵 H723（`infantry`）
 > 分支：`全向`　核对日期：2026-11-01
 > 本文记录**实际落地**的改动与当前偏差；早期“按文件逐步修改”的草案已被本记录取代。架构说明见 [dual-board-isolation.md](dual-board-isolation.md)。
+>
+> **阅读提示（2026-12-03）**：本文是 2026-11 期间的实现记录，保留作历史参考。其中 RC 掉线时间、云台 CAN 分配、
+> 折叠 pitch 参数、"FollowGimbal 未实现"等内容已被后续改动取代，当前状态以 [dual-board-isolation.md](dual-board-isolation.md) 为准。
+> 提交哈希为改写提交说明之前的旧值，仅用于对照 `git log` 的提交内容。
 
 ## 1. 提交索引
 

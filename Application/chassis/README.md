@@ -1,33 +1,63 @@
 # 底盘控制（已实现）
 
-底盘模块只在底盘板装配（`INFANTRY_BOARD_GIMBAL=0`），使用 FDCAN1 Classic 控制四台 M3508 和一台 M2006 拨弹电机。
+底盘模块只在底盘板装配（`INFANTRY_BOARD_GIMBAL=0`），使用 FDCAN1（经典 CAN）控制四台 M3508 和一台 M2006 拨弹电机。
+当前板间链路在编译期关闭（`ENABLE_INTERBOARD=false`），底盘板收不到命令，轮子保持停止。板间协议见
+[docs/dual-board-isolation.md](../../docs/dual-board-isolation.md)。
 
-## 当前配置
+## 当前配置（`ChassisConfig.h`）
 
-- 反馈 ID：FL `0x201`、FR `0x202`、BL `0x203`、BR `0x204`，全部 `reverse=true`，减速比 17；
-- 拨弹反馈 ID：`0x205`（ID5），控制帧为 `0x1FF` 的第一个槽位；拨弹闭环和堵转反转在底盘板本地执行；
-- 输出轴最大轮速 50 °/s；平移上限 5 m/s，yaw 上限 90 °/s；
-- 平移加速度 3 m/s²，yaw 加速度 45 °/s²；
-- Spin：偏置 6 °/s、幅值 3 °/s、频率 0.2Hz；
-- 参数集中在 `ChassisConfig.h`，`kChassisHardwareConfirmed=true` 才会注册电机。
+- 四轮 M3508：FL `0x201`、FR `0x202`、BL `0x203`、BR `0x204`，全部反向，减速比 17。轮半径 0.072 m，四个轮心位于车体
+  前后、左右各 0.236 m 处，驱动方向与车体纵轴成 ±45°。
+- 输出轴最大轮速 50 °/s；平移指令上限 25 m/s，偏航角速度上限 90 °/s；平移加速度 3 m/s²，偏航角加速度 45 °/s²。
+- 轮速环 PI：`kp = 0.04`、`ki = 0.05`，输出限幅 ±4000。
+- 自旋：偏置 6 °/s、幅值 3 °/s、频率 0.2 Hz。
+- 跟随：死区 1°，角度增益 1.5/s，角速度修正增益 0.2，限速 8 °/s，加速度 15 °/s²。
+- 拨弹 M2006：反馈 ID `0x205`，控制帧 `0x1FF` 的第一个槽位；速度环 `kp = 20`、`ki = 5`，角度环 `kp = 0.2`、`ki = 0.5`。
 
 ## 指令与安全
 
-底盘板**不读 DR16、不运行本地安全任务**，由云台板经板间链路发布：
+底盘板**不读遥控，也不运行本地安全任务**，由云台板经板间链路发布：
 
-- topic 1 `chassis/command`（10 字节）：vx/vy（mm/s）、yaw（0.1 °/s）、mode、reserved、sequence；
-- topic 2 `chassis/safety`（4 字节）：OutputEnabled/RcOnline/EStopped/BothDown/RunRequested。
-- topic 4 `feeder/command`（1 字节）：`Stop`、`Single` 或 `Continuous`；底盘不回传拨弹状态。
+- 话题 1 `chassis/command`（10 字节）：`vx`、`vy`（mm/s）、`yaw`（0.1 °/s）、模式、保留字节、序号；
+- 话题 2 `chassis/safety`（4 字节）：输出许可、遥控在线、急停、`SWD` 在 DOWN、运行请求五个标志位；
+- 话题 3 `gimbal/yaw_follow`（12 字节）：云台相对偏角和枪口航向角速度，供跟随模式使用；
+- 话题 4 `feeder/command`（1 字节）：`Stop`、`Single` 或 `Continuous`。底盘不回传拨弹状态。
 
-`chassis::Init()` 在调度器启动前注册三个 RX 主题（command/safety/feeder）；`Task()` 每周期检查 100ms 新鲜度。
-安全许可要求 `OutputEnabled|RcOnline|RunRequested` 全部置位，且 `EStopped|BothDown` 全部清零。
-任一条件失败、模式未实现、CAN 入队失败或四轮反馈未就绪都会 `StopWheels()`。
+`chassis::Init()` 在调度器启动前注册上述四个接收话题（仅当 `ENABLE_INTERBOARD` 为 true），任一注册失败时返回 false。
+`Task()` 以 1 kHz 运行，每周期检查：
 
-模式：`Disabled` 停机；`NoFollow`/`Direct` 直通命令速度；`Spin` 使用正弦自旋；`FollowGimbal` 尚未实现。
+- 命令、安全状态、拨弹触发以及轮子和拨弹电机反馈的超时均为 100 ms；
+- 跟随反馈要求三个标志位全部有效且总年龄小于 30 ms，本板 IMU 数据小于 20 ms；
+- 安全许可要求 `OutputEnabled`、`RcOnline`、`RunRequested` 全部置位，`EStopped`、`SwitchDown` 全部清零。拨弹的许可
+  不要求 `RunRequested`。
+
+任一条件不满足、模式切换、控制帧入队失败或四轮反馈未就绪，都会执行 `StopWheels()`。
+
+## 模式
+
+| 模式                  | 行为                                                                                     |
+|-----------------------|------------------------------------------------------------------------------------------|
+| `Disabled`            | 停机                                                                                     |
+| `NoFollow` / `Direct` | 直接使用命令中的 `vx`、`vy`、`yaw`，坐标系为车体                                         |
+| `Spin`                | 平移使用命令，偏航角速度为 `6 + 3·sin(2π·0.2·t)` °/s                                    |
+| `FollowGimbal`        | 把枪口坐标下的平移变换到车体坐标，按云台相对偏角、枪口航向角速度和本板 IMU 角速度计算跟随角速度 |
+
+`FollowGimbal` 需要本板 IMU 数据。当前 `ENABLE_IMU=false`，底盘板没有板载 IMU 任务，该模式下会停轮。
+
+## 拨弹
+
+`feeder::Controller` 在底盘板本地闭环：
+
+- `Single`：由角度环控制拨盘转子转动 1000.8°；
+- `Continuous`：由速度环维持 6950 °/s；
+- 堵转反转：运动中转速低于 2000 °/s 且反馈电流原始值绝对值不低于 5000，并持续 100 ms 时，以 5560 °/s 反转 100 ms，
+  然后回到之前的状态。
+
+云台板当前只发布 `Stop` 和 `Single`，`Continuous` 没有遥控触发方式。
 
 ## UART7
 
-`GetTelemetrySnapshot()` 输出 FL/FR/BL/BR ×（目标轮速、实际轮速、反馈电流），共 12 列；未初始化时为 0。
+`GetTelemetrySnapshot()` 输出 FL、FR、BL、BR 四轮的目标转速、实际转速、反馈电流，共 12 列；未初始化时为 0。
 
 ## 构建
 
@@ -38,6 +68,6 @@ cmake --build build/Debug-Chassis --parallel
 
 ## 已知限制
 
-- 底盘硬件参数尚未实车核对，首次上板先检查四轮方向、轮速与电流限幅；
-- 命令/安全状态完全依赖板间链路，链路或云台任务中断时底盘在 100ms 内停机；
-- `FollowGimbal` 需要云台 yaw 反馈/目标，当前收到该模式会停机。
+- 底盘参数尚未实车核对。首次上板先检查四轮方向、轮速和电流限幅；当前输出轴轮速上限只有 50 °/s。
+- 命令和安全状态完全依赖板间链路，链路或云台任务中断时，底盘在 100 ms 内停机。
+- 板间链路当前关闭，并且云台板与底盘板上链路所在控制器的帧格式不一致，联调前需要先统一。
