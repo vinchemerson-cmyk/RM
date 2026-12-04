@@ -59,11 +59,16 @@ namespace
     uint32_t     lastChassisPublishTick  = 0U;
 
     // SWA 单发边沿检测状态；只在 PublishChassisState 内更新。
-    rc::CH_SW_Status_c previousSwaState    = rc::CH_SW_Status_c::MIDDLE;
+    auto previousSwaState    = rc::CH_SW_Status_c::UP;//初始化时SWa为UP
     bool               swaStateInitialized = false;
     bool               feederPulseActive   = false;
     uint32_t           feederPulseStartTick = 0U;
     constexpr uint32_t kFeederSinglePulseMs = 50U;
+
+    //fixme: VRB检测零位状态
+    bool feederContinueActive = false;//连发许可
+
+
 
     /** @brief 与底盘原有摇杆映射一致的连续死区。 */
     float CommandDeadband(float stick)
@@ -986,20 +991,24 @@ namespace
         const bool     outputEnabled = normalMode && outputAllowed;
         const bool     runRequested  = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
         const auto     mode          = robot::SelectChassisMode(remote, outputEnabled);
-        float          vx            = 0.0F, vy = 0.0F;
+        float          vx            = 0.0F,
+                       vy            = 0.0F;
         if (runRequested)
         {
             const bool follow         = mode == chassis::Mode::FollowGimbal;
-            const auto forwardChannel = follow ? kChassisFollowForwardChannel : kChassisForwardChannel;
+            const auto forwardChannel = follow ? kChassisFollowForwardChannel : kChassisForwardChannel;//枪口系:车体系
             const auto leftChannel    = follow ? kChassisFollowLeftChannel : kChassisLeftChannel;
-            vx                        = CommandDeadband(rc::Normalize(remote.channels[forwardChannel])) *
-                                        kChassisForwardSign * kChassisMotionLimits.max_translation_mps;
+
+            //打包
+            vx = CommandDeadband(rc::Normalize(remote.channels[forwardChannel])) *
+                kChassisForwardSign * kChassisMotionLimits.max_translation_mps;
             vy = CommandDeadband(rc::Normalize(remote.channels[leftChannel])) *
-                 kChassisLeftSign * kChassisMotionLimits.max_translation_mps;
+                kChassisLeftSign * kChassisMotionLimits.max_translation_mps;
         }
         if (chassisCommandPublisher != nullptr)
         {
             chassis::Command command{};
+            //TODO:可以用Q10编码
             command.com_vx_mmps  = QuantizeCommand(vx, 1000.0F);
             command.com_vy_mmps  = QuantizeCommand(vy, 1000.0F);
             command.mode         = static_cast<uint8_t>(mode);
@@ -1025,8 +1034,17 @@ namespace
         if (feederCommandPublisher != nullptr)
         {
             // CH5 偏离中位作为射击系统总激活；摩擦轮起转和拨弹许可共用该条件。
-            const bool rollerActive  = rc::Normalize(remote.channels[4]) != 0.0F;
+            const bool rollerActive  = rc::Normalize(remote.channels[4]) != 0.0F;//使能拨弹盘摩擦轮许可
             const bool feederAllowed = outputAllowed && rollerActive && shoot::WheelsReady();
+
+            // VRB 偏移零位将触发连发模式,
+            const bool VRB_isZero = rc::Normalize(remote.channels[5]) == 0.0F;
+            if (!feederAllowed)
+                feederContinueActive = false;
+            else if (!VRB_isZero)
+            {
+                feederContinueActive = true;
+            }
 
             // SWA 任意档位变化触发一次单发；50ms 脉冲可容忍一帧板间消息丢失。
             const auto swa        = remote.CH7_SWA_e;
@@ -1046,10 +1064,20 @@ namespace
                 feederPulseActive = false;
 
             feeder::Command feederCommand;
-            feederCommand.trigger = feederAllowed && feederPulseActive
-                                        ? feeder::Trigger::Single
-                                        : feeder::Trigger::Stop;
-            (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);
+            if (feederAllowed && feederPulseActive)
+            {
+                feederCommand.trigger = feeder::Trigger::Single;
+            }
+            else if (feederAllowed && feederContinueActive)
+            {
+                feederCommand.trigger = feeder::Trigger::Continuous;
+            }
+            else feederCommand.trigger = feeder::Trigger::Stop;
+
+            // feederCommand.trigger = feederAllowed && feederPulseActive
+            //                             ? feeder::Trigger::Single
+            //                             : feeder::Trigger::Stop;
+            (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);//发送开火命令
         }
         if (yawFollowPublisher != nullptr)
         {
@@ -1085,8 +1113,8 @@ namespace
     /** @brief 上电先用模式帧请求反馈，软件输出状态保持 MOTOR_STOP。 */
     struct StartupFeedback
     {
-        DMMotorInstance* motor;
-        const char* name;
+        DMMotorInstance* motor{};
+        const char* name{};
         uint32_t feedbackBeforeEnable{};
         std::optional<uint32_t> lastAttempt;
         bool enableQueued{};
@@ -1139,9 +1167,11 @@ namespace
         DMMotorClearError(foldingpitchMotor);
         DMMotorClearError(yawMotor);
         osDelay(2U);
-        StartupFeedback yawStartup{kEnableYaw ? yawMotor : nullptr, "yaw"};
-        StartupFeedback aimStartup{aimpitchMotor, "aimpitch"};
-        StartupFeedback foldingStartup{foldingpitchMotor, "foldingpitch"};
+
+        //TODO:StartupFeedback和DMMotorEnableForFeedback和DMMotorEnable冗余
+        StartupFeedback yawStartup{.motor = kEnableYaw ? yawMotor : nullptr, .name = "yaw"};
+        StartupFeedback aimStartup{.motor = kEnableAimPitch ? aimpitchMotor : nullptr, .name = "aimpitch"};
+        StartupFeedback foldingStartup{.motor = kEnableFoldingPitch ? foldingpitchMotor : nullptr, .name = "foldingpitch"};
         const uint32_t periodTicks = std::max<uint32_t>(
             1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));
         uint32_t lastTick = osKernelGetTickCount();

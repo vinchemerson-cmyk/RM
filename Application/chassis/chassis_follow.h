@@ -57,6 +57,16 @@ namespace chassis
         public:
             void Reset() { output_ = 0.0F; }
 
+            /**
+             *
+             * @param config 跟随时的一些增益信息
+             * @param relativeYawDeg 相对偏航角
+             * @param gimbalYawRateDps 云台yaw旋转速度
+             * @param chassisYawRateDps 底盘yaw旋转速度
+             * @param dtS 控制周期
+             * @param output 输出
+             * @return
+             */
             bool Update(const FollowConfig& config, float            relativeYawDeg, float gimbalYawRateDps,
                         float               chassisYawRateDps, float dtS, float&           output)
             {

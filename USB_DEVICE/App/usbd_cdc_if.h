@@ -65,7 +65,8 @@
   */
 
 /* USER CODE BEGIN EXPORTED_TYPES */
-
+/** @brief USB CDC 接收回调，Buf 为本次收到的数据，Len 为字节数。 */
+typedef void (*CDC_RxCallback)(uint8_t* Buf, uint32_t Len);
 /* USER CODE END EXPORTED_TYPES */
 
 /**
@@ -109,7 +110,8 @@ extern USBD_CDC_ItfTypeDef USBD_Interface_fops_HS;
 uint8_t CDC_Transmit_HS(uint8_t* Buf, uint16_t Len);
 
 /* USER CODE BEGIN EXPORTED_FUNCTIONS */
-
+/** @brief 注册 USB CDC 接收回调；传 NULL 取消注册。 */
+void CDC_SetRxCallback(CDC_RxCallback callback);
 /* USER CODE END EXPORTED_FUNCTIONS */
 
 /**

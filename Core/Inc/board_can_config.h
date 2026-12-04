@@ -1,4 +1,8 @@
-/** @file board_can_config.h @brief C/C++共用的上下板CAN配置；修改映射不自动启用执行器。 */
+/**
+ * @file board_can_config.h
+ * @brief C/C++共用的上下板CAN配置；修改映射不自动启用执行器。
+ *
+ */
 #pragma once
 #include <stdint.h>
 
@@ -35,9 +39,11 @@ typedef struct
  */
 #if INFANTRY_BOARD_GIMBAL
 static const BoardCanConfig kBoardCanConfig[3] = {
-    {BOARD_CAN_CLASSIC, 8, 1,20,59,20, 1,2,13,2}, // CAN1: yaw DM MIT，默认 1 Mbit/s。
-    {BOARD_CAN_CLASSIC, 4, 1,20,59,20, 1,2,13,2},
-    {BOARD_CAN_CLASSIC, 4, 1,20,59,20, 1,2,13,2}, // CAN3: DM MIT，默认 1 Mbit/s。
+	// CAN1: yaw DM MIT 与板间链路；仲裁段 1 Mbit/s，数据段 5 Mbit/s。
+    {.mode = BOARD_CAN_FD_BRS,  .standard_filters = 8, .nominal_prescaler = 1,.nominal_sjw = 20,.nominal_seg1 = 59,.nominal_seg2 = 20, .data_prescaler = 1,.data_sjw = 2,.data_seg1 = 13,.data_seg2 = 2},
+    {.mode = BOARD_CAN_CLASSIC, .standard_filters = 4, .nominal_prescaler = 1,.nominal_sjw = 20,.nominal_seg1 = 59,.nominal_seg2 = 20, .data_prescaler = 1,.data_sjw = 2,.data_seg1 = 13,.data_seg2 = 2},
+	// CAN3: DM MIT，默认 1 Mbit/s。
+    {.mode = BOARD_CAN_CLASSIC, .standard_filters = 4, .nominal_prescaler = 1,.nominal_sjw = 20,.nominal_seg1 = 59,.nominal_seg2 = 20, .data_prescaler = 1,.data_sjw = 2,.data_seg1 = 13,.data_seg2 = 2},
 };
 #ifndef INFANTRY_INTERBOARD_FDCAN
 #define INFANTRY_INTERBOARD_FDCAN 1
@@ -45,7 +51,7 @@ static const BoardCanConfig kBoardCanConfig[3] = {
 #else
 static const BoardCanConfig kBoardCanConfig[3] = {
     {BOARD_CAN_CLASSIC, 8, 1,20,59,20, 1,2,13,2},
-    {BOARD_CAN_FD, 4, 1,20,59,20, 1,2,13,2},
+    {BOARD_CAN_FD_BRS,  4, 1,20,59,20, 1,2,13,2}, // CAN2: 板间链路；仲裁段 1 Mbit/s，数据段 5 Mbit/s。
     {BOARD_CAN_CLASSIC,  4, 1,20,59,20, 1,2,13,2},
 };
 #ifndef INFANTRY_INTERBOARD_FDCAN

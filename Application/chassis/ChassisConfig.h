@@ -147,11 +147,11 @@ static_assert(kSpinBiasDps + kSpinAmplitudeDps <= kChassisMotionLimits.max_yaw_d
               "Spin yaw exceeds chassis max yaw");
 
 // 下标与 rc::RC_Data_s.channels 的轴顺序一致，手动偏航通道暂未配置。
-inline constexpr unsigned kChassisForwardChannel = 3U;
+inline constexpr unsigned kChassisForwardChannel = 3U;//车体系
 inline constexpr unsigned kChassisLeftChannel    = 2U;
 static_assert(kChassisForwardChannel < rc::CHANNEL_COUNT && kChassisLeftChannel < rc::CHANNEL_COUNT);
 
-// 跟随时右摇杆瞄准，左摇杆平移；平移方向相对枪口，在底盘板转换坐标。
+// 跟随时右摇杆瞄准，左摇杆平移；坐标系采用枪口系，在底盘板转换坐标。
 inline constexpr unsigned              kChassisFollowForwardChannel = 3U;
 inline constexpr unsigned              kChassisFollowLeftChannel    = 2U;
 inline constexpr chassis::FollowConfig kChassisFollowConfig{};

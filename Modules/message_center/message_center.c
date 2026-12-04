@@ -127,6 +127,13 @@ uint8_t PubPushMessage(Publisher_t* pub, void* data_ptr)
 	return PubPushMessageAt(pub, data_ptr, osKernelGetTickCount());
 }
 
+/**
+ * @brief 发布带有时间戳的消息
+ * @param pub
+ * @param data_ptr
+ * @param tick
+ * @return
+ */
 uint8_t PubPushMessageAt(Publisher_t* pub, void* data_ptr, uint32_t tick)
 {
 	Subscriber_t* iter = pub->first_subs; // 局部变量避免不同任务发布时互相覆盖遍历位置

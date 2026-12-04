@@ -103,7 +103,7 @@ namespace
     {
 	    QueueRx(fdInstance, true);
     }
-// 限制板间突发，并保留FIFO余量给电机；不代表具备硬实时带宽或比赛功率保证。
+    // 限制板间突发，并保留FIFO余量给电机；不代表具备硬实时带宽或比赛功率保证。
     bool CanSend()
     {
         //读取寄存器获得剩余fifo空位,与kMotorReservedSlots比较,返回布尔值
@@ -343,6 +343,14 @@ bool Start()
     return true;
 }
 
+/**
+ *
+ * @param id 命令ID，放在 FD/经典帧的第一个字节，接收端用它快速匹配是哪条主题，不传输字符串。
+ * @param name 话题名称，给 PubRegister() / SubRegister() 用，应用代码靠这个名字找到同一个消息中心话题。
+ * @param length
+ * @param maxAgeMs
+ * @return
+ */
 bool RegisterTxTopic(uint8_t id, char* name, uint8_t length, uint32_t maxAgeMs)
 { return RegisterTopic(txTopics, txCount, id, name, length, true, maxAgeMs); }
 bool RegisterRxTopic(uint8_t id, char* name, uint8_t length, uint32_t maxAgeMs)

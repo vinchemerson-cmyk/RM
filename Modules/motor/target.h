@@ -127,7 +127,7 @@ inline uint16_t MotorRawAngleFromRadians(float position_rad)
  * @return [-4095, 4096] 范围内的计数差。
  * @note 两次有效反馈之间转动必须小于半圈，否则无法判定真实转数。
  */
-inline constexpr int16_t MotorEncoderDelta(uint16_t previous, uint16_t current)
+ constexpr int16_t MotorEncoderDelta(uint16_t previous, uint16_t current)
 {
 	int32_t delta = static_cast<int32_t>(current & 0x1FFFU) -
 					static_cast<int32_t>(previous & 0x1FFFU);

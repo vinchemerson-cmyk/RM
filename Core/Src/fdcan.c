@@ -68,6 +68,19 @@ static void ApplyBoardCanConfiguration(FDCAN_HandleTypeDef* handle, unsigned ind
 
 
 
+/* 数据段切换速率 (BRS) 时，发送端改在二次采样点采样自己的回环信号。偏移取数据段的采样点，
+   即 DataPrescaler × (1 + DataTimeSeg1)。CubeMX 不生成这项配置，重新生成后需保留。 */
+static void EnableTxDelayCompensation(FDCAN_HandleTypeDef* handle)
+{
+    if (handle->Init.FrameFormat != FDCAN_FRAME_FD_BRS)
+        return;
+    const uint32_t offset = handle->Init.DataPrescaler * (handle->Init.DataTimeSeg1 + 1U);
+    if (offset > 0x7FU ||
+        HAL_FDCAN_ConfigTxDelayCompensation(handle, offset, 0U) != HAL_OK ||
+        HAL_FDCAN_EnableTxDelayCompensation(handle) != HAL_OK)
+        Error_Handler();
+}
+
 /* USER CODE END 0 */
 
 FDCAN_HandleTypeDef hfdcan1;
@@ -121,7 +134,7 @@ void MX_FDCAN1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN FDCAN1_Init 2 */
-
+  EnableTxDelayCompensation(&hfdcan1);
   /* USER CODE END FDCAN1_Init 2 */
 
 }
@@ -172,7 +185,7 @@ void MX_FDCAN2_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN FDCAN2_Init 2 */
-
+  EnableTxDelayCompensation(&hfdcan2);
   /* USER CODE END FDCAN2_Init 2 */
 
 }
@@ -223,7 +236,7 @@ void MX_FDCAN3_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN FDCAN3_Init 2 */
-
+  EnableTxDelayCompensation(&hfdcan3);
   /* USER CODE END FDCAN3_Init 2 */
 
 }

@@ -16,6 +16,7 @@ namespace
     // 应用栈按各任务 osThreadAttr_t 的字节数计；另留 8KB 给 TCB、内核任务和驱动对象。
     constexpr size_t kApplicationStackBytes = 4096U +
                                               (InfantryInitialization::ENABLE_USB_SERIAL ? 2048U : 0U) +
+                                              (InfantryInitialization::ENABLE_VISION_COMM ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_IMU ? 3072U : 0U) +
                                               (InfantryInitialization::ENABLE_GIMBAL ? 1536U : 0U) +
                                               (InfantryInitialization::ENABLE_SAFETY ? 1024U : 0U) +
@@ -32,6 +33,7 @@ namespace
 #include "communication/interboard.h"
 #include "communication/encoder_serial_task.h"
 #include "communication/usb_serial_task.h"
+#include "communication/vision_task.h"
 #include "gimbal/gimbal.h"
 #include "imu/ExamenPitch.h"
 #include "imu/ImuTask.h"
@@ -90,6 +92,12 @@ void InfantryInit()
     {
         imu::examen::CreateTask();
         gimbal::Init();
+    }
+
+    // 视觉上位机 USB CDC 协议；放在云台初始化之后，上行可直接读取云台快照。
+    if constexpr (InfantryInitialization::ENABLE_VISION_COMM)
+    {
+        vision::Init();
     }
 
     if constexpr (InfantryInitialization::ENABLE_CHASSIS)

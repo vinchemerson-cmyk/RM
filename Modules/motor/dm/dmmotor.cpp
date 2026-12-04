@@ -14,10 +14,22 @@ namespace
 
 	HAL_StatusTypeDef Send(DMMotorInstance& motor, const classicCan::Input& input)
 	{
-		if (motor.motor_can_instance == nullptr)
+		if (motor.motor_can_instance == nullptr && motor.motor_fdcan_instance == nullptr)
 			return HAL_ERROR;
 		++motor.tx_enqueue_attempts;
-		const auto status = motor.motor_can_instance->Transmit(input);
+		HAL_StatusTypeDef status = HAL_ERROR;
+		if (motor.motor_fdcan_instance != nullptr)
+		{
+			// FD 控制器上的帧载荷仍是 8 字节，由 BSP 标记为 FD 帧，并按控制器配置决定是否切换数据段速率。
+			Fdcan::Input fd_input{};
+			fd_input.tx_len = input.tx_len;
+			std::copy(input.tx_buffer.begin(), input.tx_buffer.end(), fd_input.tx_buffer.begin());
+			status = motor.motor_fdcan_instance->Transmit(fd_input);
+		}
+		else
+		{
+			status = motor.motor_can_instance->Transmit(input);
+		}
 		if (status != HAL_OK) ++motor.tx_enqueue_failures;
 		return status;
 	}
@@ -81,20 +93,20 @@ namespace
 	}
 
     /**
-     * @brief 触发can接收中断后,解码反馈数据
-     * @param attribute 中断触发的回调函数
+     * @brief 把 CAN 实例收到的反馈解码到电机测量值；经典与 FD 实例的输出结构相同。
+     * @param motor 反馈所属的电机
+     * @param instance 收到这一帧的 CAN 实例
+     * @param master_id 该实例登记的命令 ID，用来核对反馈帧中的电机 ID
      */
-    void DecodeFeedback(classicCanType* attribute)
+    template <class Instance>
+    void StoreFeedback(DMMotorInstance& motor, Instance& instance, uint32_t master_id)
 	{
 		// BSP 检查 ID 和帧格式，MIT 解码器检查反馈长度。
-		if (attribute == nullptr || attribute->module_handle == nullptr) return;
-		auto& motor = *static_cast<DMMotorInstance*>(attribute->module_handle);
-		if (motor.motor_can_instance == nullptr) return;
 
-		const auto&          [rx_len, rx_buffer] = motor.motor_can_instance->output;
+		const auto&          [rx_len, rx_buffer] = instance.output;
 		dmProtocol::Feedback raw{};
 		if (!dmProtocol::Unpack(rx_buffer.data(), rx_len, motor.protocol_limits, raw) ||
-			raw.motor_id != attribute->master_id)//解析反馈帧,原始数据暂时存到Feedback.raw里
+			raw.motor_id != master_id)//解析反馈帧,原始数据暂时存到Feedback.raw里
 			return;
 
 		const auto sign       = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE ? -1.0F : 1.0F;//反转标志
@@ -129,14 +141,42 @@ namespace
 		
 		++motor.feedback_sequence;
 		motor.cycles_since_feedback             = 0;
-		motor.motor_can_instance->feedback_tick = feedback.last_update_tick;
+		instance.feedback_tick = feedback.last_update_tick;
 	}
+
+    /** 经典模式控制器的接收回调。 */
+    void DecodeFeedback(classicCanType* attribute)
+	{
+		if (attribute == nullptr || attribute->module_handle == nullptr) return;
+		auto& motor = *static_cast<DMMotorInstance*>(attribute->module_handle);
+		if (motor.motor_can_instance == nullptr) return;
+		StoreFeedback(motor, *motor.motor_can_instance, attribute->master_id);
+	}
+
+    /**
+     * @brief FD 模式控制器的接收回调。BSP 的 FD 后端只接受 FD 格式的帧，电机以经典帧回复时收不到反馈。
+     */
+    void DecodeFdFeedback(FdcanType* attribute)
+	{
+		if (attribute == nullptr || attribute->module_handle == nullptr) return;
+		auto& motor = *static_cast<DMMotorInstance*>(attribute->module_handle);
+		if (motor.motor_fdcan_instance == nullptr) return;
+		StoreFeedback(motor, *motor.motor_fdcan_instance, attribute->master_id);
+	}
+
+    /** @brief 同一控制器上，反馈 ID 或命令 ID 不得与已注册的电机重复；空指针表示该电机不使用这个后端。 */
+    template <class Instance>
+    bool ConflictsRegistration(const Instance* instance, const MIT_Init_Config_s& config)
+    {
+        return instance != nullptr && instance->dependency.hcan == config.can_init_config.can_handle &&
+               (instance->attribute.can_id == config.can_init_config.can_id ||
+                instance->attribute.master_id == config.can_init_config.master_id);
+    }
 }
 
 DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 {
 	if (config == nullptr || motorcount >= DM_MOTOR_CNT || config->can_init_config.can_handle == nullptr ||
-		config->can_init_config.can_handle->Init.FrameFormat != FDCAN_FRAME_CLASSIC ||
 		config->can_init_config.master_id == 0U || config->can_init_config.master_id > 0xFU ||
 		config->can_init_config.can_id > 0x7FFU || !dmProtocol::Valid(config->protocol_limits) ||
 		config->feedback_timeout_ms == 0U || config->feedback_timeout_ms >= 0x80000000U ||
@@ -151,9 +191,8 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 		(config->motor_reverse_flag != MOTOR_DIRECTION_NORMAL && config->motor_reverse_flag != MOTOR_DIRECTION_REVERSE))
 		return nullptr;
 	for (uint8_t i = 0U; i < motorcount; ++i)
-		if (motors[i].motor_can_instance->dependency.hcan == config->can_init_config.can_handle &&
-			(motors[i].motor_can_instance->attribute.can_id == config->can_init_config.can_id ||
-			 motors[i].motor_can_instance->attribute.master_id == config->can_init_config.master_id))
+		if (ConflictsRegistration(motors[i].motor_can_instance, *config) ||
+			ConflictsRegistration(motors[i].motor_fdcan_instance, *config))
 			return nullptr;
 
 	auto& motor                  = motors[motorcount];
@@ -167,8 +206,24 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 	auto can_config              = config->can_init_config;
 	can_config.can_callback_func = DecodeFeedback;
 	can_config.module_handle     = &motor;
-	motor.motor_can_instance     = DmCan::Register(can_config);
-	if (motor.motor_can_instance == nullptr) return nullptr;
+	if (config->can_init_config.can_handle->Init.FrameFormat == FDCAN_FRAME_CLASSIC)
+	{
+		motor.motor_can_instance = DmCan::Register(can_config);
+		if (motor.motor_can_instance == nullptr) return nullptr;
+	}
+	else
+	{
+		// 控制器为 FD 模式：字段与经典配置相同，只是回调类型不同。
+		FdcanConfigType fd_config{};
+		fd_config.can_handle        = config->can_init_config.can_handle;
+		fd_config.master_id         = config->can_init_config.master_id;
+		fd_config.can_id            = config->can_init_config.can_id;
+		fd_config.use_fifo          = config->can_init_config.use_fifo;
+		fd_config.can_callback_func = DecodeFdFeedback;
+		fd_config.module_handle     = &motor;
+		motor.motor_fdcan_instance  = DmFdCan::Register(fd_config);
+		if (motor.motor_fdcan_instance == nullptr) return nullptr;
+	}
 	++motorcount;
 	return &motor;
 }

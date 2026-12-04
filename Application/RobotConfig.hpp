@@ -9,9 +9,9 @@
  *
  * 角色差异集中在本文件; 模块源码不得再按板卡角色复制逻辑。
  *
- * FDCAN 资源分配 (STM32H723 共 3 路 FDCAN, 具体模式见 board_can_config.h):
- *   云台板: FDCAN1 Classic (yaw DM), FDCAN2 Classic (摩擦轮), FDCAN3 Classic (pitch DM)。
- *   底盘板: FDCAN1 Classic (底盘 DJI), FDCAN2 FD (板间), FDCAN3 Classic (空闲)。
+ * FDCAN 资源分配 (STM32H723 共 3 路 FDCAN, 具体模式见 @file board_can_config.h):
+ *   云台板: FDCAN1 FD 带数据段提速 (yaw DM 与板间链路), FDCAN2 Classic (摩擦轮), FDCAN3 Classic (pitch DM)。
+ *   底盘板: FDCAN1 Classic (底盘 DJI), FDCAN2 FD 带数据段提速 (板间), FDCAN3 Classic (功率控制)。//todo:功率控制
  */
 
 //
@@ -43,10 +43,14 @@ namespace InfantryInitialization
 
     // ---------- 两板共有 ----------
     inline constexpr bool ENABLE_USB_SERIAL    = false;  // USB CDC 虚拟串口
+    inline constexpr bool ENABLE_VISION_COMM   = (kBoardRole == BoardRole::Gimbal); // 视觉上位机 USB CDC 协议
     inline constexpr bool ENABLE_IMU           = false;  // BMI088 六轴采样与姿态解算
-    inline constexpr bool ENABLE_INTERBOARD    = false;  // 板间业务
+    inline constexpr bool ENABLE_INTERBOARD    = true;   // 板间业务
     inline constexpr bool ENABLE_ENCODER_UART7 = true;  // 云台 pitch / 底盘四轮遥测
     inline constexpr bool ENABLE_BUZZER        = false; // 两板共享开关
+
+    static_assert(!(ENABLE_USB_SERIAL && ENABLE_VISION_COMM),
+                  "USB CDC attitude telemetry and vision link share the same CDC endpoint");
 
     // ---------- 按角色装配 ----------
     inline constexpr bool ENABLE_RC      = (kBoardRole == BoardRole::Gimbal); // DR16 仅云台板

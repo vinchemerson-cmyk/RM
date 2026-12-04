@@ -5,9 +5,11 @@
 #include "motor/motor_common.h"
 #include "motor/dji/dji.h"
 
-// 达妙电机默认 1 Mbit/s 使用 8 字节 Classic CAN 标准帧。
+// 达妙电机的 MIT 帧固定 8 字节：控制器为经典 CAN 时按经典帧收发，控制器为 FD 模式时按 CAN FD 帧收发。
 using DmCan                            = CAN_<classicCan>;
 using DmCanInstance                    = DmCan::Instance;
+using DmFdCan                          = CAN_<Fdcan>;
+using DmFdCanInstance                  = DmFdCan::Instance;
 inline constexpr uint8_t DM_MOTOR_CNT  = 6U;
 
 
@@ -57,7 +59,7 @@ struct MIT_Controller_s
 
 struct MIT_Init_Config_s
 {
-	// 应用按本板接线传入配置为 Classic CAN 的句柄。
+	// 应用按本板接线传入对应控制器的句柄，经典 CAN 和 FD 模式均可。
 	MIT_Controller_Init_s  controller_param_init_config{}; //mit控制器参数初始化
 	Motor_Reverse_Flag_e   motor_reverse_flag{MOTOR_DIRECTION_NORMAL};
 	classicCanConfigType   can_init_config{}; // master_id是达妙CAN_ID，can_id是达妙Master ID。
@@ -106,7 +108,8 @@ struct DMMotorInstance
 	MIT_Controller_s     MIT_controller{};                           //MIT控制参数
 	Motor_Reverse_Flag_e motor_reverse_flag{MOTOR_DIRECTION_NORMAL}; //电机转动反馈
 	Motor_Working_Type_e stop_flag{MOTOR_STOP};                      //停止标志
-	DmCanInstance*       motor_can_instance{};                       //电机的FDCAN实例
+	DmCanInstance*       motor_can_instance{};                       //电机的经典 CAN 实例
+	DmFdCanInstance*      motor_fdcan_instance{};                   //FD 模式控制器上的实例；同一电机只使用其中一个
 	dmProtocol::Limits   protocol_limits{};                          //DM电机参数限制
 	uint32_t             feedback_timeout_ms{100U};                  //反馈超时
 	int                  cycles_since_feedback{};                    //自从上次收到反馈后已经过去的DMMotorTask()轮数

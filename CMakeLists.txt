@@ -97,6 +97,10 @@ add_executable(${CMAKE_PROJECT_NAME}
         Modules/communication/encoder_serial_task.cpp
         Modules/communication/encoder_serial_task.h
         Modules/communication/encoder_telemetry.h
+        Modules/communication/vision_protocol.c
+        Modules/communication/vision_protocol.h
+        Modules/communication/vision_task.cpp
+        Modules/communication/vision_task.h
         Modules/communication/interboard.cpp
         Modules/communication/interboard.h
         Modules/communication/interboard_wire.h
