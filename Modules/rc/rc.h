@@ -61,6 +61,9 @@ namespace rc
     /** @brief 把一个 SBUS 摇杆原始值映射到 [-1, 1]，并应用中心死区。 */
     float Normalize(std::uint16_t raw);
 
+    /** @brief 开关型通道是否高于低位阈值：低位关闭，中位/高位开启。 */
+    bool AboveLowPosition(std::uint16_t raw);
+
     float RightHorizontal();
     float RightVertical();
     float LeftHorizontal();

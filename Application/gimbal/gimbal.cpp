@@ -1033,8 +1033,8 @@ namespace
         }
         if (feederCommandPublisher != nullptr)
         {
-            // CH5 偏离中位作为射击系统总激活；摩擦轮起转和拨弹许可共用该条件。
-            const bool rollerActive  = rc::Normalize(remote.channels[4]) != 0.0F;//使能拨弹盘摩擦轮许可
+            // CH5 高于低位阈值作为射击系统总激活；摩擦轮起转和拨弹许可共用该条件。
+            const bool rollerActive  = rc::AboveLowPosition(remote.channels[4]);//使能拨弹盘摩擦轮许可
             const bool feederAllowed = outputAllowed && rollerActive && shoot::WheelsReady();
 
             // VRB 偏移零位将触发连发模式,
@@ -1170,7 +1170,9 @@ namespace
 
         //TODO:StartupFeedback和DMMotorEnableForFeedback和DMMotorEnable冗余
         StartupFeedback yawStartup{.motor = kEnableYaw ? yawMotor : nullptr, .name = "yaw"};
+        osDelay(10);
         StartupFeedback aimStartup{.motor = kEnableAimPitch ? aimpitchMotor : nullptr, .name = "aimpitch"};
+        osDelay(10);
         StartupFeedback foldingStartup{.motor = kEnableFoldingPitch ? foldingpitchMotor : nullptr, .name = "foldingpitch"};
         const uint32_t periodTicks = std::max<uint32_t>(
             1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));

@@ -104,6 +104,11 @@ float rc::Normalize(std::uint16_t raw)
     return static_cast<float>(delta) / range;
 }
 
+bool rc::AboveLowPosition(std::uint16_t raw)
+{
+    return raw > config::kSwitchLowThreshold;
+}
+
 float rc::RightHorizontal() { return Normalize(Snapshot().channels[0]); }//-1~+1
 float rc::RightVertical() { return Normalize(Snapshot().channels[1]); }
 float rc::LeftHorizontal() { return Normalize(Snapshot().channels[2]); }

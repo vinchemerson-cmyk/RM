@@ -8,7 +8,7 @@
 #include "motor/dji/dji.h"
 #include "rc/rc.h"
 #include "safety/safety.h"
-
+//todo:摩擦轮积分饱和处理
 namespace
 {
 	osThreadId_t             taskHandle = nullptr;
@@ -64,10 +64,10 @@ namespace
 				if (motors[i] != nullptr)
 					feedback[i] = motors[i]->feedback;
 			taskEXIT_CRITICAL();
-			// CH5 偏离中位作为射击系统总激活，与云台板拨弹许可使用同一条件。
+			// CH5 高于低位阈值才激活摩擦轮；低位关闭。
 			const shoot::ControlInput input{
 				.allowed            = rc::IsOnline() && safety::ShouldOutput(),
-				.wheels_requested   = rc::Normalize(remote.channels[4]) != 0.0F,
+				.wheels_requested   = rc::AboveLowPosition(remote.channels[4]),
 				.left_speed_dps     = feedback[0].speed,
 			    .right_speed_dps    = feedback[1].speed,
 			};
