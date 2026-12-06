@@ -153,7 +153,7 @@ namespace canConfig
 			void (*can_callback_func)(Attribute*){};
 			void*  module_handle{};
 
-			fifo use_fifo{};
+			fifo use_fifo{fifo::CAN_RX_FIFO};
 			uint8_t tx_reserved_slots{};
 		};
 	};
