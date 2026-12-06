@@ -6,10 +6,6 @@
 
 #include "RobotCommand.hpp"
 
-#ifndef FEEDER_HZ
-#define FEEDER_HZ (25.00)
-#endif
-
 namespace feeder
 {
     enum class State : std::uint8_t
@@ -20,18 +16,29 @@ namespace feeder
         Reversing,
     };
 
+    // ---- 单位换算基准 ----
+    // 传动链: 36:1 减速 x 42/17 二级 = 88.94 转子圈/拨盘圈; 拨盘按 8 槽计算。
+    // 上电前须实测校准: 命令拨盘走 N 槽, 用反馈的 total_angle 累计转子角除以 N, 覆盖 kRotorDegPerSlot。
+    // 若实测确认拨盘为 32 槽, 把 kDialSlots 改为 32.0F 即可让单发行程回到原先的 1000.8°。
+    inline constexpr float kDialSlots       = 8.0F;
+    inline constexpr float kRotorPerDialRev = 36.0F * 42.0F / 17.0F;                  // 88.94
+    inline constexpr float kRotorDegPerSlot = 360.0F * kRotorPerDialRev / kDialSlots; // 约 4002.4
+    inline constexpr float kRpmToDegPerSec  = 6.0F;                                   // 1 RPM = 6 转子°/s
+    inline constexpr float kSlotRpm         = kRotorDegPerSlot / kRpmToDegPerSec;     // 约 667 RPM/(槽/秒)
+    static_assert(kDialSlots > 0.0F && kRotorPerDialRev > 0.0F, "Feeder gearing must be positive");
+
     struct Config
     {
-        //拨弹盘弹槽与转子圈数比为1/8*42/17*36 = 11.12
-        //以下单位为转子速/角度
-        float         speed_dps = FEEDER_HZ * 278;   //{32400.0F}; // 36:1、8槽，25槽/秒对应转子278RPM
-        float         single_shot_angle_deg{1000.8}; //todo:感觉不太对 36:1、8槽,17:42，每槽转子
-        float         single_done_tolerance_deg{50.0F};
-        float         single_done_speed_dps{15000.0F};
-        float         stall_speed_dps{2000.0F};
+        // 转速统一使用转子 RPM; 角度使用转子度。控制器内部把 RPM 乘 kRpmToDegPerSec 后与反馈比较。
+        // 括号内为对应的拨盘槽速/槽数, 仅供机械复核, 不参与计算。
+        float         speed_rpm{1167.4F};                    // 连发转速 (约 1.75 槽/秒)
+        float         shot_angle_deg{1.0F * kRotorDegPerSlot}; // 单发推进角 (1 槽)
+        float         done_tolerance_deg{50.0F};             // 到位角度容差 (约 0.0125 槽)
+        float         done_speed_rpm{33.4F};                 // 到位速度容差 (约 0.05 槽/秒)
+        float         stall_speed_rpm{333.5F};               // 堵转判据的速度上限 (约 0.5 槽/秒)
         std::int16_t  stall_current_raw{5000};
         std::uint32_t stall_hold_ms{100U};
-        float         reverse_speed_dps = 20 * 278;
+        float         reverse_speed_rpm{933.9F};             // 反转退弹速度 (约 1.4 槽/秒)
         std::uint32_t reverse_duration_ms{100U};
     };
 
@@ -90,6 +97,12 @@ namespace feeder
                     return output;
                 }
 
+                // RPM -> 转子°/s; 角度已是转子度, 可直接与反馈比较。
+                const float speed_dps       = config_.speed_rpm * kRpmToDegPerSec;
+                const float done_speed_dps  = config_.done_speed_rpm * kRpmToDegPerSec;
+                const float stall_speed_dps = config_.stall_speed_rpm * kRpmToDegPerSec;
+                const float reverse_dps     = config_.reverse_speed_rpm * kRpmToDegPerSec;
+
                 if (!epoch_valid_)
                 {
                     epoch_       = feedback.angle_epoch;
@@ -124,12 +137,12 @@ namespace feeder
                     if (trigger == Trigger::Continuous)
                     {
                         state_        = State::Continuous;
-                        target_speed_ = config_.speed_dps;
+                        target_speed_ = speed_dps;
                     }
                     else if (trigger == Trigger::Single && previous_trigger_ != Trigger::Single &&
                              state_ != State::Single)
                     {
-                        target_angle_   = feedback.angle_deg + config_.single_shot_angle_deg; //把当前目标角度往前推一个槽位
+                        target_angle_   = feedback.angle_deg + config_.shot_angle_deg; //把当前目标角度往前推一个槽位
                         state_          = State::Single;
                         stall_tracking_ = false;
                     }
@@ -137,8 +150,8 @@ namespace feeder
                 previous_trigger_ = trigger;
 
                 if (state_ == State::Single &&
-                    std::fabs(target_angle_ - feedback.angle_deg) <= config_.single_done_tolerance_deg &&
-                    std::fabs(feedback.speed_dps) <= config_.single_done_speed_dps)
+                    std::fabs(target_angle_ - feedback.angle_deg) <= config_.done_tolerance_deg &&
+                    std::fabs(feedback.speed_dps) <= done_speed_dps)
                 {
                     state_          = State::Idle;
                     stall_tracking_ = false;
@@ -146,9 +159,9 @@ namespace feeder
 
                 const bool moving = state_ == State::Continuous ||
                                     (state_ == State::Single &&
-                                     std::fabs(target_angle_ - feedback.angle_deg) > config_.single_done_tolerance_deg);
+                                     std::fabs(target_angle_ - feedback.angle_deg) > config_.done_tolerance_deg);
                 const bool stalled = moving &&
-                                     std::fabs(feedback.speed_dps) < config_.stall_speed_dps &&
+                                     std::fabs(feedback.speed_dps) < stall_speed_dps &&
                                      std::abs(static_cast<std::int32_t>(feedback.current_raw)) >= config_.
                                      stall_current_raw;
                 if (!stalled)
@@ -172,7 +185,7 @@ namespace feeder
                 output.position_mode = state_ == State::Single;
                 output.angle_deg     = target_angle_;
                 output.speed_dps     = state_ == State::Reversing
-                                           ? -config_.reverse_speed_dps
+                                           ? -reverse_dps
                                            : state_ == State::Continuous
                                            ? target_speed_
                                            : 0.0F;

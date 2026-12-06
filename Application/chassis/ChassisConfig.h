@@ -31,7 +31,8 @@ inline constexpr PID_Init_Config_s kFeederSpeedPid{
  */
 inline constexpr PID_Init_Config_s kFeederAnglePid{
     .kp           = 0.2F, .ki                                    = 0.5F, .kd = 0.0F,
-    .output_min   = -kFeederControlConfig.speed_dps, .output_max = kFeederControlConfig.speed_dps,
+    .output_min   = -kFeederControlConfig.speed_rpm * feeder::kRpmToDegPerSec,
+    .output_max   = kFeederControlConfig.speed_rpm * feeder::kRpmToDegPerSec,
     .integral_min = -10.0F, .integral_max                        = 200.0F,
 };
 
@@ -97,28 +98,28 @@ kChassisGeometry{
             .y_m                  = +0.236F,
             .drive_direction_deg  = -45,
             .radius_m             = 0.072,
-            .max_output_speed_dps = 50,
+            .max_output_speed_dps = 300,
         },
         { // 右前 FR
             .x_m                  = +0.236F,
             .y_m                  = -0.236F,
             .drive_direction_deg  = 45,
             .radius_m             = 0.072,
-            .max_output_speed_dps = 50,
+            .max_output_speed_dps = 300,
         },
         { // 左后 BL
             .x_m                  = -0.236F,
             .y_m                  = +0.236F,
             .drive_direction_deg  = 45,
             .radius_m             = 0.072,
-            .max_output_speed_dps = 50,
+            .max_output_speed_dps = 300,
         },
         { // 右后 BR
             .x_m                  = -0.236F,
             .y_m                  = -0.236F,
             .drive_direction_deg  = -45,
             .radius_m             = 0.072,
-            .max_output_speed_dps = 50,
+            .max_output_speed_dps = 300,
         },
     }
 };

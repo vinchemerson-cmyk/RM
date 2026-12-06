@@ -7,8 +7,8 @@
 namespace shoot
 {
 	inline FDCAN_HandleTypeDef* const kCanHandle         = &hfdcan2;
-	inline constexpr uint32_t         kRightFeedbackId   = 0x202U; // todo M3508/C620 ID2
-	inline constexpr uint32_t         kLeftFeedbackId    = 0x203U; // todo M3508/C620 ID1
+	inline constexpr uint32_t         kRightFeedbackId   = 0x201U; // todo M3508/C620 ID2
+	inline constexpr uint32_t         kLeftFeedbackId    = 0x204U; // todo M3508/C620 ID1
 	inline constexpr bool             kRightReverse      = false;
 	inline constexpr bool             kLeftReverse       = true;
 	inline constexpr ControlConfig    kControlConfig{
