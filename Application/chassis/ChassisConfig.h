@@ -60,65 +60,65 @@ kChassisWheels{
             .type        = DJI::M3508,
             .feedback_id = 0x203,
             .reverse     = true,
-            .gear_ratio  = 17
+            .gear_ratio  = 268.0F / 17.0F
         },
         {
             //FR
             .type        = DJI::M3508,
             .feedback_id = 0x202,
             .reverse     = true,
-            .gear_ratio  = 17
+            .gear_ratio  = 268.0F / 17.0F
         },
         {
             //BL
             .type        = DJI::M3508,
             .feedback_id = 0x204,
             .reverse     = true,
-            .gear_ratio  = 17
+            .gear_ratio  = 268.0F / 17.0F
         },
         {
             //BR
             .type        = DJI::M3508,
             .feedback_id = 0x201,
             .reverse     = true,
-            .gear_ratio  = 17
+            .gear_ratio  = 268.0F / 17.0F
         }
     },
 };
 
 
 // 车体右手坐标系：x前、y左，俯视逆时针为正。下面每个坐标单位均为m。
-// 目前±0.236表示轮心相对原点的位置；正负由轮位决定，尺寸数值仍须与实物核对。
+// 目前±0.174表示轮心相对原点的位置；正负由轮位决定，尺寸数值仍须与实物核对。
 // kFL/FR/BL/BRDirectionDeg、kWheelRadiusM、kWheelMaxSpeedDps须有对应定义，不能仅凭变量名推断数值。
 inline constexpr std::array<chassis::WheelGeometry, chassis::kWheelCount>
 kChassisGeometry{
     {
         { // 左前 FL
-            .x_m                  = +0.236F,
-            .y_m                  = +0.236F,
+            .x_m                  = +0.174F,
+            .y_m                  = +0.174F,
             .drive_direction_deg  = -45,
-            .radius_m             = 0.072,
+            .radius_m             = 0.0765F,
             .max_output_speed_dps = 300,
         },
         { // 右前 FR
-            .x_m                  = +0.236F,
-            .y_m                  = -0.236F,
+            .x_m                  = +0.174F,
+            .y_m                  = -0.174F,
             .drive_direction_deg  = 45,
-            .radius_m             = 0.072,
+            .radius_m             = 0.0765F,
             .max_output_speed_dps = 300,
         },
         { // 左后 BL
-            .x_m                  = -0.236F,
-            .y_m                  = +0.236F,
+            .x_m                  = -0.174F,
+            .y_m                  = +0.174F,
             .drive_direction_deg  = 45,
-            .radius_m             = 0.072,
+            .radius_m             = 0.0765F,
             .max_output_speed_dps = 300,
         },
         { // 右后 BR
-            .x_m                  = -0.236F,
-            .y_m                  = -0.236F,
+            .x_m                  = -0.174F,
+            .y_m                  = -0.174F,
             .drive_direction_deg  = -45,
-            .radius_m             = 0.072,
+            .radius_m             = 0.0765F,
             .max_output_speed_dps = 300,
         },
     }
