@@ -112,14 +112,13 @@ void InfantryInit()
     {
         if constexpr (InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Gimbal)
         {
-            //serialTasks::CreateEncoderSerialTask(gimbal::GetAimPitchControlSnapshot);
-             //serialTasks::CreateAxisSerialTask(gimbal::GetFoldingPitchMotorFeedbackSnapshot);
-            serialTasks::CreateAxisSerialTask(gimbal::GetAimPitchControlSnapshot);
-            //serialTasks::CreateAxisSerialTask( gimbal::GetYawControlSnapshot);
+            serialTasks::CreateAxisSerialTask(gimbal::GetAimPitchControlSnapshot,
+                                             serialTasks::ImuTelemetry::Euler);
         }
         else
         {
-            serialTasks::CreateChassisSerialTask(chassis::GetTelemetrySnapshot);
+            serialTasks::CreateChassisSerialTask(chassis::GetTelemetrySnapshot,
+                                                serialTasks::ImuTelemetry::EulerAndGyro);
         }
     }
 

@@ -83,6 +83,50 @@ namespace serialTasks
 	};
 
 
+	struct ImuTelemetrySample
+	{
+		std::array<float, 4> euler{}; // Roll/Pitch/Yaw (°)，航向变化率 (°/s)。
+		std::array<float, 3> gyro_dps{}; // A2 的 X/Y/Z 角速度。
+		bool euler_valid{};
+		bool gyro_valid{};
+	};
+
+	/** @brief 在已有 FireWater 行末追加本板 IMU，返回完整行长度。 */
+	inline size_t AppendImuTelemetry(char* buffer, size_t capacity, size_t length,
+	                                 const ImuTelemetrySample& imu, bool withGyro)
+	{
+		if (buffer == nullptr || length == 0U || length >= capacity || buffer[length - 1U] != '\n')
+			return 0U;
+
+		size_t offset = length - 1U;
+		const auto append = [&]<size_t N>(const std::array<float, N>& values, bool valid)
+		{
+			for (float value : values)
+			{
+				char field[24];
+				decimal(valid ? value : 0.0F, field);
+				const int count = std::snprintf(buffer + offset, capacity - offset, ",%s", field);
+				if (count <= 0 || static_cast<size_t>(count) >= capacity - offset)
+					return false;
+				offset += static_cast<size_t>(count);
+			}
+			if (capacity - offset < 3U) return false;
+			buffer[offset++] = ',';
+			buffer[offset++] = valid ? '1' : '0';
+			return true;
+		};
+
+		if (!append(imu.euler, imu.euler_valid) || (withGyro && !append(imu.gyro_dps, imu.gyro_valid)) ||
+		    capacity - offset < 2U)
+		{
+			buffer[0] = '\0';
+			return 0U;
+		}
+		buffer[offset++] = '\n';
+		buffer[offset] = '\0';
+		return offset;
+	}
+
 	/** @brief 单轴 FireWater：八个控制通道，随后是单圈编码器计数及是否收到过反馈。 */
 	inline size_t FormatAxisTelemetryLine(char*                  buffer, size_t capacity,
 												  const AxisSnapshot& sps, uint32_t /*now*/)
