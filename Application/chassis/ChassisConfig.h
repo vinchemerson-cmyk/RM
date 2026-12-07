@@ -149,7 +149,7 @@ inline constexpr chassis::MotionLimits
 kChassisMotionLimits{
     //todo:电机的限制
     .max_translation_mps           = 25,
-    .max_yaw_dps                   = 90,
+    .max_yaw_dps                   = 360,
     .translation_acceleration_mps2 = 3,
     .yaw_acceleration_dps2         = 45
 };

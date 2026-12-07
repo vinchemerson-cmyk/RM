@@ -178,10 +178,13 @@ namespace chassis
                 return true;
             }
 
+            void ResetTranslation() { vx_ = vy_ = 0.0F; }
+
             /** @brief 清零斜坡目标，使下次从静止起步；保留已验证的几何配置，不直接停硬件。 */
             void Reset()
             {
-                vx_ = vy_ = yaw_ = 0.0F;
+                ResetTranslation();
+                yaw_ = 0.0F;
             }
 
             /**

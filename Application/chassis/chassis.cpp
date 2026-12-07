@@ -29,6 +29,7 @@ namespace
     chassis::ExternalMotionSample externalMotion{};
     bool externalMotionSeen{};
     chassis::YawFollower                                 yawFollower{};
+    chassis::YawIncrementFollower                        yawIncrementFollower{};
     feeder::Controller                                   feederController{kFeederControlConfig};
     osThreadId_t                                         taskHandle{};            // RTOS任务句柄，不是电机指针；非空表示创建任务成功。
     bool                                                 registrationAttempted{}; // 记录是否开始占用驱动静态池；部分失败后禁止自动重复注册。
@@ -93,6 +94,7 @@ namespace
     {
         planner.Reset(); // 避免恢复输出时继续追逐停机前的车体目标。
         yawFollower.Reset();
+        yawIncrementFollower.Reset();
         for (auto& wheel : wheels)
             DJI_Motor_Disable(wheel.motor); // 驱动允许空指针。
     }
@@ -383,6 +385,7 @@ namespace
 
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
             const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
+            const bool gimbalAngleFollow = !kChassisWheelTestEnabled && commandMode == chassis::Mode::GimbalFrame;
             if (commandMode != previousMode)
             {
                 StopWheels();
@@ -411,26 +414,33 @@ namespace
 
                 // 两档和停轮期间都更新里程计，切档不重置地面方向。
                 bool worldHeadingReady = wheelsReady;
+                float yawDeltaDeg = 0.0F;
                 if (wheelsReady && wheelReferenceReady)
                 {
                     auto wheelDelta = wheelAngles;
                     for (unsigned i = 0; i < chassis::kWheelCount; ++i)
                         wheelDelta[i] -= previousWheelAngles[i];
-                    float yawDelta = 0.0F;
-                    worldHeadingReady = planner.EstimateYawDelta(wheelDelta, yawDelta);
+                    worldHeadingReady = planner.EstimateYawDelta(wheelDelta, yawDeltaDeg);
                     if (worldHeadingReady)
-                        worldHeadingDeg = angleMath::Wrap180(worldHeadingDeg + yawDelta);
+                        worldHeadingDeg = angleMath::Wrap180(worldHeadingDeg + yawDeltaDeg);
                 }
                 previousWheelAngles = wheelAngles;
                 wheelReferenceReady = worldHeadingReady; // 反馈断开后重新取轮角基准，保留此前航向。
 
                 // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
                 allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady) &&
-                               (commandMode != chassis::Mode::GimbalFrame || yawEncoderReady) &&
+                               (!gimbalAngleFollow || (yawEncoderReady && worldHeadingReady)) &&
                                (commandMode != chassis::Mode::WorldFrame || worldHeadingReady);
                 if (allowed)
+                {
                     allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
                                           chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
+                    if (allowed && gimbalAngleFollow)
+                    {
+                        const float gimbalDeg = static_cast<float>(lastFollow.relative_yaw_cdeg) / 100.0F;
+                        yaw = yawIncrementFollower.Update(kChassisFollowConfig, gimbalDeg, yawDeltaDeg);
+                    }
+                }
 
                 if constexpr (kChassisYawRateCorrectionKp > 0.0F)
                 {
@@ -449,11 +459,11 @@ namespace
                 }
             }
 
-            // 左摇杆两轴均在死区，且没有独立偏航指令时，直接给零轮速。
-            // 主动自旋模式保留其独立速度指令。
-            const bool braking = allowed && commandMode != chassis::Mode::Spin &&
-                                 lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0 &&
-                                 (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0);
+            const bool translationIdle = lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0;
+            // 左摇杆回中立即刹停平移，云台角度跟随可以继续转车身。
+            const bool braking = allowed && translationIdle && commandMode != chassis::Mode::Spin &&
+                                 (gimbalAngleFollow ? yaw == 0.0F
+                                                    : (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0));
             std::array<float, chassis::kWheelCount> target{};
             if (braking)
             {
@@ -466,7 +476,11 @@ namespace
                     target = chassis::CardinalWheelTargets(lastCommand.com_vx_mmps, lastCommand.com_vy_mmps,
                                                            kChassisWheelTestSpeedDps);
                 else
+                {
+                    if (gimbalAngleFollow && translationIdle)
+                        planner.ResetTranslation();
                     allowed = planner.Update(vx, vy, yaw, dt, target);
+                }
             }
             if (!allowed)
             {

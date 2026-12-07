@@ -17,7 +17,7 @@ namespace chassis
         float rate_feedback_gain{0.2F};
         float deadband_deg{1.0F};
         float alignment_deg{};
-        float max_yaw_dps{8.0F};
+        float max_yaw_dps{180.0F};
         float acceleration_dps2{15.0F};
 
         [[nodiscard]] bool IsValid() const
@@ -57,6 +57,38 @@ namespace chassis
         vy                  = std::sin(radians) * forward + std::cos(radians) * left;
         return std::isfinite(vx) && std::isfinite(vy);
     }
+
+    class YawIncrementFollower
+    {
+        public:
+            void Reset()
+            {
+                ready_ = false;
+                remaining_deg_ = 0.0F;
+            }
+
+            // 云台相对车体的转角是输入，四轮估算的车体转角是位置反馈。
+            float Update(const FollowConfig& config, float gimbalDeg, float chassisDeltaDeg)
+            {
+                if (ready_)
+                {
+                    const float gimbalDeltaDeg = angleMath::Wrap180(gimbalDeg - previous_gimbal_deg_);
+                    remaining_deg_ += gimbalDeltaDeg - chassisDeltaDeg;
+                }
+                previous_gimbal_deg_ = gimbalDeg;
+                ready_ = true;
+
+                // 只对单次编码器差值解回绕，累计欠转角可超过半圈。
+                if (std::fabs(remaining_deg_) <= config.deadband_deg)
+                    return 0.0F;
+                return std::clamp(config.angle_gain_per_s * remaining_deg_, -config.max_yaw_dps, config.max_yaw_dps);
+            }
+
+        private:
+            bool ready_{};
+            float previous_gimbal_deg_{};
+            float remaining_deg_{};
+    };
 
     class YawFollower
     {

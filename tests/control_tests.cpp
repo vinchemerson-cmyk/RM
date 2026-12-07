@@ -319,6 +319,25 @@ namespace
         Near(output, 3, 0.001F, "Actual gun rate feedforward allows coordinated aiming");
         for (int i = 0; i < 1000; ++i) follower.Update(config, 0, 0, 2, 0.001F, output);
         Check(output < 0, "Chassis IMU rate feedback damps unwanted rotation");
+        for (float sign : {-1.0F, 1.0F})
+        {
+            chassis::YawIncrementFollower incrementFollower;
+            Near(incrementFollower.Update(config, sign * 170, 0), 0, 0, "Entering follow captures current yaw");
+            Near(incrementFollower.Update(config, -sign * 170, 0), sign * config.max_yaw_dps, 0.001F,
+                 "Crossing the encoder seam keeps the rotation direction");
+            Near(incrementFollower.Update(config, -sign * 170, sign * 17), sign * 4.5F, 0.001F,
+                 "Repeated gimbal sample adds no angle while wheel feedback closes the loop");
+            Near(incrementFollower.Update(config, -sign * 170, sign * 3), 0, 0,
+                 "Chassis stops after matching the twenty-degree gimbal turn");
+            incrementFollower.Update(config, -sign * 140, 0);
+            incrementFollower.Reset();
+            Near(incrementFollower.Update(config, sign * 160, 0), 0, 0,
+                 "Reentering follow discards pending rotation");
+            incrementFollower.Update(config, -sign * 80, 0);
+            Near(incrementFollower.Update(config, sign * 40, 0), sign * config.max_yaw_dps, 0.001F,
+                 "Pending rotation over half a turn keeps the original direction");
+        }
+
         float vx = 0, vy = 0;
         Check(chassis::GimbalToChassis(90, 1, 0, vx, vy), "Gun frame translation converts");
         Near(vx, 0, 0.00001F, "Gun forward at 90 deg has no chassis X component");
