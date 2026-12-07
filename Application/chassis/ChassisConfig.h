@@ -47,6 +47,7 @@ struct ChassisWheelHardware
     uint32_t          feedback_id{};              // MCU接收电机反馈的标准帧ID；M3508/M2006通常为0x201..0x208，0表示未填。
     bool              reverse{};                  // true统一反转该电机的反馈和输出，使逻辑正轮速符合drive_direction_deg。
     float             gear_ratio{};               // 转子速度/输出轴速度；例如19:1填写19，不能把轮径或拨盘槽数填在这里。
+    PID_Init_Config_s speed_pi{};                  // 转子速度 °/s 输入，输出为电调电流指令码。
 };
 
 // FL、FR、BL、BR；同总线同指令帧必须由本任务独占发送
@@ -60,28 +61,48 @@ kChassisWheels{
             .type        = DJI::M3508,
             .feedback_id = 0x203,
             .reverse     = true,
-            .gear_ratio  = 268.0F / 17.0F
+            .gear_ratio  = 268.0F / 17.0F,
+            .speed_pi    = {
+                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .output_min = -4000.0F, .output_max = 4000.0F,
+                .integral_min = -2000.0F, .integral_max = 2000.0F,
+            },
         },
         {
             //FR
             .type        = DJI::M3508,
             .feedback_id = 0x202,
             .reverse     = false,
-            .gear_ratio  = 268.0F / 17.0F
+            .gear_ratio  = 268.0F / 17.0F,
+            .speed_pi    = {
+                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .output_min = -4000.0F, .output_max = 4000.0F,
+                .integral_min = -2000.0F, .integral_max = 2000.0F,
+            },
         },
         {
             //BL
             .type        = DJI::M3508,
             .feedback_id = 0x204,
             .reverse     = true,
-            .gear_ratio  = 268.0F / 17.0F
+            .gear_ratio  = 268.0F / 17.0F,
+            .speed_pi    = {
+                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .output_min = -4000.0F, .output_max = 4000.0F,
+                .integral_min = -2000.0F, .integral_max = 2000.0F,
+            },
         },
         {
             //BR
             .type        = DJI::M3508,
             .feedback_id = 0x201,
             .reverse     = false,
-            .gear_ratio  = 268.0F / 17.0F
+            .gear_ratio  = 268.0F / 17.0F,
+            .speed_pi    = {
+                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .output_min = -4000.0F, .output_max = 4000.0F,
+                .integral_min = -2000.0F, .integral_max = 2000.0F,
+            },
         }
     },
 };
@@ -169,23 +190,6 @@ inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
 inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                      // 任一轮反馈达到该年龄即整组撤输出，单位ms而非tick。
-
-/**
- * @brief 四轮速度 PI 的联调初值，尚未经过底盘负载验证。
- * @note 当前 DJI 驱动的速度目标和反馈均为转子 °/s，输出为电调电流指令码，非 A。
- *       应用层输出轴目标接入时须在边界乘实际减速比，不得直接混用两种速度。
- *       后续根据电机型号、负载和功率预算调整；此配置不会注册或使能电机。
- */
-inline constexpr PID_Init_Config_s kChassisWheelSpeedPi{
-    .kp           = 0.1F,    // P项：速度误差乘kp，误差单位为转子°/s，输出为电流指令码。
-    .ki           = 0.05F,    // I项：累计速度误差*实际dt，再乘ki；增大可消除静差，也可能增加超调。
-    .kd           = 0.0F,     // D为0，当前只使用PI；不对带噪声的轮速反馈做微分。
-    .output_min   = -4000.0F, // PI总输出下限，单位指令码，不能直接解释为-4000A。
-    .output_max   = 4000.0F,  // PI总输出上限；需与具体电调协议、负载及整车功率预算核对。
-    .integral_min = -2000.0F, // 积分项对输出的贡献下限，不是误差积分的时间上限。
-    .integral_max = 2000.0F,  // 积分项贡献上限；与PI实现中的条件积分抗饱和共同限制积累。
-};
-static_assert(kChassisWheelSpeedPi.kd == 0.0F, "Chassis wheel control uses PI only");
 
 // 外置 IMU 观测超时。偏航纠偏仅在直通/不跟随模式且有运动请求时可参与逆解。
 inline constexpr uint32_t kChassisExternalMotionTimeoutMs = 50U;

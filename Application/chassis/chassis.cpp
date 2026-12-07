@@ -55,7 +55,7 @@ namespace
     {
         DJI::Motor_Init_Config_s config{}; // 值初始化：未使用的角度/电流PID及外部反馈指针保持零配置。
         config.motor_type = hardware.type;
-        config.controller_param_init_config.speed_PID = kChassisWheelSpeedPi;
+        config.controller_param_init_config.speed_PID = hardware.speed_pi;
         auto& setting = config.controller_setting_init_config;
         setting.close_loop_type = SPEED_AND_CURRENT_LOOP; // MCU速度PI算电流指令，电调内部闭合电流环。
         setting.outer_loop_type = SPEED_LOOP; // 记录外层控制目标为速度，不要求车轮保持累计转角。
@@ -544,13 +544,16 @@ namespace
         for (float sign : {kChassisForwardSign, kChassisLeftSign, kChassisYawSign})
             if (sign != 1.0F && sign != -1.0F)
                 return false;
-        PIDInstance pi;
-        if (!pi.Configure(kChassisWheelSpeedPi) || kChassisWheelSpeedPi.kd != 0.0F ||
-            kChassisWheelSpeedPi.kp <= 0.0F || kChassisWheelSpeedPi.ki < 0.0F)
-            return false;
         for (unsigned i = 0; i < chassis::kWheelCount; ++i)
         {
             const auto& hardware = kChassisWheels[i];
+            const auto& speedPi = hardware.speed_pi;
+            PIDInstance pi;
+            if (!pi.Configure(speedPi) || speedPi.kd != 0.0F || speedPi.kp <= 0.0F || speedPi.ki < 0.0F)
+            {
+                LOGERROR("[chassis] wheel %u has invalid speed PI", i);
+                return false;
+            }
             if ((hardware.type != DJI::M3508 && hardware.type != DJI::M2006) ||
                 hardware.feedback_id < 0x201U || hardware.feedback_id > 0x208U ||
                 !std::isfinite(hardware.gear_ratio) || hardware.gear_ratio <= 0.0F)
@@ -559,7 +562,7 @@ namespace
             if (!std::isfinite(peakRotorSpeed) || peakRotorSpeed > std::numeric_limits<int16_t>::max() * 6.0F)
                 return false;
             const float commandLimit = hardware.type == DJI::M3508 ? 16384.0F : 10000.0F;
-            if (kChassisWheelSpeedPi.output_max > commandLimit || kChassisWheelSpeedPi.output_min < -commandLimit)
+            if (speedPi.output_max > commandLimit || speedPi.output_min < -commandLimit)
                 return false;
             for (unsigned j = 0; j < i; ++j)
                 if (hardware.feedback_id == kChassisWheels[j].feedback_id)
