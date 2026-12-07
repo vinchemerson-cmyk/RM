@@ -183,7 +183,8 @@ namespace
             case chassis::Mode::WorldFrame:
             {
                 const float frameToBodyDeg = mode == chassis::Mode::GimbalFrame
-                    ? static_cast<float>(follow.relative_yaw_cdeg) / 100.0F : -worldHeadingDeg;
+                    ? static_cast<float>(follow.relative_yaw_cdeg) / 100.0F + kChassisGimbalFrameOffsetDeg
+                    : -worldHeadingDeg;
                 yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
                 return chassis::GimbalToChassis(frameToBodyDeg,
                                                 static_cast<float>(command.com_vx_mmps) / 1000.0F,

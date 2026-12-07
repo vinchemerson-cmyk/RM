@@ -176,6 +176,7 @@ static_assert(kChassisForwardChannel < rc::CHANNEL_COUNT && kChassisLeftChannel 
 // 跟随时右摇杆瞄准，左摇杆平移；坐标系采用枪口系，在底盘板转换坐标。
 inline constexpr unsigned              kChassisFollowForwardChannel = 3U;
 inline constexpr unsigned              kChassisFollowLeftChannel    = 2U;
+inline constexpr float kChassisGimbalFrameOffsetDeg = 180.0F; // SWC 上档：编码器航向到云台前向的安装偏角。
 inline constexpr chassis::FollowConfig kChassisFollowConfig{};
 inline constexpr uint32_t              kChassisFollowImuTimeoutMs = 20U;
 static_assert(kChassisFollowForwardChannel < rc::CHANNEL_COUNT && kChassisFollowLeftChannel < rc::CHANNEL_COUNT);
