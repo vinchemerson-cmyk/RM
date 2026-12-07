@@ -18,11 +18,13 @@ namespace chassis
         FollowGimbal = 2,
         Spin         = 3,
         Direct       = 4,
+        GimbalFrame  = 5,
+        WorldFrame   = 6,
     };
 
     /**
      * @brief 底盘速度指令；固定 10 字节，发送/接收两侧必须使用同一布局。
-     * @note vx/vy 单位 mm/s；FollowGimbal 使用枪口坐标，其余模式使用车体坐标。
+     * @note vx/vy 单位 mm/s；GimbalFrame 和 FollowGimbal 使用云台坐标，WorldFrame 使用地面坐标，其余使用车体坐标。
      *       yaw 为车体偏航角速度的十分之一（0.1 °/s），范围 ±3276.7 °/s，分辨率 0.1 °/s。
      *       mode 使用 chassis::Mode 的数值；reserved 必须置 0，保证显式布局。
      *       sequence 由发送侧递增，仅用于诊断丢帧；接收侧按本地到达时间判超时。

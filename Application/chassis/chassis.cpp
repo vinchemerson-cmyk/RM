@@ -160,7 +160,7 @@ namespace
      */
     bool ModeTargets(const chassis::Command& command, chassis::Mode               mode, float dt,
                      SpinOscillator&         spin, const chassis::YawFollowState& follow,
-                     float                   chassisRateDps, float&               vx, float& vy, float& yaw)
+                     float chassisRateDps, float worldHeadingDeg, float& vx, float& vy, float& yaw)
     {
         vx = vy = yaw = 0.0F;
         if (mode != chassis::Mode::Spin)
@@ -179,6 +179,16 @@ namespace
                 vy  = static_cast<float>(command.com_vy_mmps) / 1000.0F;
                 yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
                 return true;
+            case chassis::Mode::GimbalFrame:
+            case chassis::Mode::WorldFrame:
+            {
+                const float frameToBodyDeg = mode == chassis::Mode::GimbalFrame
+                    ? static_cast<float>(follow.relative_yaw_cdeg) / 100.0F : -worldHeadingDeg;
+                yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
+                return chassis::GimbalToChassis(frameToBodyDeg,
+                                                static_cast<float>(command.com_vx_mmps) / 1000.0F,
+                                                static_cast<float>(command.com_vy_mmps) / 1000.0F, vx, vy);
+            }
             case chassis::Mode::FollowGimbal:
             {
                 const float relativeYaw = static_cast<float>(follow.relative_yaw_cdeg) / 100.0F;
@@ -207,12 +217,13 @@ namespace
     }
 
     /** @brief 四轮全部收到过反馈、转速有限且反馈未超时，才允许整组闭环输出。 */
-    bool FeedbackReady(uint32_t tick)
+    bool ReadWheelAngles(uint32_t tick, std::array<float, chassis::kWheelCount>& wheelAngles)
     {
         bool ready = true;
         taskENTER_CRITICAL();
-        for (const auto& [motor, snapshot] : wheels)
+        for (unsigned i = 0; i < chassis::kWheelCount; ++i)
         {
+            const auto* motor = wheels[i].motor;
             if (motor == nullptr)
             {
                 ready = false;
@@ -221,12 +232,13 @@ namespace
             const auto& feedback = motor->feedback;
 
             // angle_initialized在这里用作“收到首帧”标志，不表示底盘需要角度环。
-            if (!feedback.angle_initialized || !std::isfinite(feedback.speed) ||
+            if (!feedback.angle_initialized || !std::isfinite(feedback.speed) || !std::isfinite(feedback.total_angle) ||
                 !Fresh(tick, feedback.last_update_tick, kChassisFeedbackTimeoutMs))
             {
                 ready = false;
                 break;
             }
+            wheelAngles[i] = feedback.total_angle / kChassisWheels[i].gear_ratio;
         }
         taskEXIT_CRITICAL();
         return ready;
@@ -270,6 +282,9 @@ namespace
         bool                    feederCommandSeen{};
         uint32_t                lastFeederCommandTick{};
         chassis::Mode           previousMode = chassis::Mode::Disabled;
+        std::array<float, chassis::kWheelCount> previousWheelAngles{};
+        bool wheelReferenceReady = false;
+        float worldHeadingDeg = 0.0F;
 
         for (;;)
         {
@@ -373,11 +388,9 @@ namespace
                 spin.active  = false;
                 previousMode = commandMode;
             }
-            bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow,
-                                                                          angleMath::AgeMs(
-                                                                              feedbackNow, lastFollowTick,
-                                                                              osKernelGetTickFreq())) &&
-                               localHeadingReady;
+            const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
+            const bool yawEncoderReady = followSeen && chassis::YawEncoderFeedbackFresh(lastFollow, followAge);
+            bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow, followAge) && localHeadingReady;
             if (attitudeAvailable && attitude.reference_epoch != chassisImuEpoch)
             {
                 chassisImuEpoch = attitude.reference_epoch;
@@ -388,13 +401,31 @@ namespace
                 }
             }
 
+            // 两档和停轮期间都更新里程计，切档不重置地面方向。
+            std::array<float, chassis::kWheelCount> wheelAngles{};
+            const bool wheelsReady = ReadWheelAngles(feedbackNow, wheelAngles);
+            bool worldHeadingReady = wheelsReady;
+            if (wheelsReady && wheelReferenceReady)
+            {
+                auto wheelDelta = wheelAngles;
+                for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                    wheelDelta[i] -= previousWheelAngles[i];
+                float yawDelta = 0.0F;
+                worldHeadingReady = planner.EstimateYawDelta(wheelDelta, yawDelta);
+                if (worldHeadingReady)
+                    worldHeadingDeg = angleMath::Wrap180(worldHeadingDeg + yawDelta);
+            }
+            previousWheelAngles = wheelAngles;
+            wheelReferenceReady = worldHeadingReady; // 反馈断开后重新取轮角基准，保留此前航向。
+
             // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
-            bool allowed = timingValid && commandFresh && safetyAllows &&
-                           !txFault && FeedbackReady(feedbackNow) &&
-                           (commandMode != chassis::Mode::FollowGimbal || followReady);
+            bool allowed = timingValid && commandFresh && safetyAllows && !txFault && wheelsReady &&
+                           (commandMode != chassis::Mode::FollowGimbal || followReady) &&
+                           (commandMode != chassis::Mode::GimbalFrame || yawEncoderReady) &&
+                           (commandMode != chassis::Mode::WorldFrame || worldHeadingReady);
             if (allowed)
                 allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
-                                      chassisHeadingRateDps, vx, vy, yaw);
+                                      chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
 
             if constexpr (kChassisYawRateCorrectionKp > 0.0F)
             {
@@ -412,8 +443,18 @@ namespace
                 }
             }
 
+            // 左摇杆两轴均在死区，且没有独立偏航指令时，直接给零轮速。
+            // 主动自旋模式保留其独立速度指令。
+            const bool braking = allowed && commandMode != chassis::Mode::Spin &&
+                                 lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0 &&
+                                 lastCommand.com_yaw_ddps == 0;
             std::array<float, chassis::kWheelCount> target{};
-            if (allowed)
+            if (braking)
+            {
+                planner.Reset();
+                yawFollower.Reset();
+            }
+            else if (allowed)
                 allowed = planner.Update(vx, vy, yaw, dt, target); // 返回输出轴°/s；计算失败同样进入停机分支。
             if (!allowed)
             {
@@ -427,6 +468,8 @@ namespace
                     auto& motor = *motors[i];
                     if (!motor.enabled)
                         DJI_Motor_Enable(&motor); // 每周期都Enable会反复清积分，所以只在状态切换时调用。
+                    else if (braking)
+                        motor.controller.speed_PID.Reset(); // 零速保持时不累计积分，以免停稳后反向回拖。
                     motor.motor_settings.speed   = target[i] * kChassisWheels[i].gear_ratio; // 输出轴°/s转为转子°/s。
                     motor.motor_settings.current = 0.0F; // 不额外叠加电流偏置，最终指令由速度PI产生。
                 }

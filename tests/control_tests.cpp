@@ -334,6 +334,12 @@ namespace
         state.version = chassis::kYawFollowVersion;
         state.encoder_age_ms = state.imu_age_ms = 2;
         Check(chassis::FollowFeedbackFresh(state, 0), "Fresh sensor state accepted");
+        auto encoderOnly = state;
+        encoderOnly.flags = chassis::kYawFollowEncoderValid;
+        encoderOnly.imu_age_ms = UINT16_MAX;
+        Check(chassis::YawEncoderFeedbackFresh(encoderOnly, 0), "Gimbal-frame translation needs only encoder feedback");
+        Check(!chassis::YawEncoderFeedbackFresh(encoderOnly, 18), "Gimbal-frame translation rejects stale yaw");
+        Check(!chassis::FollowFeedbackFresh(encoderOnly, 0), "Legacy automatic following still needs inertial feedback");
         Check(chassis::FollowFeedbackFresh(state, 17), "Source age plus receipt age below boundary accepted");
         Check(!chassis::FollowFeedbackFresh(state, 18), "Exact age boundary rejected including transport margin");
         for (uint8_t flag : {chassis::kYawFollowEncoderValid, chassis::kYawFollowInertialValid, chassis::kYawFollowStabilized})
@@ -496,6 +502,12 @@ namespace
                 chassis::YawFollower follower;
                 chassis::WheelVelocityPlanner planner;
                 Check(planner.Configure(geometry, {5, 90, 3, 45}), "Simulation uses real wheel planner");
+                std::array<float, 4> translationWheels{};
+                Check(planner.Update(0.1F, -0.1F, 0.0F, dt, translationWheels), "Pure translation gives wheel targets");
+                float translationYaw = 0.0F;
+                Check(planner.EstimateYawDelta(translationWheels, translationYaw), "Pure translation projects to yaw");
+                Near(translationYaw, 0.0F, 0.002F, "Pure translation does not turn the odometry heading");
+                planner.Reset();
                 float gun = 179, gunRate = 0, chassisAngle = gun - initialRelative, chassisRate = 0;
                 float peakGunError = 0;
                 for (int i = 0; i < 15000; ++i)

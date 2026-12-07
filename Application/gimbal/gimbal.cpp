@@ -928,20 +928,14 @@ namespace
         if (angleMath::Fresh(now, lastChassisPublishTick, 10U, frequency))
             return;
         lastChassisPublishTick       = now;
-        const bool     outputEnabled = outputAllowed;
-        const bool     runRequested  = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
-        auto mode = robot::SelectChassisMode(remote, outputEnabled);
-        if constexpr (!InfantryInitialization::ENABLE_EXAMEN_IMU)
-        {
-            // 保留行驶档位，禁用依赖两板姿态的跟随，平移指令按车体系解释。
-            if (mode == chassis::Mode::FollowGimbal)
-                mode = chassis::Mode::NoFollow;
-        }
+        const bool outputEnabled = outputAllowed && safety::ShouldOutput();
+        const auto mode = robot::SelectChassisMode(remote, outputEnabled);
+        const bool runRequested = mode != chassis::Mode::Disabled;
         float          vx            = 0.0F,
                        vy            = 0.0F;
         if (runRequested)
         {
-            const bool follow         = mode == chassis::Mode::FollowGimbal;
+            const bool follow         = mode == chassis::Mode::GimbalFrame;
             const auto forwardChannel = follow ? kChassisFollowForwardChannel : kChassisForwardChannel;//枪口系:车体系
             const auto leftChannel    = follow ? kChassisFollowLeftChannel : kChassisLeftChannel;
 

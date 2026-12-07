@@ -31,13 +31,19 @@ namespace chassis
         }
     };
 
-    inline bool FollowFeedbackFresh(const YawFollowState& state, uint32_t elapsedMs)
+    inline bool YawEncoderFeedbackFresh(const YawFollowState& state, uint32_t elapsedMs)
     {
         return state.version == kYawFollowVersion &&
-               (state.flags & kYawFollowRequiredFlags) == kYawFollowRequiredFlags &&
+               (state.flags & kYawFollowEncoderValid) != 0U &&
                state.relative_yaw_cdeg >= -18000 && state.relative_yaw_cdeg <= 18000 &&
                static_cast<uint64_t>(state.encoder_age_ms) + elapsedMs + kYawFollowTransportMarginMs <
-               kYawFollowTimeoutMs &&
+               kYawFollowTimeoutMs;
+    }
+
+    inline bool FollowFeedbackFresh(const YawFollowState& state, uint32_t elapsedMs)
+    {
+        return YawEncoderFeedbackFresh(state, elapsedMs) &&
+               (state.flags & kYawFollowRequiredFlags) == kYawFollowRequiredFlags &&
                static_cast<uint64_t>(state.imu_age_ms) + elapsedMs + kYawFollowTransportMarginMs < kYawFollowTimeoutMs;
     }
 

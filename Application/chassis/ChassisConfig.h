@@ -168,7 +168,6 @@ inline constexpr float kChassisLeftSign    = -1.0F;
 inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
-inline constexpr auto     kChassisRunSwitch         = rc::CH_SW_Status_c::DOWN; // SWC 下档请求运行，仍须安全总许可。
 inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                      // 任一轮反馈达到该年龄即整组撤输出，单位ms而非tick。
 
 /**

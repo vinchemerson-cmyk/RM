@@ -129,9 +129,38 @@ namespace chassis
                                   gram[0][2] * (gram[1][0] * gram[2][1] - gram[1][1] * gram[2][0]);
                 if (!std::isfinite(det) || det <= 1e-5F)
                     return false;
+                // (A^T A)^-1 的第三行。按轮半径和归一化长度还原车体偏航角。
+                const float yawRow[3]{
+                    (gram[0][1] * gram[1][2] - gram[0][2] * gram[1][1]) / det,
+                    (gram[0][2] * gram[1][0] - gram[0][0] * gram[1][2]) / det,
+                    (gram[0][0] * gram[1][1] - gram[0][1] * gram[1][0]) / det,
+                };
+                for (unsigned i = 0; i < kWheelCount; ++i)
+                {
+                    const auto& row = rows_[i];
+                    yawProjection_[i] = (yawRow[0] * row[0] + yawRow[1] * row[1] +
+                                         yawRow[2] * row[2] / reference) * geometry[i].radius_m / reference;
+                    if (!std::isfinite(yawProjection_[i]))
+                        return false;
+                }
                 geometry_   = geometry; // 值拷贝保存机械配置，不依赖调用方变量的生命周期。
                 limits_     = limits;   // 保存后续Update需要的速度和加速度上限。
                 configured_ = true;     // 全部检查通过后才允许Update生成目标。
+                return true;
+            }
+
+            /** @brief 从四轮输出轴角位移估算车体偏航角位移，输入输出均为度。 */
+            bool EstimateYawDelta(const std::array<float, kWheelCount>& wheelDeltaDeg, float& yawDeltaDeg) const
+            {
+                yawDeltaDeg = 0.0F;
+                if (!configured_)
+                    return false;
+                float delta = 0.0F;
+                for (unsigned i = 0; i < kWheelCount; ++i)
+                    delta += yawProjection_[i] * wheelDeltaDeg[i];
+                if (!std::isfinite(delta))
+                    return false;
+                yawDeltaDeg = delta;
                 return true;
             }
 
@@ -230,6 +259,7 @@ namespace chassis
 
             std::array<WheelGeometry, kWheelCount>        geometry_{};          // 四轮机械参数的本地副本。
             std::array<std::array<float, 3>, kWheelCount> rows_{};              // 各轮[tx,ty,moment]，初始化时计算。
+            std::array<float, kWheelCount> yawProjection_{};
             MotionLimits                                  limits_{};            // 当前有效的车体运动限制。
             float                                         vx_{}, vy_{}, yaw_{}; // 上周期限幅后的目标：m/s、m/s、°/s。
             bool                                          configured_{};        // 成功配置后为true；Reset不会将其清零。
