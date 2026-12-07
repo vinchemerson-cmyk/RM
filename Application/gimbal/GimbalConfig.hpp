@@ -84,7 +84,7 @@ inline constexpr bool kFoldingPitchMotorReverse = false;
  *  开启前先记录物理零位的 13 位编码器值，并实测相对零位的可动角度。
  */
 inline constexpr bool kYawPositionMode          = true;  // 与 pitch 一样使用位置目标，松杆保持。
-inline constexpr bool kYawUseExamen             = false; // 独立平台默认用编码器闭环。
+inline constexpr bool kYawUseExamen             = true; // 独立平台默认用编码器闭环。
 inline constexpr bool kAimPitchPositionMode     = true;  // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 
@@ -182,12 +182,12 @@ static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.continuous ||
               "Yaw position mode requires measured travel or confirmed continuous rotation");
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
-inline constexpr float kYawTargetRateDps      = 120.0F; // 与 pitch 一致。
-inline constexpr float kAimPitchTargetRateDps = 120.0F;
+inline constexpr float kYawTargetRateDps      = 360.0F; // 与 pitch 一致。
+inline constexpr float kAimPitchTargetRateDps = 540.0F;
 
 // 自动折叠/展开的目标推进限速。全行程的指令用时约 0.72 s，余量留给电机跟踪。
-inline constexpr float kAimPitchPresetRateDps     = 450.0F;
-inline constexpr float kFoldingPitchTargetRateDps = 110.0F;
+inline constexpr float kAimPitchPresetRateDps     = 780.0F;
+inline constexpr float kFoldingPitchTargetRateDps = 230.0F;
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使平台在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
@@ -272,8 +272,8 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
 */
 //pitch 独立 LQI 增益：位置项 N·m/度，速度项 N·m/(度/秒)；原数值仅作台架起点。
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
-    .k_angle            = 0.16F,
-    .k_speed            = 0.006F,
+    .k_angle            = 0.4F,
+    .k_speed            = 0.015F,
     .k_integral         = 0.01F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
@@ -303,8 +303,8 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
 
 // yaw 配置；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
-    .k_angle            = 0.28F,
-    .k_speed            = 0.003F,
+    .k_angle            = 0.3F,
+    .k_speed            = 0.014F,
     .k_integral         = 0.01F,
     .q_angle            = 0.12F,
     .q_speed            = 0.000278F,

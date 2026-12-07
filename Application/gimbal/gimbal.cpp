@@ -1170,9 +1170,7 @@ namespace
 
         //TODO:StartupFeedback和DMMotorEnableForFeedback和DMMotorEnable冗余
         StartupFeedback yawStartup{.motor = kEnableYaw ? yawMotor : nullptr, .name = "yaw"};
-        osDelay(10);
         StartupFeedback aimStartup{.motor = kEnableAimPitch ? aimpitchMotor : nullptr, .name = "aimpitch"};
-        osDelay(10);
         StartupFeedback foldingStartup{.motor = kEnableFoldingPitch ? foldingpitchMotor : nullptr, .name = "foldingpitch"};
         const uint32_t periodTicks = std::max<uint32_t>(
             1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));
@@ -1229,7 +1227,7 @@ namespace
             }
 
             const bool aimReady = aimStartup.Poll(frequency);
-            const bool foldingReady = foldingStartup.Poll(frequency);
+            const bool foldingReady = aimReady && foldingStartup.Poll(frequency);
             if (aimReady && foldingReady)
                 UpdatePitchAxes(remote, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
             else
