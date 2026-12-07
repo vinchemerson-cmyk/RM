@@ -99,7 +99,7 @@ inline constexpr uint16_t kAimPitchZeroRaw     = 893U;
 inline constexpr uint16_t kFoldingPitchZeroRaw = 0U;
 inline constexpr uint16_t kPitchTopRaw         = 120U;
 inline constexpr uint16_t kPitchBottomRaw      = 1490U;
-inline constexpr uint16_t kYawZeroRaw          = 3741U;
+inline constexpr uint16_t kYawZeroRaw          = 4403U; // 云台与车头对齐时的编码器参考。
 
 /** @brief 上、下实测顶点各向行程内留 7° 保护区；保护区内仅允许向水平零位方向运动。
  * @todo 等装车
