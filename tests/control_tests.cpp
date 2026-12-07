@@ -414,6 +414,26 @@ namespace
             }
     }
 
+    void CardinalWheelTest()
+    {
+        using Wheels = std::array<float, chassis::kWheelCount>;
+        constexpr float speed = 120.0F;
+        Check(chassis::CardinalWheelTargets(10, 0, speed) == Wheels{speed, speed, speed, speed},
+              "Wheel test forward drives all four logically forward");
+        Check(chassis::CardinalWheelTargets(-10, 0, speed) == Wheels{-speed, -speed, -speed, -speed},
+              "Wheel test backward reverses all four");
+        Check(chassis::CardinalWheelTargets(0, 10, speed) == Wheels{-speed, speed, speed, -speed},
+              "Wheel test left follows FL/FR/BL/BR signs");
+        Check(chassis::CardinalWheelTargets(0, -10, speed) == Wheels{speed, -speed, -speed, speed},
+              "Wheel test right reverses the lateral signs");
+        Check(chassis::CardinalWheelTargets(8, -10, speed) == Wheels{speed, -speed, -speed, speed},
+              "Wheel test ignores the weaker stick axis");
+        Check(chassis::CardinalWheelTargets(10, 10, speed) == Wheels{speed, speed, speed, speed},
+              "Wheel test resolves a tie to the forward axis");
+        Check(chassis::CardinalWheelTargets(0, 0, speed) == Wheels{},
+              "Wheel test neutral requests all zero speeds");
+    }
+
     void Sbus()
     {
         std::array<std::uint16_t, rc::sbus::kChannelCount> channels{};
@@ -553,6 +573,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "freshness") == 0) Freshness();
     else if (std::strcmp(argv[1], "remote") == 0) Remote();
     else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
+    else if (std::strcmp(argv[1], "cardinal") == 0) CardinalWheelTest();
     else if (std::strcmp(argv[1], "sbus") == 0) Sbus();
     else if (std::strcmp(argv[1], "examen") == 0) Examen();
     else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();

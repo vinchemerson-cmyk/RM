@@ -388,57 +388,62 @@ namespace
                 spin.active  = false;
                 previousMode = commandMode;
             }
-            const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
-            const bool yawEncoderReady = followSeen && chassis::YawEncoderFeedbackFresh(lastFollow, followAge);
-            bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow, followAge) && localHeadingReady;
-            if (attitudeAvailable && attitude.reference_epoch != chassisImuEpoch)
-            {
-                chassisImuEpoch = attitude.reference_epoch;
-                if (commandMode == chassis::Mode::FollowGimbal)
-                {
-                    followReady = false; // 参考系重建时撤输出一周期，并从零重新建立斜坡。
-                    StopWheels();
-                }
-            }
-
-            // 两档和停轮期间都更新里程计，切档不重置地面方向。
             std::array<float, chassis::kWheelCount> wheelAngles{};
             const bool wheelsReady = ReadWheelAngles(feedbackNow, wheelAngles);
-            bool worldHeadingReady = wheelsReady;
-            if (wheelsReady && wheelReferenceReady)
+            bool allowed = timingValid && commandFresh && safetyAllows && !txFault && wheelsReady;
+            if constexpr (kChassisWheelTestEnabled)
+                allowed = allowed && (commandMode == chassis::Mode::GimbalFrame || commandMode == chassis::Mode::WorldFrame);
+            else
             {
-                auto wheelDelta = wheelAngles;
-                for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-                    wheelDelta[i] -= previousWheelAngles[i];
-                float yawDelta = 0.0F;
-                worldHeadingReady = planner.EstimateYawDelta(wheelDelta, yawDelta);
-                if (worldHeadingReady)
-                    worldHeadingDeg = angleMath::Wrap180(worldHeadingDeg + yawDelta);
-            }
-            previousWheelAngles = wheelAngles;
-            wheelReferenceReady = worldHeadingReady; // 反馈断开后重新取轮角基准，保留此前航向。
-
-            // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
-            bool allowed = timingValid && commandFresh && safetyAllows && !txFault && wheelsReady &&
-                           (commandMode != chassis::Mode::FollowGimbal || followReady) &&
-                           (commandMode != chassis::Mode::GimbalFrame || yawEncoderReady) &&
-                           (commandMode != chassis::Mode::WorldFrame || worldHeadingReady);
-            if (allowed)
-                allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
-                                      chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
-
-            if constexpr (kChassisYawRateCorrectionKp > 0.0F)
-            {
-                // 跟随模式已有航向控制器，自旋保持自身的速度曲线。
-                if (allowed && (commandMode == chassis::Mode::NoFollow || commandMode == chassis::Mode::Direct) &&
-                    (vx != 0.0F || vy != 0.0F || yaw != 0.0F))
+                const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
+                const bool yawEncoderReady = followSeen && chassis::YawEncoderFeedbackFresh(lastFollow, followAge);
+                bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow, followAge) && localHeadingReady;
+                if (attitudeAvailable && attitude.reference_epoch != chassisImuEpoch)
                 {
-                    chassis::ExternalMotionSample motion{};
-                    if (chassis::GetExternalMotionSample(motion))
+                    chassisImuEpoch = attitude.reference_epoch;
+                    if (commandMode == chassis::Mode::FollowGimbal)
                     {
-                        const float correction = kChassisYawRateCorrectionKp * (yaw - motion.yaw_rate_dps);
-                        yaw += std::clamp(correction, -kChassisMaxYawRateCorrectionDps,
-                                          kChassisMaxYawRateCorrectionDps);
+                        followReady = false; // 参考系重建时撤输出一周期，并从零重新建立斜坡。
+                        StopWheels();
+                    }
+                }
+
+                // 两档和停轮期间都更新里程计，切档不重置地面方向。
+                bool worldHeadingReady = wheelsReady;
+                if (wheelsReady && wheelReferenceReady)
+                {
+                    auto wheelDelta = wheelAngles;
+                    for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                        wheelDelta[i] -= previousWheelAngles[i];
+                    float yawDelta = 0.0F;
+                    worldHeadingReady = planner.EstimateYawDelta(wheelDelta, yawDelta);
+                    if (worldHeadingReady)
+                        worldHeadingDeg = angleMath::Wrap180(worldHeadingDeg + yawDelta);
+                }
+                previousWheelAngles = wheelAngles;
+                wheelReferenceReady = worldHeadingReady; // 反馈断开后重新取轮角基准，保留此前航向。
+
+                // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
+                allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady) &&
+                               (commandMode != chassis::Mode::GimbalFrame || yawEncoderReady) &&
+                               (commandMode != chassis::Mode::WorldFrame || worldHeadingReady);
+                if (allowed)
+                    allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
+                                          chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
+
+                if constexpr (kChassisYawRateCorrectionKp > 0.0F)
+                {
+                    // 跟随模式已有航向控制器，自旋保持自身的速度曲线。
+                    if (allowed && (commandMode == chassis::Mode::NoFollow || commandMode == chassis::Mode::Direct) &&
+                        (vx != 0.0F || vy != 0.0F || yaw != 0.0F))
+                    {
+                        chassis::ExternalMotionSample motion{};
+                        if (chassis::GetExternalMotionSample(motion))
+                        {
+                            const float correction = kChassisYawRateCorrectionKp * (yaw - motion.yaw_rate_dps);
+                            yaw += std::clamp(correction, -kChassisMaxYawRateCorrectionDps,
+                                              kChassisMaxYawRateCorrectionDps);
+                        }
                     }
                 }
             }
@@ -447,7 +452,7 @@ namespace
             // 主动自旋模式保留其独立速度指令。
             const bool braking = allowed && commandMode != chassis::Mode::Spin &&
                                  lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0 &&
-                                 lastCommand.com_yaw_ddps == 0;
+                                 (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0);
             std::array<float, chassis::kWheelCount> target{};
             if (braking)
             {
@@ -455,7 +460,13 @@ namespace
                 yawFollower.Reset();
             }
             else if (allowed)
-                allowed = planner.Update(vx, vy, yaw, dt, target); // 返回输出轴°/s；计算失败同样进入停机分支。
+            {
+                if constexpr (kChassisWheelTestEnabled)
+                    target = chassis::CardinalWheelTargets(lastCommand.com_vx_mmps, lastCommand.com_vy_mmps,
+                                                           kChassisWheelTestSpeedDps);
+                else
+                    allowed = planner.Update(vx, vy, yaw, dt, target);
+            }
             if (!allowed)
             {
                 StopWheels();
@@ -558,6 +569,11 @@ namespace
                 hardware.feedback_id < 0x201U || hardware.feedback_id > 0x208U ||
                 !std::isfinite(hardware.gear_ratio) || hardware.gear_ratio <= 0.0F)
                 return false;
+            if constexpr (kChassisWheelTestEnabled)
+            {
+                if (!(kChassisWheelTestSpeedDps <= kChassisGeometry[i].max_output_speed_dps))
+                    return false;
+            }
             const float peakRotorSpeed = hardware.gear_ratio * kChassisGeometry[i].max_output_speed_dps;
             if (!std::isfinite(peakRotorSpeed) || peakRotorSpeed > std::numeric_limits<int16_t>::max() * 6.0F)
                 return false;
@@ -568,7 +584,10 @@ namespace
                 if (hardware.feedback_id == kChassisWheels[j].feedback_id)
                     return false;
         }
-        return planner.Configure(kChassisGeometry, kChassisMotionLimits);
+        if constexpr (kChassisWheelTestEnabled)
+            return true;
+        else
+            return planner.Configure(kChassisGeometry, kChassisMotionLimits);
     }
 }
 

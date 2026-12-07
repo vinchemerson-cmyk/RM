@@ -21,6 +21,20 @@ namespace chassis
     };
 
     inline constexpr unsigned kWheelCount = 4U; // 固定轮序：左前FL、右前FR、左后BL、右后BR。
+    /** @brief 轮速 PI 联调：按主轴选择单一方向，返回 FL/FR/BL/BR 的逻辑轮轴速度。 */
+    inline std::array<float, kWheelCount> CardinalWheelTargets(int16_t forward, int16_t left, float speedDps)
+    {
+        if (forward == 0 && left == 0)
+            return {};
+        if (std::abs(static_cast<int>(forward)) >= std::abs(static_cast<int>(left)))
+        {
+            const float speed = std::copysign(speedDps, static_cast<float>(forward));
+            return {speed, speed, speed, speed};
+        }
+        const float speed = std::copysign(speedDps, static_cast<float>(left));
+        return {-speed, speed, speed, -speed};
+    }
+
     /** @brief 单个全向轮的固定机械参数，不是机器人在场地中的实时位置。 */
     struct WheelGeometry
     {

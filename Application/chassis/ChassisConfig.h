@@ -57,43 +57,43 @@ kChassisWheels{
     //todo:
     {
         {
-            //FL
+            //FL左前
             .type        = DJI::M3508,
             .feedback_id = 0x203,
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .kp = 0.6, .ki = 0.5F, .kd = 0.0F,
                 .output_min = -4000.0F, .output_max = 4000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
         {
-            //FR
+            //FR右前
             .type        = DJI::M3508,
             .feedback_id = 0x202,
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .kp = 0.6F, .ki = 0.05F, .kd = 0.0F,
                 .output_min = -4000.0F, .output_max = 4000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
         {
-            //BL
+            //BL左后
             .type        = DJI::M3508,
             .feedback_id = 0x204,
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
+                .kp = 0.6F, .ki = 0.05F, .kd = 0.0F,
                 .output_min = -4000.0F, .output_max = 4000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
         {
-            //BR
+            //BR右后
             .type        = DJI::M3508,
             .feedback_id = 0x201,
             .reverse     = false,
@@ -190,6 +190,11 @@ inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
 inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                      // 任一轮反馈达到该年龄即整组撤输出，单位ms而非tick。
+
+// 四轮速度 PI 联调：车体系四方向定速阶跃，false 恢复正常解算。
+inline constexpr bool  kChassisWheelTestEnabled = true;
+inline constexpr float kChassisWheelTestSpeedDps = 360.0F; // 轮轴 °/s。
+static_assert(kChassisWheelTestSpeedDps > 0.0F);
 
 // 外置 IMU 观测超时。偏航纠偏仅在直通/不跟随模式且有运动请求时可参与逆解。
 inline constexpr uint32_t kChassisExternalMotionTimeoutMs = 50U;
