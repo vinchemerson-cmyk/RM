@@ -75,6 +75,22 @@ namespace
         Check(consume(frame) == 1, "Parser recovers on the next frame after a truncation");
         Check(consume(frame) == 1, "Consecutive A3 frames each publish once");
 
+        imu::examen::AngularRateFrame angularRate{};
+        const auto gyro = Command(0xA2U, std::array<std::uint8_t, 12>{
+            0xD2U, 0x04U, 0, 0, 0x2EU, 0xFBU, 0xFFU, 0xFFU, 0xE8U, 0x03U, 0, 0});
+        for (auto byte : gyro)
+            Check(!parser.Push(byte, euler, &angularRate), "A2 does not publish Euler");
+        Check(angularRate.valid, "A2 with valid CRC publishes angular rate");
+        Near(angularRate.body_dps[0], 1.234F, 0.001F, "A2 X uses 0.001 dps per count");
+        Near(angularRate.body_dps[1], -1.234F, 0.001F, "A2 Y is signed little-endian int32");
+        Near(angularRate.body_dps[2], 1.0F, 0.001F, "A2 Z is the last four payload bytes");
+        angularRate = {};
+        auto badGyro = gyro;
+        badGyro.back() ^= 1U;
+        for (auto byte : badGyro)
+            parser.Push(byte, euler, &angularRate);
+        Check(!angularRate.valid, "A2 with bad CRC does not publish angular rate");
+
         imu::examen::HeadingTracker tracker;
         auto heading = tracker.Update(179.0F, 0.005F);
         Near(heading.heading_deg, 179.0F, 0.001F, "Yaw tracker starts from absolute yaw");

@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "imu/Bmi088Heater.h"
 
 namespace chassis
 {

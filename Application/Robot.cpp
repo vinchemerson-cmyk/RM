@@ -17,8 +17,7 @@ namespace
     constexpr size_t kApplicationStackBytes = 4096U +
                                               (InfantryInitialization::ENABLE_USB_SERIAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_VISION_COMM ? 2048U : 0U) +
-                                              (InfantryInitialization::ENABLE_IMU ? 3072U : 0U) +
-                                              (InfantryInitialization::ENABLE_GIMBAL ? 1536U : 0U) +
+                                              1536U + // 每块板各运行一个 EXAMEN 任务。
                                               (InfantryInitialization::ENABLE_SAFETY ? 1024U : 0U) +
                                               (InfantryInitialization::ENABLE_GIMBAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_SHOOT ? 3072U : 0U) +
@@ -36,7 +35,6 @@ namespace
 #include "communication/vision_task.h"
 #include "gimbal/gimbal.h"
 #include "imu/ExamenPitch.h"
-#include "imu/ImuTask.h"
 #include "log/bsp_log.h"
 #include "rc/rc.h"
 #include "safety/safety.h"
@@ -56,11 +54,6 @@ void InfantryInit()
     if constexpr (InfantryInitialization::ENABLE_USB_SERIAL)
     {
         serialTasks::CreateUsbSerialTask();
-    }
-
-    if constexpr (InfantryInitialization::ENABLE_IMU)
-    {
-        imu::CreateTask();
     }
 
     // 双板链路与同路设备统一注册；各模块都须在调度器启动前完成装配，不独占或重启总线。
@@ -87,10 +80,11 @@ void InfantryInit()
         safety::Init();
     }
 
+    imu::examen::CreateTask(InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Chassis);
+
     // 云台任务运行时每周期查询遥控和急停状态。
     if constexpr (InfantryInitialization::ENABLE_GIMBAL)
     {
-        imu::examen::CreateTask();
         gimbal::Init();
     }
 

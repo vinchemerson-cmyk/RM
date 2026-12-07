@@ -1,6 +1,6 @@
 /**
  * @file AttitudeEstimator.cpp
- * @brief BMI088 六轴姿态的四元数互补估计实现。
+ * @brief 六轴姿态的四元数互补估计实现。
  */
 
 #include "AttitudeEstimator.h"

@@ -44,7 +44,6 @@ namespace InfantryInitialization
     // ---------- 两板共有 ----------
     inline constexpr bool ENABLE_USB_SERIAL    = false;  // USB CDC 虚拟串口
     inline constexpr bool ENABLE_VISION_COMM   = (kBoardRole == BoardRole::Gimbal); // 视觉上位机 USB CDC 协议
-    inline constexpr bool ENABLE_IMU           = false;  // BMI088 六轴采样与姿态解算
     inline constexpr bool ENABLE_INTERBOARD    = true;   // 板间业务
     inline constexpr bool ENABLE_ENCODER_UART7 = true;  // 云台 pitch / 底盘四轮遥测
     inline constexpr bool ENABLE_BUZZER        = false; // 两板共享开关

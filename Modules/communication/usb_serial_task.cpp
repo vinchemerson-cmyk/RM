@@ -1,6 +1,6 @@
 /**
  * @file usb_serial_task.cpp
- * @brief USB CDC 虚拟串口周期发送 BMI088 姿态角。
+ * @brief USB CDC 虚拟串口周期发送 EXAMEN 姿态角。
  *
  * USB 枚举后每约 10 ms 读取最新姿态并发送一行文本。CDC 发送是异步的，
  * 静态发送缓冲区只有在上一次发送完成后才会更新。
@@ -12,7 +12,7 @@
 #include <cstdio>
 
 #include "cmsis_os2.h"
-#include "imu/ImuTask.h"
+#include "imu/ExamenPitch.h"
 #include "main.h"
 #include "usbd_cdc.h"
 #include "usbd_cdc_if.h"
@@ -67,8 +67,8 @@ namespace
 				auto* cdc = static_cast<USBD_CDC_HandleTypeDef*>(hUsbDeviceHS.pClassData);
 				if (cdc->TxState == 0U)
 				{
-					imu::AttitudeSample sample{};
-					if (imu::Latest(&sample))
+					imu::examen::EulerSample sample{};
+					if (imu::examen::LatestEuler(sample))
 					{
 						const FixedAngle roll   = ToFixedAngle(sample.roll_deg);
 						const FixedAngle pitch  = ToFixedAngle(sample.pitch_deg);

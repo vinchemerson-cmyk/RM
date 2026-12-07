@@ -14,9 +14,8 @@ Core/Src/main.c        外设初始化 (CubeMX 生成)
 ## 当前状态（2026-12）
 
 - 角色装配由 `RobotConfig.hpp` 的 `BoardRole` 决定, `Robot.cpp` 使用 `if constexpr`。
-- 云台板装配遥控、安全、云台、发射和 EXAMEN 姿态任务; 底盘板装配底盘。两板都启用 UART7 遥测。
-- 板间链路、板载 IMU 和 USB 虚拟串口当前都在编译期关闭 (`ENABLE_INTERBOARD`、`ENABLE_IMU`、`ENABLE_USB_SERIAL` 均为
-  false)。链路关闭时底盘板收不到命令, 轮子保持停止。
+- 云台板装配遥控、安全、云台和发射，底盘板装配底盘。两板各启动一个 EXAMEN 姿态任务，并启用板间链路和 UART7 遥测。
+- `ENABLE_USB_SERIAL` 默认关闭。板间链路断开时，底盘板收不到新鲜命令，轮子保持停止。
 - 云台板 UART7 输出 aim pitch 轴 10 列; 底盘板 UART7 输出四轮 12 列。
 - 遥控为 FS-i6X SBUS, 掉线判定 100ms。
 - 双板装配、CAN 分配和板间协议以 [docs/dual-board-isolation.md](../docs/dual-board-isolation.md) 为准。
@@ -38,7 +37,7 @@ Core/Src/main.c        外设初始化 (CubeMX 生成)
 烧录前必须核对的三件事:
 
 1. **板卡角色**: `INFANTRY_BOARD_GIMBAL` — 云台板为 `1`, 底盘板为 `0`, 两块板必须相反。
-2. **模块开关**: 两板共用的 `ENABLE_INTERBOARD`、`ENABLE_IMU`、`ENABLE_USB_SERIAL`、`ENABLE_ENCODER_UART7`、
+2. **模块开关**: 两板共用的 `ENABLE_INTERBOARD`、`ENABLE_USB_SERIAL`、`ENABLE_ENCODER_UART7`、
    `ENABLE_BUZZER`, 以及按角色派生的遥控、安全、云台、发射、底盘开关。
 3. **FDCAN 分配** (控制器模式在 `Core/Inc/board_can_config.h`):
 

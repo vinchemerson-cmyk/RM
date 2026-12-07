@@ -11,7 +11,7 @@
 #include "communication/interboard.h"
 #include "message_center/message_center.h"
 #include "RobotConfig.hpp"
-#include "imu/ImuTask.h"
+#include "imu/ExamenPitch.h"
 
 namespace
 {
@@ -317,9 +317,30 @@ namespace
                 lastFeederCommand = feederCommand;
                 feederCommandSeen = true;
             }
-            imu::AttitudeSample attitude{};
-            const bool          imuAvailable = imu::Latest(&attitude);
-            const uint32_t      feedbackNow  = osKernelGetTickCount();
+            imu::examen::EulerSample attitude{};
+            imu::examen::AngularRateSample angularRate{};
+            const bool attitudeAvailable = imu::examen::LatestEuler(attitude);
+            const bool angularRateAvailable = imu::examen::LatestAngularRate(angularRate);
+            const uint32_t feedbackNow = osKernelGetTickCount();
+            if (angularRateAvailable)
+                chassis::PublishExternalMotionSample({
+                    .yaw_rate_dps = angularRate.body_dps[2], .sample_tick = angularRate.tick,
+                });
+
+            const bool localHeadingReady = attitudeAvailable && angularRateAvailable &&
+                                           std::fabs(attitude.pitch_deg) < 85.0F &&
+                                           Fresh(feedbackNow, attitude.tick, kChassisFollowImuTimeoutMs) &&
+                                           Fresh(feedbackNow, angularRate.tick, kChassisFollowImuTimeoutMs);
+            float chassisHeadingRateDps = 0.0F;
+            if (localHeadingReady && static_cast<chassis::Mode>(lastCommand.mode) == chassis::Mode::FollowGimbal)
+            {
+                // ZYX：将车体系陀螺角速度转换为世界航向导数。
+                constexpr float kDegToRad = 0.017453292519943295F;
+                const float roll = attitude.roll_deg * kDegToRad;
+                const float pitch = attitude.pitch_deg * kDegToRad;
+                chassisHeadingRateDps = (std::sin(roll) * angularRate.body_dps[1] +
+                                         std::cos(roll) * angularRate.body_dps[2]) / std::cos(pitch);
+            }
 
             const bool commandFresh = commandSeen &&
                                       Fresh(feedbackNow, lastCommandTick, chassis::kCommandTimeoutMs);
@@ -356,9 +377,8 @@ namespace
                                                                           angleMath::AgeMs(
                                                                               feedbackNow, lastFollowTick,
                                                                               osKernelGetTickFreq())) &&
-                               imuAvailable && attitude.heading_valid &&
-                               Fresh(feedbackNow, attitude.tick, kChassisFollowImuTimeoutMs);
-            if (imuAvailable && attitude.reference_epoch != chassisImuEpoch)
+                               localHeadingReady;
+            if (attitudeAvailable && attitude.reference_epoch != chassisImuEpoch)
             {
                 chassisImuEpoch = attitude.reference_epoch;
                 if (commandMode == chassis::Mode::FollowGimbal)
@@ -374,7 +394,7 @@ namespace
                            (commandMode != chassis::Mode::FollowGimbal || followReady);
             if (allowed)
                 allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
-                                      attitude.heading_rate_dps, vx, vy, yaw);
+                                      chassisHeadingRateDps, vx, vy, yaw);
 
             if constexpr (kChassisYawRateCorrectionKp > 0.0F)
             {

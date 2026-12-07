@@ -9,6 +9,7 @@
 
 namespace imu::examen
 {
+    inline constexpr std::uint8_t kAngularRateType = 0xA2U;
     inline constexpr std::uint8_t kEulerType = 0xA3U;
 
     constexpr std::uint8_t Crc(const std::uint8_t* data, std::size_t size)
@@ -40,14 +41,20 @@ namespace imu::examen
         float yaw_deg{};
     };
 
-    /** @brief A3 欧拉帧：[roll][pitch][yaw]，单位 0.01°。 */
+    struct AngularRateFrame
+    {
+        std::array<float, 3> body_dps{};
+        bool valid{};
+    };
+
+    /** @brief 解码 A3 欧拉角，可选输出 A2 三轴角速度。 */
     class EulerParser
     {
     public:
         void Reset() { used_ = 0; }
 
         // 保留跨 DMA 块的半帧，并在丢字节或 CRC 错误时逐字节重新寻找帧头。
-        bool Push(std::uint8_t byte, EulerFrame& euler)
+        bool Push(std::uint8_t byte, EulerFrame& euler, AngularRateFrame* angularRate = nullptr)
         {
             bytes_[used_++] = byte;
             while (used_ != 0U)
@@ -69,6 +76,13 @@ namespace imu::examen
                 }
                 if (used_ < size)
                     return false;
+
+                if (type == kAngularRateType && angularRate != nullptr)
+                {
+                    for (std::size_t axis = 0; axis < angularRate->body_dps.size(); ++axis)
+                        angularRate->body_dps[axis] = 0.001F * static_cast<float>(ReadInt32(bytes_.data() + 3U + 4U * axis));
+                    angularRate->valid = true;
+                }
 
                 if (type == kEulerType)
                 {
@@ -93,6 +107,15 @@ namespace imu::examen
         }
 
     private:
+        static std::int32_t ReadInt32(const std::uint8_t* bytes)
+        {
+            const auto raw = static_cast<std::uint32_t>(bytes[0]) |
+                             (static_cast<std::uint32_t>(bytes[1]) << 8U) |
+                             (static_cast<std::uint32_t>(bytes[2]) << 16U) |
+                             (static_cast<std::uint32_t>(bytes[3]) << 24U);
+            return static_cast<std::int32_t>(raw); // C++20 定义为同余的有符号值。
+        }
+
         static int ReadCentidegrees(std::uint8_t low, std::uint8_t high)
         {
             const int raw = (static_cast<int>(high) << 8) | low;
@@ -104,7 +127,7 @@ namespace imu::examen
             switch (type)
             {
                 case 0xA1U: case kEulerType: return 10U;
-                case 0xA2U: return 16U;
+                case kAngularRateType: return 16U;
                 case 0xA4U: return 12U;
                 case 0xA5U: return 8U;
                 case 0xA8U: case 0x95U: return 6U;
@@ -136,7 +159,7 @@ namespace imu::examen
             std::uint32_t reference_epoch{};
         };
 
-        Output Update(float yaw_deg, float dt_s)
+        Output Update(float yaw_deg, float dt_s, bool reanchor = false)
         {
             if (!std::isfinite(yaw_deg) || !std::isfinite(dt_s) || dt_s <= 0.0F || dt_s > 0.05F)
                 return {heading_deg_, 0.0F, reference_epoch_};
@@ -151,7 +174,7 @@ namespace imu::examen
             }
 
             const float delta = angleMath::Wrap180(yaw_deg - previous_yaw_deg_);
-            if (std::fabs(delta) > kResetJumpDeg)
+            if (reanchor || std::fabs(delta) > kResetJumpDeg)
             {
                 // 传感器重启或航向被重设：重新锚定，并通知控制器重建目标。
                 heading_deg_ = yaw_deg;

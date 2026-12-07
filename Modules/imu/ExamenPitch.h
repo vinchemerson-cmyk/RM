@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace imu::examen
@@ -25,7 +26,16 @@ namespace imu::examen
 
     inline constexpr std::uint32_t kEulerTimeoutMs = 50U;
 
-    void CreateTask();
+    struct AngularRateSample
+    {
+        std::array<float, 3> body_dps{};
+        std::uint32_t tick{};
+        bool valid{};
+    };
+
+    // 上板只订阅 A3，下板另外订阅 A2。
+    void CreateTask(bool subscribeAngularRate = false);
+    bool LatestAngularRate(AngularRateSample& sample);
     bool LatestEuler(EulerSample& sample);
     bool LatestPitch(PitchSample& sample);
 }

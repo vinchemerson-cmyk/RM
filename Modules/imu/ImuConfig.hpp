@@ -1,16 +1,10 @@
-/** @file ImuConfig.hpp @brief 各板 BMI088 安装方向与传感器坐标中的陀螺零偏。 */
+/** @file ImuConfig.hpp @brief 通用的三维旋转矩阵校验和向量变换。 */
 #pragma once
 #include <array>
 
 namespace imu
 {
     using Rotation = std::array<std::array<float, 3>, 3>;
-    // body = R * sensor；机体坐标 x 前、y 左、z 上。云台 body 随枪管 pitch 一起运动。
-    // 默认沿用旧代码的轴向。必须按实物填写：这两个矩阵不是已经实测的安装标定。
-    inline constexpr Rotation kGimbalSensorToBody{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-    inline constexpr Rotation kChassisSensorToBody{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-    inline constexpr std::array<float, 3> kGimbalGyroBiasRadS{};
-    inline constexpr std::array<float, 3> kChassisGyroBiasRadS{};
 
     constexpr float Abs(float value) { return value < 0.0F ? -value : value; }//求绝对值
     constexpr bool ValidRotation(const Rotation& rotation)//合法旋转
@@ -29,8 +23,6 @@ namespace imu
             rotation[0][2] * (rotation[1][0] * rotation[2][1] - rotation[1][1] * rotation[2][0]);
         return Abs(determinant - 1.0F) < 0.001F;
     }
-    static_assert(ValidRotation(kGimbalSensorToBody) && ValidRotation(kChassisSensorToBody),
-                  "IMU mounting matrices must be proper rotations");
 
     inline std::array<float, 3> Rotate(const Rotation& rotation, const std::array<float, 3>& vector)
     {

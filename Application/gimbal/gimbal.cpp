@@ -38,7 +38,6 @@
 #include "algorithm/LADRC/ladrc.h"
 #include "chassis/ChassisConfig.h"
 #include "communication/interboard.h"
-#include "imu/ImuTask.h"
 #include "imu/ExamenPitch.h"
 #include "message_center/message_center.h"
 #include "motor/target.h"
@@ -105,7 +104,11 @@ namespace
 
     /** @brief 角度目标在失联或重新使能时会同步到当前反馈。 */
     gimbal::InertialYawTarget yawPositionTarget{};
-    imu::AttitudeSample       yawControlAttitude{};
+    struct YawAttitude : imu::examen::EulerSample
+    {
+        bool heading_valid{};
+    };
+    YawAttitude yawControlAttitude{};
     uint32_t                  yawReferenceEpoch{};
     bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
     MotorAngleTarget          aim_pitchTarget{};     //aimpitch的目标

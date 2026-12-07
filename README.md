@@ -41,7 +41,7 @@
 | DJI 驱动 | ✅ 已实现 | M3508 / M2006 |
 | 达妙驱动 | ✅ 已实现 | MIT 模式, dm4310 / dm4340 |
 | PID / LQI | ✅ 已实现 | 条件积分抗饱和; LQI 手填增益, 可选上电求解 |
-| 姿态传感器 | 🔶 部分启用 | 云台板使用 USART1 上的 EXAMEN; 板载 BMI088 任务已实现但关闭; 加热未接入 |
+| 姿态传感器 | 两板启用 | 各板通过 USART1 接入本地 EXAMEN；下板订阅 A2 角速度和 A3 欧拉角 |
 | CMSIS-DSP / Kalman | ✅ 编译接入 | C++20; Kalman 头文件已加入工程, 尚未用于控制 |
 
 当前两块板的装配 (详见 [docs/dual-board-isolation.md](docs/dual-board-isolation.md)):
