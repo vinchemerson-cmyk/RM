@@ -465,13 +465,18 @@ namespace
         const serialTasks::ImuTelemetrySample imu{
             .euler = {1, -2, 3, 4}, .gyro_dps = {10, 20, 30}, .euler_valid = true, .gyro_valid = false,
         };
-        auto length = serialTasks::AppendImuTelemetry(line, sizeof(line), std::strlen(line), imu, true);
-        const char* withImu = "0.000,12.500,0.000,0.000,0.000,0.000,0.000,0.000,0,0,1.000,-2.000,3.000,4.000,1,0.000,0.000,0.000,0\n";
-        Check(length == std::strlen(withImu) && std::strcmp(line, withImu) == 0,
-              "IMU channels are appended in one FireWater row and stale gyro values are zeroed");
+        const char* upperImu = "1.000,-2.000,3.000,4.000,1\n";
+        auto length = serialTasks::FormatImuTelemetryLine(line, sizeof(line), imu, false);
+        Check(length == std::strlen(upperImu) && std::strcmp(line, upperImu) == 0,
+              "Gimbal telemetry prints Euler data only");
 
-        char small[] = "1\n";
-        Check(serialTasks::AppendImuTelemetry(small, sizeof(small), 2, imu, false) == 0,
+        const char* lowerImu = "1.000,-2.000,3.000,4.000,1,0.000,0.000,0.000,0\n";
+        length = serialTasks::FormatImuTelemetryLine(line, sizeof(line), imu, true);
+        Check(length == std::strlen(lowerImu) && std::strcmp(line, lowerImu) == 0,
+              "Chassis telemetry also prints gyro channels and zeroes stale data");
+
+        char small[3]{};
+        Check(serialTasks::FormatImuTelemetryLine(small, sizeof(small), imu, false) == 0,
               "IMU telemetry rejects a row that does not fit");
     }
 

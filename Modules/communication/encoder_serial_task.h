@@ -4,10 +4,11 @@
 
 namespace serialTasks
 {
-	enum class ImuTelemetry { Disabled, Euler, EulerAndGyro };
+	/** @brief 单独打印本板 IMU；withGyro 额外输出 A2 三轴角速度。 */
+	void CreateImuSerialTask(bool withGyro);
 	/** @brief 创建 UART7 TX-only 任务；provider 提供同步反馈快照，UART7 不得再注册回环任务。 */
-	void CreateAxisSerialTask(AxisSnapshotProvider provider, ImuTelemetry imu = ImuTelemetry::Disabled);
+	void CreateAxisSerialTask(AxisSnapshotProvider provider);
 
 	/** @brief 创建 UART7 底盘遥测任务；与 CreateAxisSerialTask 共用同一个任务句柄。 */
-	void CreateChassisSerialTask(ChassisSnapshotProvider provider, ImuTelemetry imu = ImuTelemetry::Disabled);
+	void CreateChassisSerialTask(ChassisSnapshotProvider provider);
 }

@@ -91,21 +91,20 @@ namespace serialTasks
 		bool gyro_valid{};
 	};
 
-	/** @brief 在已有 FireWater 行末追加本板 IMU，返回完整行长度。 */
-	inline size_t AppendImuTelemetry(char* buffer, size_t capacity, size_t length,
-	                                 const ImuTelemetrySample& imu, bool withGyro)
+	/** @brief 单独输出本板 IMU 的 FireWater 行，返回完整行长度。 */
+	inline size_t FormatImuTelemetryLine(char* buffer, size_t capacity,
+	                                     const ImuTelemetrySample& imu, bool withGyro)
 	{
-		if (buffer == nullptr || length == 0U || length >= capacity || buffer[length - 1U] != '\n')
-			return 0U;
+		if (buffer == nullptr || capacity == 0U) return 0U;
 
-		size_t offset = length - 1U;
+		size_t offset = 0U;
 		const auto append = [&]<size_t N>(const std::array<float, N>& values, bool valid)
 		{
 			for (float value : values)
 			{
 				char field[24];
 				decimal(valid ? value : 0.0F, field);
-				const int count = std::snprintf(buffer + offset, capacity - offset, ",%s", field);
+				const int count = std::snprintf(buffer + offset, capacity - offset, offset == 0U ? "%s" : ",%s", field);
 				if (count <= 0 || static_cast<size_t>(count) >= capacity - offset)
 					return false;
 				offset += static_cast<size_t>(count);

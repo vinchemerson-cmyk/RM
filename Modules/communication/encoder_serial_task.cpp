@@ -11,7 +11,8 @@ namespace
 	osThreadId_t                 taskHandle       = nullptr;
 	serialTasks::AxisSnapshotProvider feedbackProvider = nullptr;
 	serialTasks::ChassisSnapshotProvider chassisProvider = nullptr;
-	serialTasks::ImuTelemetry imuTelemetry{};
+	enum class ImuTelemetry { Disabled, Euler, EulerAndGyro };
+	ImuTelemetry imuTelemetry{};
 	constexpr osThreadAttr_t     taskAttrs{
 		.name = "EncoderSerialTask", .stack_size = 2048U, .priority = osPriorityNormal,
 	};
@@ -45,11 +46,11 @@ namespace
 				tx.tx_len = static_cast<uint32_t>(serialTasks::FormatAxisTelemetryLine(
 					reinterpret_cast<char*>(tx.tx_buffer.data()), tx.tx_buffer.size(), snapshot, now));
 			}
-			if (tx.tx_len != 0U && imuTelemetry != serialTasks::ImuTelemetry::Disabled)
+			else if (imuTelemetry != ImuTelemetry::Disabled)
 			{
 				imu::examen::EulerSample euler{};
 				imu::examen::AngularRateSample gyro{};
-				const bool withGyro = imuTelemetry == serialTasks::ImuTelemetry::EulerAndGyro;
+				const bool withGyro = imuTelemetry == ImuTelemetry::EulerAndGyro;
 				const bool eulerValid = imu::examen::LatestEuler(euler);
 				const bool gyroValid = withGyro && imu::examen::LatestAngularRate(gyro);
 				const serialTasks::ImuTelemetrySample sample{
@@ -58,8 +59,8 @@ namespace
 					.euler_valid = eulerValid,
 					.gyro_valid = gyroValid,
 				};
-				tx.tx_len = static_cast<uint32_t>(serialTasks::AppendImuTelemetry(
-					reinterpret_cast<char*>(tx.tx_buffer.data()), tx.tx_buffer.size(), tx.tx_len, sample, withGyro));
+				tx.tx_len = static_cast<uint32_t>(serialTasks::FormatImuTelemetryLine(
+					reinterpret_cast<char*>(tx.tx_buffer.data()), tx.tx_buffer.size(), sample, withGyro));
 			}
 			if (tx.tx_len != 0U)
 				(void)uart->Transmit(tx); // BUSY/ERROR 不阻塞，下一周期发送最新快照。
@@ -68,24 +69,31 @@ namespace
 	}
 }
 
-void serialTasks::CreateAxisSerialTask(AxisSnapshotProvider provider, ImuTelemetry imu)
+void serialTasks::CreateImuSerialTask(bool withGyro)
+{
+	if (taskHandle != nullptr) return;
+	imuTelemetry = withGyro ? ImuTelemetry::EulerAndGyro : ImuTelemetry::Euler;
+	taskHandle = osThreadNew(Task, nullptr, &taskAttrs);
+	if (taskHandle == nullptr)
+		Error_Handler();
+}
+
+void serialTasks::CreateAxisSerialTask(AxisSnapshotProvider provider)
 {
 	if (taskHandle != nullptr) return;
 	if (provider == nullptr)
 		Error_Handler();
 	feedbackProvider = provider;
-	imuTelemetry     = imu;
 	taskHandle       = osThreadNew(Task, nullptr, &taskAttrs);
 	if (taskHandle == nullptr)
 		Error_Handler();
 }
 
-void serialTasks::CreateChassisSerialTask(ChassisSnapshotProvider provider, ImuTelemetry imu)
+void serialTasks::CreateChassisSerialTask(ChassisSnapshotProvider provider)
 {
 	if (taskHandle != nullptr) return;
 	if (provider == nullptr) Error_Handler();
 	chassisProvider = provider;
-	imuTelemetry    = imu;
 	taskHandle      = osThreadNew(Task, nullptr, &taskAttrs);
 	if (taskHandle == nullptr) Error_Handler();
 }

@@ -112,13 +112,11 @@ void InfantryInit()
     {
         if constexpr (InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Gimbal)
         {
-            serialTasks::CreateAxisSerialTask(gimbal::GetAimPitchControlSnapshot,
-                                             serialTasks::ImuTelemetry::Euler);
+            serialTasks::CreateImuSerialTask(true); // 上 IMU：A3 欧拉角。
         }
         else
         {
-            serialTasks::CreateChassisSerialTask(chassis::GetTelemetrySnapshot,
-                                                serialTasks::ImuTelemetry::EulerAndGyro);
+            serialTasks::CreateImuSerialTask(true); // 下 IMU：A3 欧拉角和 A2 陀螺仪。
         }
     }
 
