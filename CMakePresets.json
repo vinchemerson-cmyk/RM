@@ -35,6 +35,13 @@
       }
     },
     {
+      "name": "Debug-M2006-Bench",
+      "inherits": "Debug-Chassis",
+      "cacheVariables": {
+        "INFANTRY_M2006_CAN1_BENCH": "ON"
+      }
+    },
+    {
       "name": "Release-Chassis",
       "inherits": "default",
       "cacheVariables": {
@@ -63,6 +70,11 @@
       "name": "Debug-Chassis",
       "inherits": "default-build",
       "configurePreset": "Debug-Chassis"
+    },
+    {
+      "name": "Debug-M2006-Bench",
+      "inherits": "default-build",
+      "configurePreset": "Debug-M2006-Bench"
     },
     {
       "name": "Release-Chassis",

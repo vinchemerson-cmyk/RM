@@ -63,8 +63,8 @@ kChassisWheels{
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.6, .ki = 0.5F, .kd = 0.0F,
-                .output_min = -4000.0F, .output_max = 4000.0F,
+                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .output_min = -8000.0F, .output_max = 8000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
@@ -75,8 +75,8 @@ kChassisWheels{
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.6F, .ki = 0.05F, .kd = 0.0F,
-                .output_min = -4000.0F, .output_max = 4000.0F,
+                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .output_min = -6000.0F, .output_max = 6000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
@@ -87,8 +87,8 @@ kChassisWheels{
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.6F, .ki = 0.05F, .kd = 0.0F,
-                .output_min = -4000.0F, .output_max = 4000.0F,
+                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .output_min = -6000.0F, .output_max = 6000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
@@ -99,8 +99,8 @@ kChassisWheels{
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 0.1F, .ki = 0.05F, .kd = 0.0F,
-                .output_min = -4000.0F, .output_max = 4000.0F,
+                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .output_min = -6000.0F, .output_max = 6000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         }
@@ -185,14 +185,14 @@ static_assert(kChassisFollowConfig.acceleration_dps2 <= kChassisMotionLimits.yaw
 // 右手系规定目标vx前正、vy左正、yaw逆时针正；下面的Sign只修正遥控输入方向。
 // 三个系数相互独立，+1保留通道符号，-1反转；不能用它们补偿单轮电机安装错误。
 inline constexpr float kChassisForwardSign = 1.0F;
-inline constexpr float kChassisLeftSign    = +1.0F;
+inline constexpr float kChassisLeftSign    = -1.0F;
 inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
 inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                      // 任一轮反馈达到该年龄即整组撤输出，单位ms而非tick。
 
 // 四轮速度 PI 联调：车体系四方向定速阶跃，false 恢复正常解算。
-inline constexpr bool  kChassisWheelTestEnabled = true;
+inline constexpr bool  kChassisWheelTestEnabled = false;
 inline constexpr float kChassisWheelTestSpeedDps = 360.0F; // 轮轴 °/s。
 static_assert(kChassisWheelTestSpeedDps > 0.0F);
 
