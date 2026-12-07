@@ -164,7 +164,7 @@ static_assert(kChassisFollowConfig.acceleration_dps2 <= kChassisMotionLimits.yaw
 // 右手系规定目标vx前正、vy左正、yaw逆时针正；下面的Sign只修正遥控输入方向。
 // 三个系数相互独立，+1保留通道符号，-1反转；不能用它们补偿单轮电机安装错误。
 inline constexpr float kChassisForwardSign = 1.0F;
-inline constexpr float kChassisLeftSign    = 1.0F;
+inline constexpr float kChassisLeftSign    = -1.0F;
 inline constexpr float kChassisYawSign     = 1.0F;
 
 inline constexpr float    kChassisStickDeadband     = 0.03F;                     // 归一化幅值死区，0.03表示中位附近3%；须小于1。
