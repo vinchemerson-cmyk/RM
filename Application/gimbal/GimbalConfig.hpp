@@ -13,22 +13,9 @@
 
 #include "fdcan.h"
 #include "main.h"
-#include "yawonetest.hpp"
 #include "../../Modules/algorithm/LQI/lqi.h"
 #include "algorithm/LQI/lqi_config.h"
 #include "motor/target.h"
-
-/**
- *@brief 重复遥控指令对照测试：默认关闭，不改变 DBUS 解析和安全状态。
- */
-inline constexpr bool                            kYawRemoteCommandTestEnabled = false;
-inline constexpr gimbal::RemoteCommandTestConfig kYawRemoteCommandTestConfig{};
-static_assert(kYawRemoteCommandTestConfig.yaw_stick > 0.0F &&
-              kYawRemoteCommandTestConfig.yaw_stick <= 1.0F);
-static_assert(kYawRemoteCommandTestConfig.move_ms > 0U);
-static_assert(static_cast<uint64_t>(kYawRemoteCommandTestConfig.initial_hold_ms) +
-              2ULL * kYawRemoteCommandTestConfig.move_ms +
-              2ULL * kYawRemoteCommandTestConfig.hold_ms < 0x80000000ULL);
 
 /**
  * @brief
@@ -217,20 +204,6 @@ static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTarge
 inline constexpr float kYawSpeedTestMaxDps        = 60.0F;
 inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 
-// 固定转矩单次诊断；默认关闭，不自动执行。
-inline constexpr bool     kYawFixedTorqueTestEnabled        = false;
-inline constexpr float    kYawFixedTorqueTestNm             = 1.3F;
-inline constexpr uint32_t kYawFixedTorqueTestDurationMs     = 200U;
-inline constexpr float    kYawFixedTorqueTestStickThreshold = 0.2F;
-
-
-static_assert(kYawFixedTorqueTestNm > 0.0F && kYawFixedTorqueTestNm <= 3.0F,
-              "Fixed torque diagnostic must stay within the provisional 3 Nm limit");
-static_assert(!kYawFixedTorqueTestEnabled || kYawFixedTorqueTestNm <= kYawSpeedTestTorqueLimitNm,
-              "Enabled fixed torque diagnostic must stay within the yaw torque limit");
-static_assert(kYawFixedTorqueTestDurationMs > 0U && kYawFixedTorqueTestDurationMs <= 500U,
-              "Fixed torque diagnostic duration must stay within 500ms");
-
 /** @brief 云台控制周期及 LQI 转矩限幅；DM 增益必须重新整定后才能实车运动。 */
 inline constexpr float kGimbalControlPeriodS = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm  = 3.0F; //额定3.5
@@ -274,7 +247,7 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
     .k_angle            = 0.4F,
     .k_speed            = 0.015F,
-    .k_integral         = 0.01F,
+    .k_integral         = 0.1F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
@@ -289,7 +262,7 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .k_angle            = 0.35F,
     .k_speed            = 0.006F,
-    .k_integral         = 0.01F,
+    .k_integral         = 0.1F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
@@ -305,7 +278,7 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
     .k_angle            = 0.3F,
     .k_speed            = 0.014F,
-    .k_integral         = 0.01F,
+    .k_integral         = 0.1F,
     .q_angle            = 0.12F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,

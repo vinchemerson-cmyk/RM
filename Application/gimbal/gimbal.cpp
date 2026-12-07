@@ -104,7 +104,6 @@ namespace
     };
 
     /** @brief 角度目标在失联或重新使能时会同步到当前反馈。 */
-    MotorAngleTarget          yawTarget{}; //yaw的目标
     gimbal::InertialYawTarget yawPositionTarget{};
     imu::AttitudeSample       yawControlAttitude{};
     uint32_t                  yawReferenceEpoch{};
@@ -130,13 +129,6 @@ namespace
     serialTasks::AxisSnapshot yawControlSnapshot{};           //yaw控制快照
     serialTasks::AxisSnapshot aim_pitchControlSnapshot{};     //aimpitch控制快照
     serialTasks::AxisSnapshot folding_pitchControlSnapshot{}; //foldingpitch控制快照
-    bool                      yawPulseArmed     = false;      //yaw测试脉冲就绪标志
-    bool                      yawPulseActive    = false;
-    uint32_t                  yawPulseStartTick = 0U;
-    float                     yawPulseDirection = 0.0F;
-    gimbal::yawonetest        remoteCommandTest{};
-    static_assert(!kYawRemoteCommandTestEnabled || !kYawFixedTorqueTestEnabled,
-    "Remote command test and fixed torque test are mutually exclusive");
 
     constexpr osThreadAttr_t taskAttrs = {
         .name       = "GimbalTask",
@@ -516,60 +508,6 @@ namespace
         EnableAxis(motor);
     }
 
-    /** @brief 固定转矩单次测试；松杆/急停/超时撤销指令，不运行速度环。 */
-    void UpdateYawFixedTorqueTest(bool outputAllowed, float stick, uint32_t now)
-    {
-        if (yawMotor == nullptr)
-        {
-            yawPulseActive = yawPulseArmed = false;
-            return;
-        }
-        const auto feedback      = FeedbackSnapshot(*yawMotor);
-        yawControlFeedback       = feedback;
-        yawControlTargetSpeedDps = 0.0F;
-        const bool feedbackFresh = feedback.angle_initialized &&
-                                   now - feedback.last_update_tick <= yawMotor->feedback_timeout_ms;
-        if (!outputAllowed || !feedbackFresh || !std::isfinite(stick))
-        {
-            yawPulseActive = yawPulseArmed = false;
-            StopAxis(*yawMotor, yawTarget, yawLqi);
-            return;
-        }
-        const float direction = std::fabs(stick) >= kYawFixedTorqueTestStickThreshold
-                                    ? (stick > 0.0F ? 1.0F : -1.0F)
-                                    : 0.0F;
-
-        if (direction == 0.0F)
-        {
-            yawPulseActive = false;
-            yawPulseArmed  = true;
-            StopAxis(*yawMotor, yawTarget, yawLqi);
-            return;
-        }
-
-        if (yawPulseArmed)
-        {
-            yawPulseArmed     = false;
-            yawPulseActive    = true;
-            yawPulseDirection = direction;
-            yawPulseStartTick = now;
-        }
-
-        if (!yawPulseActive ||                                        //当前是否正在进行yaw脉冲测试
-            direction != yawPulseDirection ||                         //摇杆方向动了(意图改变)
-            now - yawPulseStartTick >= kYawFixedTorqueTestDurationMs) //持续时间到了
-        {
-            yawPulseActive = false;
-            StopAxis(*yawMotor, yawTarget, yawLqi);
-            return;
-        }
-
-        yawTarget.Reset();
-        yawLqi.Reset();
-        DMMotorSetMITTorque(yawMotor, yawPulseDirection * kYawFixedTorqueTestNm);
-        EnableAxis(yawMotor);
-    }
-
     /** @brief 每周期追踪当前选定的折叠轴编码器目标。 */
     bool UpdateFoldingPitchPreset(std::optional<uint16_t> rawTarget, bool outputAllowed, float dt_s)
     {
@@ -895,13 +833,13 @@ namespace
         const bool outputRequested = OutputRequested(*yawMotor) && !yawMotor->enable_pending;
         snapshot.position_actual_deg = yawControlFeedback.total_angle_deg * kYawMotorToHeadingSign;
         snapshot.speed_actual_dps = yawControlFeedback.speed_dps * kYawMotorToHeadingSign;
-        if constexpr (kYawUseExamen && kYawPositionMode && !kYawFixedTorqueTestEnabled)
+        if constexpr (kYawUseExamen && kYawPositionMode)
         {
             snapshot.position_actual_deg = yawControlAttitude.heading_deg;
             snapshot.speed_actual_dps = yawControlAttitude.heading_rate_dps;
         }
         snapshot.position_target_deg = snapshot.position_actual_deg;
-        if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
+        if constexpr (kYawPositionMode)
         {
             if (yawPositionTarget.Ready())
                 snapshot.position_target_deg = yawPositionTarget.Target();
@@ -912,7 +850,7 @@ namespace
         snapshot.command_torque_nm       = outputRequested ? yawMotor->MIT_controller.ref_torque : 0.0F;
         snapshot.position_loop_torque_nm = outputRequested ? yawLqi.PositionCurrent() : 0.0F;
         snapshot.speed_loop_torque_nm    = outputRequested ? yawLqi.SpeedCurrent() : 0.0F;
-        if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
+        if constexpr (kYawPositionMode)
         {
             snapshot.position_loop_torque_nm *= kYawMotorToHeadingSign;
             snapshot.speed_loop_torque_nm    *= kYawMotorToHeadingSign;
@@ -987,8 +925,7 @@ namespace
         if (angleMath::Fresh(now, lastChassisPublishTick, 10U, frequency))
             return;
         lastChassisPublishTick       = now;
-        constexpr bool normalMode    = !kYawRemoteCommandTestEnabled && !kYawFixedTorqueTestEnabled;
-        const bool     outputEnabled = normalMode && outputAllowed;
+        const bool     outputEnabled = outputAllowed;
         const bool     runRequested  = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
         const auto     mode          = robot::SelectChassisMode(remote, outputEnabled);
         float          vx            = 0.0F,
@@ -1102,7 +1039,7 @@ namespace
                 state.world_yaw_rate_ddps = QuantizeCommand(yawControlAttitude.heading_rate_dps, 10.0F);
                 state.flags               |= chassis::kYawFollowInertialValid;
             }
-            if (normalMode && outputAllowed && yawStabilizing && yawMotor != nullptr &&
+            if (outputAllowed && yawStabilizing && yawMotor != nullptr &&
                 OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
                 FeedbackSnapshot(*yawMotor).state == DM_STATE_ENABLE)
                 state.flags |= chassis::kYawFollowStabilized;
@@ -1199,26 +1136,12 @@ namespace
                                           remote.CH10_SWD_e == rc::CH_SW_Status_c::UP;
 
             //对命令归一化
-            float yawStick   = rc::Normalize(remote.channels[0]); //yaw摇杆值
-            float pitchStick = rc::Normalize(remote.channels[1]); //pitch摇杆值
+            const float yawStick   = rc::Normalize(remote.channels[0]); //yaw摇杆值
+            const float pitchStick = rc::Normalize(remote.channels[1]); //pitch摇杆值
 
-            //YAW的调试模式
-            //todo:按键映射
-            if constexpr (kYawRemoteCommandTestEnabled)
-            {
-                const bool allowed = yawOutputAllowed &&
-                                     yawMotor != nullptr && FeedbackSnapshot(*yawMotor).angle_initialized &&
-                                     remote.CH9_SWC_e == rc::CH_SW_Status_c::MIDDLE;
-                const bool requested = remote.CH10_SWD_e == rc::CH_SW_Status_c::UP;
-                yawStick             = remoteCommandTest.Update(now, allowed, requested,
-                                                                kYawRemoteCommandTestConfig);
-                pitchStick = 0.0F;
-            }
             if (yawStartup.Poll(kYawCanPeriodTicks))
             {
-                if constexpr (kYawFixedTorqueTestEnabled)
-                    UpdateYawFixedTorqueTest(yawOutputAllowed, yawStick, now);
-                else if constexpr (kYawPositionMode)
+                if constexpr (kYawPositionMode)
                     UpdateYawPosition(yawOutputAllowed, yawStick, dt_s);
             }
             else if (yawMotor != nullptr)
@@ -1240,7 +1163,7 @@ namespace
 
             // 周期发送MIT控制帧，并检查使能后的反馈状态。
             DMMotorTask();
-            if constexpr (kYawPositionMode && !kYawFixedTorqueTestEnabled)
+            if constexpr (kYawPositionMode)
             {
                 if (yawControlRequested && yawMotor != nullptr && !OutputRequested(*yawMotor))
                 {
