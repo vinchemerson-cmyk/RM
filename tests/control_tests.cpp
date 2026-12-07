@@ -399,16 +399,11 @@ namespace
             {
                 remote.CH9_SWC_e = left;
                 remote.CH10_SWD_e = right;
-                const bool follow = left == Switch::DOWN && right == Switch::UP;
-                const bool normal = left == Switch::MIDDLE;
-                Check((robot::SelectChassisMode(remote, true) == chassis::Mode::FollowGimbal) == follow,
-                      "Only approved DOWN/UP gesture selects follow");
-                Check(robot::ChassisRunRequested(remote, true, Switch::MIDDLE) == (normal || follow),
-                      "Mode selection and run permission agree for every gesture");
-                Check(robot::ChassisRunRequested(remote, true, Switch::DOWN) ==
-                          (left == Switch::DOWN && right != Switch::DOWN),
-                      "Configured SWC DOWN requests run unless both switches are down");
-                Check(!robot::ChassisRunRequested(remote, false, Switch::MIDDLE), "Safety off prevents run");
+                const auto expected = right == Switch::DOWN ? chassis::Mode::Disabled :
+                    left == Switch::UP ? chassis::Mode::GimbalFrame :
+                    left == Switch::MIDDLE ? chassis::Mode::WorldFrame : chassis::Mode::Disabled;
+                Check(robot::SelectChassisMode(remote, true) == expected,
+                      "SWC UP uses gimbal frame, MIDDLE uses world frame, DOWN stops");
                 Check(robot::SelectChassisMode(remote, false) == chassis::Mode::Disabled, "Safety off selects disabled");
             }
     }
@@ -518,6 +513,9 @@ namespace
                     const float moment = -0.236F * std::cos(-45 * angleMath::kDegToRad) +
                                           0.236F * std::sin(-45 * angleMath::kDegToRad);
                     const float executableYaw = wheel[0] * 0.072F / moment;
+                    float estimatedYaw = 0.0F;
+                    Check(planner.EstimateYawDelta(wheel, estimatedYaw), "Wheel projection estimates chassis yaw");
+                    Near(estimatedYaw, executableYaw, 0.002F, "Wheel projection recovers pure chassis rotation");
                     chassisRate += (executableYaw - chassisRate) * dt / 0.08F;
                     chassisAngle += chassisRate * dt;
                     const float gunAcceleration = (physicalGunTorque - drag *

@@ -66,7 +66,7 @@ kChassisWheels{
             //FR
             .type        = DJI::M3508,
             .feedback_id = 0x202,
-            .reverse     = true,
+            .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F
         },
         {
@@ -80,7 +80,7 @@ kChassisWheels{
             //BR
             .type        = DJI::M3508,
             .feedback_id = 0x201,
-            .reverse     = true,
+            .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F
         }
     },
@@ -98,28 +98,28 @@ kChassisGeometry{
             .y_m                  = +0.174F,
             .drive_direction_deg  = -45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 300,
+            .max_output_speed_dps = 900,
         },
         { // 右前 FR
             .x_m                  = +0.174F,
             .y_m                  = -0.174F,
             .drive_direction_deg  = 45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 300,
+            .max_output_speed_dps = 900,
         },
         { // 左后 BL
             .x_m                  = -0.174F,
             .y_m                  = +0.174F,
             .drive_direction_deg  = 45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 300,
+            .max_output_speed_dps = 900,
         },
         { // 右后 BR
             .x_m                  = -0.174F,
             .y_m                  = -0.174F,
             .drive_direction_deg  = -45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 300,
+            .max_output_speed_dps = 900,
         },
     }
 };
@@ -178,7 +178,7 @@ inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                     
  *       后续根据电机型号、负载和功率预算调整；此配置不会注册或使能电机。
  */
 inline constexpr PID_Init_Config_s kChassisWheelSpeedPi{
-    .kp           = 0.04F,    // P项：速度误差乘kp，误差单位为转子°/s，输出为电流指令码。
+    .kp           = 0.1F,    // P项：速度误差乘kp，误差单位为转子°/s，输出为电流指令码。
     .ki           = 0.05F,    // I项：累计速度误差*实际dt，再乘ki；增大可消除静差，也可能增加超调。
     .kd           = 0.0F,     // D为0，当前只使用PI；不对带噪声的轮速反馈做微分。
     .output_min   = -4000.0F, // PI总输出下限，单位指令码，不能直接解释为-4000A。
