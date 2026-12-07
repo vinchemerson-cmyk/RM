@@ -692,6 +692,17 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
     HAL_NVIC_SetPriority(USART1_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(USART1_IRQn);
   /* USER CODE BEGIN USART1_MspInit 1 */
+    /* CtrBoard-H7 routes the USART1 connector RX to PA10.
+       Override the existing PB7 assignment until the CubeMX project is regenerated. */
+    HAL_GPIO_DeInit(GPIOB, GPIO_PIN_7);
+    GPIO_InitTypeDef rxPin = {
+      .Pin = GPIO_PIN_10,
+      .Mode = GPIO_MODE_AF_PP,
+      .Pull = GPIO_NOPULL,
+      .Speed = GPIO_SPEED_FREQ_LOW,
+      .Alternate = GPIO_AF7_USART1
+    };
+    HAL_GPIO_Init(GPIOA, &rxPin);
 
   /* USER CODE END USART1_MspInit 1 */
   }
@@ -902,6 +913,7 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
     /* USART1 interrupt Deinit */
     HAL_NVIC_DisableIRQ(USART1_IRQn);
   /* USER CODE BEGIN USART1_MspDeInit 1 */
+    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_10);
 
   /* USER CODE END USART1_MspDeInit 1 */
   }

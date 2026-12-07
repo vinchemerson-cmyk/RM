@@ -44,7 +44,7 @@
 
 ### 下板 EXAMEN 接入
 
-下板 USART1 使用 921600 baud、8N1、3.3 V TTL。EXAMEN TX 接下板 PB7（RX），EXAMEN RX 接下板 PA9（TX），共地，模块用稳定 5 V 供电。通过 EXAMEN 自身的安装映射将输出轴对齐为 X 向前、Y 向左、Z 向上。
+下板 USART1 使用 921600 baud、8N1、3.3 V TTL。EXAMEN TX 接下板 PA10（RX），EXAMEN RX 接下板 PA9（TX），共地，模块用稳定 5 V 供电。通过 EXAMEN 自身的安装映射将输出轴对齐为 X 向前、Y 向左、Z 向上。
 
 固件自动订阅 200 Hz 的 A2 角速度和 A3 欧拉角。`FollowGimbal` 使用本板 A2/A3 计算航向角速度，任一帧过期或上板跟随数据无效时保持停轮。A2 的 Z 轴角速度也进入 `GetExternalMotionSample()`。直通/不跟随模式的纠偏增益 `kChassisYawRateCorrectionKp` 默认是零，实测方向后再调。
 

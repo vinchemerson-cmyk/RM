@@ -80,6 +80,18 @@ void InfantryInit()
         safety::Init();
     }
 
+    if constexpr (InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Gimbal)
+    {
+        // CtrBoard-H7 PC15 enables the external 5 V rail used by the USART1 connector.
+        GPIO_InitTypeDef powerEnable{};
+        powerEnable.Pin = GPIO_PIN_15;
+        powerEnable.Mode = GPIO_MODE_OUTPUT_PP;
+        powerEnable.Pull = GPIO_NOPULL;
+        powerEnable.Speed = GPIO_SPEED_FREQ_LOW;
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_15, GPIO_PIN_SET);
+        HAL_GPIO_Init(GPIOC, &powerEnable);
+    }
+
     imu::examen::CreateTask(InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Chassis);
 
     // 云台任务运行时每周期查询遥控和急停状态。

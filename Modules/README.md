@@ -155,7 +155,7 @@ C 实现, 最新值邮箱 (队列深度 1): `PubRegister` / `PubPushMessage` 发
 
 `ExamenProtocol.hpp` 定义纯逻辑的帧解析, `ExamenPitch.cpp` 负责串口接收和任务。
 
-- **链路**: USART1 (PA9 TX / PB7 RX, 921600 8N1), DMA+Idle 接收。
+- **链路**: USART1 (PA9 TX / PA10 RX, 921600 8N1), DMA+Idle 接收。
 - **帧格式**: 帧头 `0x36 0xAF`; 欧拉角帧类型 `0xA3`, 负载为 roll、pitch、yaw 三个小端 `int16` (单位 0.01°), 末尾为 CRC-8。
 - **订阅**: 上电后依次发送停止、订阅 (200Hz)、启动三条命令; 超过 50ms 没有新样本视为无效, 任务每 500ms 检查一次,
   无数据时重新订阅。
