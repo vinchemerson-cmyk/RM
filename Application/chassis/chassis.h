@@ -32,6 +32,20 @@ namespace chassis
         uint32_t feedback_tick{},  tx_attempts{}, tx_failures{}; // 最近反馈tick / 累计发送入队尝试 / 累计入队失败。
     };
 
+    /** @brief 外置 IMU 转换后的车体系运动观测，x 前、y 左、z 上。 */
+    struct ExternalMotionSample
+    {
+        float yaw_rate_dps{}; // 绕车体 +z 的角速度，俯视逆时针为正。
+        float accel_x_mps2{}, accel_y_mps2{}; // 可选，已扣除重力的平面线加速度。
+        uint32_t sample_tick{}; // 下板本地 RTOS tick，在样本接收时记录。
+        bool planar_accel_valid{};
+    };
+
+    // 外置 IMU 解码任务发布，通过 BSP 配置物理接口并完成轴向转换。任务上下文调用。
+    // 无效样本会清除旧观测。读取返回 false 时 output 清零。
+    void PublishExternalMotionSample(const ExternalMotionSample& sample);
+    bool GetExternalMotionSample(ExternalMotionSample& output);
+
     // RTOS已初始化但调度器尚未启动时显式调用；成功表示四轮已注册且任务已创建，不表示电机已运动。
     // Robot.cpp 按 ENABLE_CHASSIS 装配本模块；硬件未确认时返回 false，调用方记录日志后继续启动。
     // 部分注册或任务创建失败后不自动重试，已经占用的驱动池不会自动回收。

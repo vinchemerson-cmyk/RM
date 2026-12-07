@@ -188,6 +188,14 @@ inline constexpr PID_Init_Config_s kChassisWheelSpeedPi{
 };
 static_assert(kChassisWheelSpeedPi.kd == 0.0F, "Chassis wheel control uses PI only");
 
+// 外置 IMU 观测超时。偏航纠偏仅在直通/不跟随模式且有运动请求时可参与逆解。
+inline constexpr uint32_t kChassisExternalMotionTimeoutMs = 50U;
+inline constexpr float kChassisYawRateCorrectionKp = 0.0F; // 0 关闭纠偏，观测仍可读取。
+inline constexpr float kChassisMaxYawRateCorrectionDps = 10.0F;
+static_assert(kChassisYawRateCorrectionKp >= 0.0F);
+static_assert(kChassisMaxYawRateCorrectionDps > 0.0F &&
+              kChassisMaxYawRateCorrectionDps <= kChassisMotionLimits.max_yaw_dps);
+
 inline constexpr float kChassisControlPeriodS = 0.001F; // 标称控制周期1ms，单位s；实际dt由相邻tick计算。
 
 inline constexpr float kChassisMaxDtS = 0.1F; // 可接受的实际dt上限，超过则停机；不是把异常dt裁成此值继续运动。

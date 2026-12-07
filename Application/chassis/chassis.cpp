@@ -1,5 +1,6 @@
 /** @file chassis.cpp @brief 底盘模式、云台跟随、四全向轮解算与速度闭环。 */
 #include "chassis.h"
+#include <algorithm>
 #include <cmath>
 #include "bsp_log.h"
 #include "RobotCommand.hpp"
@@ -25,6 +26,8 @@ namespace
     std::array<ChassisSingleMotor, chassis::kWheelCount> wheels{}; // 轮序始终为FL/FR/BL/BR。
     DJI_Motor_s*                                         feederMotor{};
     chassis::WheelVelocityPlanner                        planner{}; // 车体斜坡、全向轮逆解及统一轮速限幅。
+    chassis::ExternalMotionSample externalMotion{};
+    bool externalMotionSeen{};
     chassis::YawFollower                                 yawFollower{};
     feeder::Controller                                   feederController{kFeederControlConfig};
     osThreadId_t                                         taskHandle{};            // RTOS任务句柄，不是电机指针；非空表示创建任务成功。
@@ -373,6 +376,22 @@ namespace
                 allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
                                       attitude.heading_rate_dps, vx, vy, yaw);
 
+            if constexpr (kChassisYawRateCorrectionKp > 0.0F)
+            {
+                // 跟随模式已有航向控制器，自旋保持自身的速度曲线。
+                if (allowed && (commandMode == chassis::Mode::NoFollow || commandMode == chassis::Mode::Direct) &&
+                    (vx != 0.0F || vy != 0.0F || yaw != 0.0F))
+                {
+                    chassis::ExternalMotionSample motion{};
+                    if (chassis::GetExternalMotionSample(motion))
+                    {
+                        const float correction = kChassisYawRateCorrectionKp * (yaw - motion.yaw_rate_dps);
+                        yaw += std::clamp(correction, -kChassisMaxYawRateCorrectionDps,
+                                          kChassisMaxYawRateCorrectionDps);
+                    }
+                }
+            }
+
             std::array<float, chassis::kWheelCount> target{};
             if (allowed)
                 allowed = planner.Update(vx, vy, yaw, dt, target); // 返回输出轴°/s；计算失败同样进入停机分支。
@@ -574,6 +593,33 @@ bool chassis::Init()
         return false;
     }
     return true;
+}
+
+void chassis::PublishExternalMotionSample(const ExternalMotionSample& sample)
+{
+    auto checked = sample;
+    const bool rateValid = std::isfinite(checked.yaw_rate_dps);
+    checked.planar_accel_valid = checked.planar_accel_valid && std::isfinite(checked.accel_x_mps2) &&
+                                 std::isfinite(checked.accel_y_mps2);
+    if (!checked.planar_accel_valid)
+        checked.accel_x_mps2 = checked.accel_y_mps2 = 0.0F;
+
+    taskENTER_CRITICAL();
+    externalMotion = rateValid ? checked : ExternalMotionSample{};
+    externalMotionSeen = rateValid;
+    taskEXIT_CRITICAL();
+}
+
+bool chassis::GetExternalMotionSample(ExternalMotionSample& output)
+{
+    taskENTER_CRITICAL();
+    const auto sample = externalMotion;
+    const bool seen = externalMotionSeen;
+    taskEXIT_CRITICAL();
+
+    const bool fresh = seen && Fresh(osKernelGetTickCount(), sample.sample_tick, kChassisExternalMotionTimeoutMs);
+    output = fresh ? sample : ExternalMotionSample{};
+    return fresh;
 }
 
 chassis::WheelControlSnapshot chassis::GetWheelControlSnapshot(Wheel wheel)
