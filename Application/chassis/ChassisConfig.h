@@ -58,7 +58,7 @@ kChassisWheels{
         {
             //FL
             .type        = DJI::M3508,
-            .feedback_id = 0x201,
+            .feedback_id = 0x203,
             .reverse     = true,
             .gear_ratio  = 17
         },
@@ -72,14 +72,14 @@ kChassisWheels{
         {
             //BL
             .type        = DJI::M3508,
-            .feedback_id = 0x203,
+            .feedback_id = 0x204,
             .reverse     = true,
             .gear_ratio  = 17
         },
         {
             //BR
             .type        = DJI::M3508,
-            .feedback_id = 0x204,
+            .feedback_id = 0x201,
             .reverse     = true,
             .gear_ratio  = 17
         }
