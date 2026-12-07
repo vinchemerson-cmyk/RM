@@ -930,7 +930,13 @@ namespace
         lastChassisPublishTick       = now;
         const bool     outputEnabled = outputAllowed;
         const bool     runRequested  = robot::ChassisRunRequested(remote, outputEnabled, kChassisRunSwitch);
-        const auto     mode          = robot::SelectChassisMode(remote, outputEnabled);
+        auto mode = robot::SelectChassisMode(remote, outputEnabled);
+        if constexpr (!InfantryInitialization::ENABLE_EXAMEN_IMU)
+        {
+            // 保留行驶档位，禁用依赖两板姿态的跟随，平移指令按车体系解释。
+            if (mode == chassis::Mode::FollowGimbal)
+                mode = chassis::Mode::NoFollow;
+        }
         float          vx            = 0.0F,
                        vy            = 0.0F;
         if (runRequested)

@@ -17,7 +17,7 @@ namespace
     constexpr size_t kApplicationStackBytes = 4096U +
                                               (InfantryInitialization::ENABLE_USB_SERIAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_VISION_COMM ? 2048U : 0U) +
-                                              1536U + // 每块板各运行一个 EXAMEN 任务。
+                                              (InfantryInitialization::ENABLE_EXAMEN_IMU ? 1536U : 0U) +
                                               (InfantryInitialization::ENABLE_SAFETY ? 1024U : 0U) +
                                               (InfantryInitialization::ENABLE_GIMBAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_SHOOT ? 3072U : 0U) +
@@ -92,7 +92,8 @@ void InfantryInit()
         HAL_GPIO_Init(GPIOC, &powerEnable);
     }
 
-    imu::examen::CreateTask(InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Chassis);
+    if constexpr (InfantryInitialization::ENABLE_EXAMEN_IMU)
+        imu::examen::CreateTask(InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Chassis);
 
     // 云台任务运行时每周期查询遥控和急停状态。
     if constexpr (InfantryInitialization::ENABLE_GIMBAL)
@@ -124,11 +125,17 @@ void InfantryInit()
     {
         if constexpr (InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Gimbal)
         {
-            serialTasks::CreateImuSerialTask(true); // 上 IMU：A3 欧拉角。
+            if constexpr (InfantryInitialization::ENABLE_EXAMEN_IMU)
+                serialTasks::CreateImuSerialTask(false);
+            else
+                serialTasks::CreateAxisSerialTask(gimbal::GetYawControlSnapshot);
         }
         else
         {
-            serialTasks::CreateImuSerialTask(true); // 下 IMU：A3 欧拉角和 A2 陀螺仪。
+            if constexpr (InfantryInitialization::ENABLE_EXAMEN_IMU)
+                serialTasks::CreateImuSerialTask(true);
+            else
+                serialTasks::CreateChassisSerialTask(chassis::GetTelemetrySnapshot);
         }
     }
 
