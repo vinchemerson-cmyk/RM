@@ -13,7 +13,7 @@ namespace chassis
 {
     struct FollowConfig
     {
-        float angle_gain_per_s{1.5F};
+        float angle_gain_per_s{3.5F};
         float rate_feedback_gain{0.2F};
         float deadband_deg{1.0F};
         float alignment_deg{};

@@ -437,7 +437,8 @@ namespace
                                           chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
                     if (allowed && gimbalAngleFollow)
                     {
-                        const float gimbalDeg = static_cast<float>(lastFollow.relative_yaw_cdeg) / 100.0F;
+                        // 将云台上报转角的正向映射到底盘偏航闭环。
+                        const float gimbalDeg = -static_cast<float>(lastFollow.relative_yaw_cdeg) / 100.0F;
                         yaw = yawIncrementFollower.Update(kChassisFollowConfig, gimbalDeg, yawDeltaDeg);
                     }
                 }
