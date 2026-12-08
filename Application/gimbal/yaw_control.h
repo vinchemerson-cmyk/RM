@@ -7,6 +7,17 @@
 
 namespace gimbal
 {
+    struct WorldYaw
+    {
+        float heading_deg{};
+        float rate_dps{};
+    };
+
+    inline WorldYaw ComposeWorldYaw(float bodyDeg, float bodyRateDps, float relativeDeg, float relativeRateDps)
+    {
+        return {angleMath::Wrap180(bodyDeg + relativeDeg), bodyRateDps + relativeRateDps};
+    }
+
     class InertialYawTarget
     {
         public:

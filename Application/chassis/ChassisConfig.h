@@ -119,28 +119,28 @@ kChassisGeometry{
             .y_m                  = +0.174F,
             .drive_direction_deg  = -45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 900,
+            .max_output_speed_dps = 3000,
         },
         { // 右前 FR
             .x_m                  = +0.174F,
             .y_m                  = -0.174F,
             .drive_direction_deg  = 45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 900,
+            .max_output_speed_dps = 3000,
         },
         { // 左后 BL
             .x_m                  = -0.174F,
             .y_m                  = +0.174F,
             .drive_direction_deg  = 45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 900,
+            .max_output_speed_dps = 3000,
         },
         { // 右后 BR
             .x_m                  = -0.174F,
             .y_m                  = -0.174F,
             .drive_direction_deg  = -45,
             .radius_m             = 0.0765F,
-            .max_output_speed_dps = 900,
+            .max_output_speed_dps = 3000,
         },
     }
 };
@@ -148,10 +148,10 @@ kChassisGeometry{
 inline constexpr chassis::MotionLimits
 kChassisMotionLimits{
     //todo:电机的限制
-    .max_translation_mps           = 25,
-    .max_yaw_dps                   = 360,
-    .translation_acceleration_mps2 = 3,
-    .yaw_acceleration_dps2         = 45
+    .max_translation_mps           = 80,
+    .max_yaw_dps                   = 720,
+    .translation_acceleration_mps2 = 30,
+    .yaw_acceleration_dps2         = 720
 };
 
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
@@ -177,6 +177,8 @@ static_assert(kChassisForwardChannel < rc::CHANNEL_COUNT && kChassisLeftChannel 
 inline constexpr unsigned              kChassisFollowForwardChannel = 3U;
 inline constexpr unsigned              kChassisFollowLeftChannel    = 2U;
 inline constexpr float kChassisGimbalFrameOffsetDeg = 180.0F;               // SWC 上档：编码器航向到云台前向的安装偏角。
+inline constexpr float kChassisGimbalFrameYawSign = -1.0F; // 上板相对 Yaw 正向到车体偏航正向。
+static_assert(kChassisGimbalFrameYawSign == 1.0F || kChassisGimbalFrameYawSign == -1.0F);
 inline constexpr chassis::FollowConfig kChassisFollowConfig{};
 inline constexpr uint32_t              kChassisFollowImuTimeoutMs = 20U;
 static_assert(kChassisFollowForwardChannel < rc::CHANNEL_COUNT && kChassisFollowLeftChannel < rc::CHANNEL_COUNT);

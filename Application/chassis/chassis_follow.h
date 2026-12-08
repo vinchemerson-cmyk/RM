@@ -13,12 +13,12 @@ namespace chassis
 {
     struct FollowConfig
     {
-        float angle_gain_per_s{3.5F};
+        float angle_gain_per_s{5.5F};
         float rate_feedback_gain{0.2F};
         float deadband_deg{1.0F};
         float alignment_deg{};
-        float max_yaw_dps{180.0F};
-        float acceleration_dps2{15.0F};
+        float max_yaw_dps{720.0F};
+        float acceleration_dps2{360.0F};
 
         [[nodiscard]] bool IsValid() const
         {
@@ -58,37 +58,26 @@ namespace chassis
         return std::isfinite(vx) && std::isfinite(vy);
     }
 
-    class YawIncrementFollower
+    inline bool YawOdometryValid(const YawOdometry& odometry)
     {
-        public:
-            void Reset()
-            {
-                ready_ = false;
-                remaining_deg_ = 0.0F;
-            }
+        return odometry.version == kYawOdometryVersion && odometry.epoch != 0U &&
+               odometry.heading_cdeg >= -18000 && odometry.heading_cdeg <= 18000;
+    }
 
-            // 云台相对车体的转角是输入，四轮估算的车体转角是位置反馈。
-            float Update(const FollowConfig& config, float gimbalDeg, float chassisDeltaDeg)
-            {
-                if (ready_)
-                {
-                    const float gimbalDeltaDeg = angleMath::Wrap180(gimbalDeg - previous_gimbal_deg_);
-                    remaining_deg_ += gimbalDeltaDeg - chassisDeltaDeg;
-                }
-                previous_gimbal_deg_ = gimbalDeg;
-                ready_ = true;
+    inline bool HeadingTargetMatchesOdometry(const YawFollowState& state, uint16_t epoch)
+    {
+        return epoch != 0U && state.odometry_epoch == epoch &&
+               (state.flags & kYawFollowHeadingTargetValid) != 0U &&
+               state.target_world_yaw_cdeg >= -18000 && state.target_world_yaw_cdeg <= 18000;
+    }
 
-                // 只对单次编码器差值解回绕，累计欠转角可超过半圈。
-                if (std::fabs(remaining_deg_) <= config.deadband_deg)
-                    return 0.0F;
-                return std::clamp(config.angle_gain_per_s * remaining_deg_, -config.max_yaw_dps, config.max_yaw_dps);
-            }
-
-        private:
-            bool ready_{};
-            float previous_gimbal_deg_{};
-            float remaining_deg_{};
-    };
+    inline float HeadingFollowRate(const FollowConfig& config, float targetDeg, float headingDeg)
+    {
+        const float error = angleMath::Wrap180(targetDeg - headingDeg);
+        if (std::fabs(error) <= config.deadband_deg)
+            return 0.0F;
+        return std::clamp(config.angle_gain_per_s * error, -config.max_yaw_dps, config.max_yaw_dps);
+    }
 
     class YawFollower
     {

@@ -77,16 +77,19 @@ namespace chassis
         std::uint16_t sequence{};
         std::uint8_t  flags{};
         std::uint8_t  version{};
+        std::int16_t  target_world_yaw_cdeg{}; // 云台保持的对地目标航向，0.01°。
+        std::uint16_t odometry_epoch{};        // 目标所用的下板里程计参考。
     };
 
-    static_assert(sizeof(YawFollowState) == 12U);
+    static_assert(sizeof(YawFollowState) == 16U);
     static_assert(std::is_trivially_copyable_v<YawFollowState>);
     inline constexpr std::uint8_t kYawFollowEncoderValid  = 1U << 0U;
     inline constexpr std::uint8_t kYawFollowInertialValid = 1U << 1U;
     inline constexpr std::uint8_t kYawFollowStabilized    = 1U << 2U;
     inline constexpr std::uint8_t kYawFollowRequiredFlags =
         kYawFollowEncoderValid | kYawFollowInertialValid | kYawFollowStabilized;
-    inline constexpr std::uint8_t  kYawFollowVersion           = 1U;
+    inline constexpr std::uint8_t  kYawFollowHeadingTargetValid = 1U << 3U;
+    inline constexpr std::uint8_t  kYawFollowVersion           = 2U;
     inline constexpr std::uint8_t  kYawFollowTopicId           = 3U;
     inline char                    kYawFollowTopicName[]       = "gimbal/yaw_follow";
     inline constexpr std::uint32_t kYawFollowTimeoutMs         = 30U;
@@ -94,6 +97,24 @@ namespace chassis
     inline constexpr std::uint32_t kYawFollowRxMaxAgeMs        = 10U;
     // 给发送排队和总线传输预留年龄余量；接收后再按本板 ISR 到达时间累计年龄。
     inline constexpr std::uint32_t kYawFollowTransportMarginMs = 10U;
+
+    // 下板发送四轮里程计；epoch=0 时航向和角速度无效。
+    struct YawOdometry
+    {
+        std::int16_t  heading_cdeg{};  // 车体对地航向，逆时针正，0.01°。
+        std::int16_t  rate_ddps{};     // 实测偏航角速度，0.1°/s。
+        std::uint16_t epoch{};
+        std::uint8_t  version{};
+        std::uint8_t  reserved{};
+    };
+
+    static_assert(sizeof(YawOdometry) == 8U);
+    static_assert(std::is_trivially_copyable_v<YawOdometry>);
+    inline constexpr std::uint8_t  kYawOdometryTopicId = 5U;
+    inline char                    kYawOdometryTopicName[] = "chassis/yaw_odometry";
+    inline constexpr std::uint8_t  kYawOdometryVersion = 1U;
+    inline constexpr std::uint32_t kYawOdometryPeriodMs = 10U;
+    inline constexpr std::uint32_t kYawOdometryTimeoutMs = 30U;
 }
 
 namespace gimbal

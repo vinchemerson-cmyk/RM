@@ -29,7 +29,7 @@ namespace
     chassis::ExternalMotionSample externalMotion{};
     bool externalMotionSeen{};
     chassis::YawFollower                                 yawFollower{};
-    chassis::YawIncrementFollower                        yawIncrementFollower{};
+    Publisher_t*                                         yawOdometryPublisher{};
     feeder::Controller                                   feederController{kFeederControlConfig};
     osThreadId_t                                         taskHandle{};            // RTOS任务句柄，不是电机指针；非空表示创建任务成功。
     bool                                                 registrationAttempted{}; // 记录是否开始占用驱动静态池；部分失败后禁止自动重复注册。
@@ -49,6 +49,34 @@ namespace
         // 比较“tick差*1000”和“毫秒上限*tick频率”，避免默认tick必然等于1ms。
         // 乘法前提升为uint64_t，减少长时间差乘1000时的整数溢出风险。
         return angleMath::Fresh(now, sample, timeoutMs, osKernelGetTickFreq());
+    }
+
+    void PublishYawOdometry(float headingDeg, uint16_t epoch, uint32_t now, uint32_t tickFrequency)
+    {
+        static uint32_t lastTick{};
+        static uint16_t lastEpoch{};
+        static float lastHeadingDeg{};
+        if (yawOdometryPublisher == nullptr ||
+            angleMath::Fresh(now, lastTick, chassis::kYawOdometryPeriodMs, tickFrequency))
+            return;
+
+        chassis::YawOdometry state{};
+        state.version = chassis::kYawOdometryVersion;
+        state.epoch = epoch;
+        if (epoch != 0U)
+        {
+            state.heading_cdeg = static_cast<int16_t>(std::lround(headingDeg * 100.0F));
+            if (lastEpoch == epoch)
+            {
+                const float elapsedS = static_cast<float>(now - lastTick) / static_cast<float>(tickFrequency);
+                const float rateDdps = angleMath::Wrap180(headingDeg - lastHeadingDeg) * 10.0F / elapsedS;
+                state.rate_ddps = static_cast<int16_t>(std::lround(std::clamp(rateDdps, -32767.0F, 32767.0F)));
+            }
+        }
+        lastTick = now;
+        lastEpoch = epoch;
+        lastHeadingDeg = headingDeg;
+        (void)PubPushMessageAt(yawOdometryPublisher, &state, now);
     }
 
     /** @brief 为一轮生成速度PI配置；仅填写参数，不注册、不使能、不发CAN。 */
@@ -94,7 +122,6 @@ namespace
     {
         planner.Reset(); // 避免恢复输出时继续追逐停机前的车体目标。
         yawFollower.Reset();
-        yawIncrementFollower.Reset();
         for (auto& wheel : wheels)
             DJI_Motor_Disable(wheel.motor); // 驱动允许空指针。
     }
@@ -185,7 +212,8 @@ namespace
             case chassis::Mode::WorldFrame:
             {
                 const float frameToBodyDeg = mode == chassis::Mode::GimbalFrame
-                    ? static_cast<float>(follow.relative_yaw_cdeg) / 100.0F + kChassisGimbalFrameOffsetDeg
+                    ? kChassisGimbalFrameYawSign * (static_cast<float>(follow.relative_yaw_cdeg) / 100.0F) +
+                      kChassisGimbalFrameOffsetDeg
                     : -worldHeadingDeg;
                 yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
                 return chassis::GimbalToChassis(frameToBodyDeg,
@@ -288,6 +316,7 @@ namespace
         std::array<float, chassis::kWheelCount> previousWheelAngles{};
         bool wheelReferenceReady = false;
         float worldHeadingDeg = 0.0F;
+        uint16_t yawOdometryEpoch = 0U;
 
         for (;;)
         {
@@ -414,22 +443,31 @@ namespace
 
                 // 两档和停轮期间都更新里程计，切档不重置地面方向。
                 bool worldHeadingReady = wheelsReady;
-                float yawDeltaDeg = 0.0F;
                 if (wheelsReady && wheelReferenceReady)
                 {
                     auto wheelDelta = wheelAngles;
                     for (unsigned i = 0; i < chassis::kWheelCount; ++i)
                         wheelDelta[i] -= previousWheelAngles[i];
+                    float yawDeltaDeg = 0.0F;
                     worldHeadingReady = planner.EstimateYawDelta(wheelDelta, yawDeltaDeg);
                     if (worldHeadingReady)
                         worldHeadingDeg = angleMath::Wrap180(worldHeadingDeg + yawDeltaDeg);
                 }
+                if (worldHeadingReady && !wheelReferenceReady)
+                {
+                    if (++yawOdometryEpoch == 0U)
+                        ++yawOdometryEpoch;
+                }
                 previousWheelAngles = wheelAngles;
                 wheelReferenceReady = worldHeadingReady; // 反馈断开后重新取轮角基准，保留此前航向。
+                // 即使尚未收到上板目标也回传，供上板建立同一航向参考。
+                PublishYawOdometry(worldHeadingDeg, worldHeadingReady ? yawOdometryEpoch : 0U,
+                                   feedbackNow, osKernelGetTickFreq());
 
                 // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
                 allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady) &&
-                               (!gimbalAngleFollow || (yawEncoderReady && worldHeadingReady)) &&
+                               (!gimbalAngleFollow || (yawEncoderReady && worldHeadingReady &&
+                                chassis::HeadingTargetMatchesOdometry(lastFollow, yawOdometryEpoch))) &&
                                (commandMode != chassis::Mode::WorldFrame || worldHeadingReady);
                 if (allowed)
                 {
@@ -437,9 +475,8 @@ namespace
                                           chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
                     if (allowed && gimbalAngleFollow)
                     {
-                        // 将云台上报转角的正向映射到底盘偏航闭环。
-                        const float gimbalDeg = -static_cast<float>(lastFollow.relative_yaw_cdeg) / 100.0F;
-                        yaw = yawIncrementFollower.Update(kChassisFollowConfig, gimbalDeg, yawDeltaDeg);
+                        const float targetDeg = static_cast<float>(lastFollow.target_world_yaw_cdeg) / 100.0F;
+                        yaw = chassis::HeadingFollowRate(kChassisFollowConfig, targetDeg, worldHeadingDeg);
                     }
                 }
 
@@ -652,6 +689,15 @@ bool chassis::Init()
         followSubscriber = SubRegister(kYawFollowTopicName, sizeof(YawFollowState));
         if (followSubscriber == nullptr)
             return false;
+        if constexpr (!kChassisWheelTestEnabled)
+        {
+            if (!interboard::RegisterTxTopic(kYawOdometryTopicId, kYawOdometryTopicName,
+                                            sizeof(YawOdometry), kYawFollowTxMaxAgeMs))
+                return false;
+            yawOdometryPublisher = PubRegister(kYawOdometryTopicName, sizeof(YawOdometry));
+            if (yawOdometryPublisher == nullptr)
+                return false;
+        }
         if (!interboard::RegisterRxTopic(feeder::kCommandTopicId, feeder::kCommandTopicName,
                                          sizeof(feeder::Command), feeder::kCommandTimeoutMs))
         {

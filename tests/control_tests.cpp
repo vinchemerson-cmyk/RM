@@ -304,7 +304,10 @@ namespace
                       "Follow acceleration remains bounded");
                 previous = output;
             }
-            Near(output, sign * config.max_yaw_dps, 0.001F, "Chassis turns toward actual gun direction");
+            const float reference = std::min(config.max_yaw_dps, config.angle_gain_per_s * (40 - config.deadband_deg));
+            const float afterOneSecond = std::min({reference * (1 + config.rate_feedback_gain),
+                                                  config.max_yaw_dps, config.acceleration_dps2});
+            Near(output, sign * afterOneSecond, 0.001F, "Chassis turns toward actual gun direction");
             follower.Reset();
             follower.Update(config, sign * 359, 0, 0, 0.001F, output);
             Near(output, 0, 0, "Angle wrapping and deadband suppress center jitter");
@@ -321,22 +324,35 @@ namespace
         Check(output < 0, "Chassis IMU rate feedback damps unwanted rotation");
         for (float sign : {-1.0F, 1.0F})
         {
-            chassis::YawIncrementFollower incrementFollower;
-            Near(incrementFollower.Update(config, sign * 170, 0), 0, 0, "Entering follow captures current yaw");
-            Near(incrementFollower.Update(config, -sign * 170, 0), sign * config.max_yaw_dps, 0.001F,
-                 "Crossing the encoder seam keeps the rotation direction");
-            Near(incrementFollower.Update(config, -sign * 170, sign * 17), sign * 4.5F, 0.001F,
-                 "Repeated gimbal sample adds no angle while wheel feedback closes the loop");
-            Near(incrementFollower.Update(config, -sign * 170, sign * 3), 0, 0,
-                 "Chassis stops after matching the twenty-degree gimbal turn");
-            incrementFollower.Update(config, -sign * 140, 0);
-            incrementFollower.Reset();
-            Near(incrementFollower.Update(config, sign * 160, 0), 0, 0,
-                 "Reentering follow discards pending rotation");
-            incrementFollower.Update(config, -sign * 80, 0);
-            Near(incrementFollower.Update(config, sign * 40, 0), sign * config.max_yaw_dps, 0.001F,
-                 "Pending rotation over half a turn keeps the original direction");
+            const float targetHeading = -sign * 155.0F;
+            const auto initial = gimbal::ComposeWorldYaw(sign * 175, 0, sign * 30, 0);
+            Near(initial.heading_deg, targetHeading, 0.001F, "The encoder world heading wraps across 180");
+            gimbal::InertialYawTarget worldTarget;
+            Check(worldTarget.Update(initial.heading_deg, 1, 0, 360, 30, 0.01F), "Capture the world target");
+
+            const float bodyHeading = -sign * 170.0F;
+            const auto halfway = gimbal::ComposeWorldYaw(bodyHeading, sign * 40, sign * 15, -sign * 40);
+            Near(halfway.heading_deg, targetHeading, 0.001F, "Opposite relative motion holds the world heading");
+            Near(halfway.rate_dps, 0, 0, "Opposite yaw rates cancel");
+            Check(worldTarget.Update(halfway.heading_deg, 1, 0, 360, 30, 0.01F), "Hold through body rotation");
+            Near(worldTarget.Target(), targetHeading, 0.001F, "Compensation preserves the chassis target");
+            Near(chassis::HeadingFollowRate(config, worldTarget.Target(), bodyHeading),
+                 sign * std::min(config.max_yaw_dps, 15.0F * config.angle_gain_per_s), 0.001F,
+                 "The base continues turning after the gimbal starts compensating");
+            Near(chassis::HeadingFollowRate(config, worldTarget.Target(), targetHeading), 0, 0,
+                 "The base stops when both headings match");
         }
+
+        chassis::YawOdometry odometry{.heading_cdeg = -18000, .epoch = 3, .version = chassis::kYawOdometryVersion};
+        Check(chassis::YawOdometryValid(odometry), "Wheel odometry has a valid heading reference");
+        chassis::YawFollowState goal{.flags = chassis::kYawFollowHeadingTargetValid,
+                                     .target_world_yaw_cdeg = 18000, .odometry_epoch = odometry.epoch};
+        Check(chassis::HeadingTargetMatchesOdometry(goal, odometry.epoch), "Accept a goal in the current reference");
+        Check(!chassis::HeadingTargetMatchesOdometry(goal, 4), "A rebased odometer rejects an old goal");
+        goal.flags = 0;
+        Check(!chassis::HeadingTargetMatchesOdometry(goal, odometry.epoch), "An inactive gimbal cannot drive yaw");
+        odometry.epoch = 0;
+        Check(!chassis::YawOdometryValid(odometry), "Unavailable wheel odometry cannot stabilize yaw");
 
         float vx = 0, vy = 0;
         Check(chassis::GimbalToChassis(90, 1, 0, vx, vy), "Gun frame translation converts");
@@ -391,28 +407,46 @@ namespace
              0.002F * angleMath::kRadToDeg, 0.05F,
              "MIT 25-rad protocol wrap does not create a false chassis alignment jump");
 
-        // The actual board payload fits one FD frame and two classic fragments.
         state.relative_yaw_cdeg = -4500;
         state.encoder_age_ms = state.imu_age_ms = 2;
+        state.flags |= chassis::kYawFollowHeadingTargetValid;
+        state.target_world_yaw_cdeg = -13500;
+        state.odometry_epoch = 7;
         const auto* bytes = reinterpret_cast<const uint8_t*>(&state);
         interboard::wire::Frame frame{};
         interboard::wire::PayloadView view{};
         Check(interboard::wire::EncodeFd(chassis::kYawFollowTopicId, 5, bytes, sizeof(state), frame) &&
-              frame.length == 16 && interboard::wire::DecodeFd(frame, view), "12-byte follow payload fits a 16-byte FD frame");
+              frame.length == 20 && interboard::wire::DecodeFd(frame, view), "Follow payload fits a 20-byte FD frame");
         chassis::YawFollowState decoded{};
         std::memcpy(&decoded, view.bytes, sizeof(decoded));
-        Check(decoded.relative_yaw_cdeg == -4500 && chassis::FollowFeedbackFresh(decoded, 0),
-              "Follow payload survives actual wire codec");
+        Check(decoded.relative_yaw_cdeg == -4500 && decoded.target_world_yaw_cdeg == -13500 &&
+              chassis::FollowFeedbackFresh(decoded, 0) && chassis::HeadingTargetMatchesOdometry(decoded, 7),
+              "Follow heading and reference survive the FD wire codec");
         interboard::wire::ClassicAssembly assembly;
         bool complete = false;
-        interboard::wire::EncodeClassic(3, 5, 0, bytes, 6, frame);
+        interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 0, bytes, 6, frame);
         frame.received_tick = 100;
         Check(assembly.Accept(frame, sizeof(state), 5, complete) && !complete, "Classic first fragment accepted");
-        interboard::wire::EncodeClassic(3, 5, 1, bytes + 6, 6, frame);
+        interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 1, bytes + 6, 6, frame);
         frame.received_tick = 102;
+        Check(assembly.Accept(frame, sizeof(state), 5, complete) && !complete, "Classic second fragment accepted");
+        interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 2, bytes + 12, 4, frame);
+        frame.received_tick = 104;
         Check(assembly.Accept(frame, sizeof(state), 5, complete) && complete, "Classic follow payload assembles");
         std::memcpy(&decoded, assembly.bytes.data(), sizeof(decoded));
-        Check(decoded.relative_yaw_cdeg == -4500, "Classic payload retains signed relative angle");
+        Check(decoded.relative_yaw_cdeg == -4500 && decoded.target_world_yaw_cdeg == -13500 &&
+              chassis::HeadingTargetMatchesOdometry(decoded, 7), "Classic fragments retain signed headings");
+
+        const chassis::YawOdometry odometry{.heading_cdeg = -17000, .rate_ddps = -400,
+                                            .epoch = 7, .version = chassis::kYawOdometryVersion};
+        Check(interboard::wire::EncodeFd(chassis::kYawOdometryTopicId, 6,
+              reinterpret_cast<const uint8_t*>(&odometry), sizeof(odometry), frame) &&
+              frame.length == 12 && interboard::wire::DecodeFd(frame, view), "Wheel odometry fits a 12-byte FD frame");
+        chassis::YawOdometry decodedOdometry{};
+        std::memcpy(&decodedOdometry, view.bytes, sizeof(decodedOdometry));
+        Check(chassis::YawOdometryValid(decodedOdometry) && decodedOdometry.heading_cdeg == -17000 &&
+              decodedOdometry.rate_ddps == -400 && decodedOdometry.epoch == 7,
+              "The actual wire codec retains the measured chassis heading and rate");
     }
 
     void Remote()
