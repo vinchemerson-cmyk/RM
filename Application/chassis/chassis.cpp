@@ -586,7 +586,7 @@ namespace
             if (txFault)
             {
                 StopWheels(); //电机电流归零
-                StopFeeder();
+                StopFeeder();//拨弹盘电机电流归零
                 // 最多补发一次零指令，不无限重试；不能撤回已入队的旧帧，也不能保证总线故障时成功送达。
                 DJI_Motor_Control(motors, chassis::kWheelCount + 1U, kChassisControlPeriodS);
             }

@@ -460,9 +460,9 @@ namespace
                 remote.CH10_SWD_e = right;
                 const auto expected = right == Switch::DOWN ? chassis::Mode::Disabled :
                     left == Switch::UP ? chassis::Mode::GimbalFrame :
-                    left == Switch::MIDDLE ? chassis::Mode::WorldFrame : chassis::Mode::Disabled;
+                    left == Switch::MIDDLE ? chassis::Mode::WorldFrame : chassis::Mode::Spin;
                 Check(robot::SelectChassisMode(remote, true) == expected,
-                      "SWC UP uses gimbal frame, MIDDLE uses world frame, DOWN stops");
+                      "SWC UP uses gimbal frame, MIDDLE uses world frame, DOWN starts spin");
                 Check(robot::SelectChassisMode(remote, false) == chassis::Mode::Disabled, "Safety off selects disabled");
             }
     }

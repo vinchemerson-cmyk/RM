@@ -14,6 +14,7 @@ namespace robot
         {
             case Switch::UP: return chassis::Mode::GimbalFrame;
             case Switch::MIDDLE: return chassis::Mode::WorldFrame;
+            case Switch::DOWN: return chassis::Mode::Spin;
             default: return chassis::Mode::Disabled;
         }
     }
