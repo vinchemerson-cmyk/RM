@@ -196,6 +196,7 @@ inline constexpr bool     kRequireExamenAttitude = false;
 inline constexpr uint32_t kYawAttitudeTimeoutMs  = 20U;
 inline constexpr uint32_t kYawEncoderTimeoutMs   = 20U;
 inline constexpr uint32_t kYawCanPeriodTicks     = 2U; // 1 kHz RTOS tick，Yaw 发帧周期 2 ms（500 Hz）。
+inline constexpr uint32_t kYawStartupRetryMs    = 500U; // 等待首帧反馈期间的清错和使能重试周期。
 static_assert(kYawMotorToHeadingSign == 1.0F || kYawMotorToHeadingSign == -1.0F);
 static_assert(kYawStickToHeadingSign == 1.0F || kYawStickToHeadingSign == -1.0F);
 static_assert(kExamenYawToHeadingSign == 1.0F || kExamenYawToHeadingSign == -1.0F);

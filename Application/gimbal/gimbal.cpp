@@ -1116,7 +1116,8 @@ namespace
 
             bool enqueueFailed = false;
             taskENTER_CRITICAL();
-            auto& lastTx = motor == yawMotor ? lastYawEnableAttempt : lastAttempt;
+            const bool isYaw = motor == yawMotor;
+            auto& lastTx = isYaw ? lastYawEnableAttempt : lastAttempt;
             const uint32_t now = osKernelGetTickCount();
             const bool retryDue = !lastTx || now - *lastTx >= retryTicks;
             const uint32_t sequence = motor->feedback_sequence;
@@ -1128,6 +1129,8 @@ namespace
                 // 只接受首次使能帧成功入队后解码的反馈。
                 if (!enableQueued)
                     feedbackBeforeEnable = sequence;
+                if (isYaw)
+                    DMMotorClearError(motor);
                 if (DMMotorEnableForFeedback(motor))
                 {
                     enableQueued = true;
@@ -1153,7 +1156,8 @@ namespace
         osDelay(5U);
         DMMotorClearError(aimpitchMotor);
         DMMotorClearError(foldingpitchMotor);
-        DMMotorClearError(yawMotor);
+        if constexpr (!kEnableYaw)
+            DMMotorClearError(yawMotor);
         osDelay(2U);
 
         //TODO:StartupFeedback和DMMotorEnableForFeedback和DMMotorEnable冗余
@@ -1162,6 +1166,8 @@ namespace
         StartupFeedback foldingStartup{.motor = kEnableFoldingPitch ? foldingpitchMotor : nullptr, .name = "foldingpitch"};
         const uint32_t periodTicks = std::max<uint32_t>(
             1U, static_cast<uint32_t>(std::lround(kGimbalControlPeriodS * static_cast<float>(frequency))));
+        const uint32_t yawStartupRetryTicks =
+            static_cast<uint32_t>((static_cast<uint64_t>(frequency) * kYawStartupRetryMs + 999U) / 1000U);
         uint32_t lastTick = osKernelGetTickCount();
         for (;;)
         {
@@ -1194,7 +1200,7 @@ namespace
                 (void)SubGetMessageWithTick(yawOdometrySubscriber, &yawOdometry, &yawOdometryTick);
             const bool followRequested = !kChassisWheelTestEnabled &&
                 robot::SelectChassisMode(remote, yawOutputAllowed) == chassis::Mode::GimbalFrame;
-            if (yawStartup.Poll(kYawCanPeriodTicks))
+            if (yawStartup.Poll(yawStartupRetryTicks))
             {
                 if constexpr (kYawPositionMode)
                     UpdateYawPosition(yawOutputAllowed, followRequested, yawStick, dt_s);
