@@ -566,6 +566,31 @@ namespace
         const std::array<chassis::WheelGeometry, 4> geometry{{
             {0.236F, 0.236F, -45, 0.072F, 50}, {0.236F, -0.236F, 45, 0.072F, 50},
             {-0.236F, 0.236F, 45, 0.072F, 50}, {-0.236F, -0.236F, -45, 0.072F, 50}}};
+
+        chassis::WheelVelocityPlanner dropoutPlanner;
+        Check(dropoutPlanner.Configure(geometry, {5, 90, 3, 45}), "Configure wheel odometry with dropout support");
+        std::array<float, chassis::kWheelCount> wheelDelta{};
+        Check(dropoutPlanner.Update(0.01F, -0.012F, 5.0F, 1.0F, wheelDelta),
+              "Generate wheel deltas containing translation and rotation");
+        for (chassis::WheelMask mask : {0b1110, 0b1101, 0b1011, 0b0111, 0b1001, 0b0110})
+        {
+            auto onlineDelta = wheelDelta;
+            for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                if ((mask & (1U << i)) == 0U)
+                    onlineDelta[i] = std::numeric_limits<float>::quiet_NaN();
+
+            float yawDelta{};
+            Check(dropoutPlanner.EstimateYawDelta(onlineDelta, yawDelta, mask),
+                  "Three wheels or a diagonal pair are sufficient to estimate yaw");
+            Near(yawDelta, 5.0F, 0.001F, "Missing wheel readings and translation do not change estimated yaw");
+        }
+        for (chassis::WheelMask mask : {0b0011, 0b0101, 0b1010, 0b1100, 0b0001, 0b0000})
+        {
+            float yawDelta{};
+            Check(!dropoutPlanner.EstimateYawDelta(wheelDelta, yawDelta, mask),
+                  "Adjacent pairs and single wheels cannot separate yaw from translation");
+        }
+
         for (float initialRelative : {-55.0F, 55.0F})
             for (float motorSign : {-1.0F, 1.0F})
             {

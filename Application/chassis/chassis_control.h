@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 
 namespace chassis
 {
@@ -21,6 +22,8 @@ namespace chassis
     };
 
     inline constexpr unsigned kWheelCount = 4U; // 固定轮序：左前FL、右前FR、左后BL、右后BR。
+    using WheelMask = uint8_t;
+    inline constexpr WheelMask kAllWheelsMask = (1U << kWheelCount) - 1U;
     /** @brief 轮速 PI 联调：按主轴选择单一方向，返回 FL/FR/BL/BR 的逻辑轮轴速度。 */
     inline std::array<float, kWheelCount> CardinalWheelTargets(int16_t forward, int16_t left, float speedDps)
     {
@@ -106,72 +109,42 @@ namespace chassis
                 }
                 if (!std::isfinite(reference) || reference <= 0.0F)
                     return false; //轮子几何参数校验
-                // Gram矩阵G=A^T*A，初始全零；A的每一行对应一个轮子的运动学约束。
-                // 这里仅用G检查几何是否能表达三自由度，不是在求动力学模型或控制增益。
-                float gram[3][3]{};
-                for (unsigned i = 0; i < kWheelCount; ++i) //遍历所有轮子
-                {
-                    const auto& w = geometry[i]; //取出当前轮子的几何参数
-
-                    //把轮子的安装角度转化为二维平面上的单位方向向量（X和Y的分量）
-                    const float theta = std::remainder(w.drive_direction_deg, 360.0F) * kDegToRad;
-                    const float tx    = std::cos(theta), ty = std::sin(theta);
-                    // 得到轮子的单位驱动方向
-                    // 轮心速度=(vx-omega*y, vy+omega*x)，沿(tx,ty)投影后，
-                    // 旋转项系数为(-y*tx+x*ty)，单位m；这是速度耦合系数，不是实际转矩。
-                    const float moment = -w.y_m * tx + w.x_m * ty;
-                    if (!std::isfinite(moment))
-                        return false;
-                    rows_[i] = {tx, ty, moment}; // 缓存原始投影系数，Update直接复用，避免周期内重复三角计算。
-                    // 前两项无量纲，moment为长度；除以最大安装半径使三列尺度接近，
-                    // 减少几何尺寸对行列式阈值的影响。仅用于检查，实际轮速计算仍用原始moment。
-                    const float normalized[]
-                    {
-                        tx, ty, moment / reference
-                    };
-                    // 单轮行向量a的外积a^T*a累加到G；r、c是三自由度列的索引，不是轮子编号。
-                    for (unsigned r = 0; r < 3; ++r)
-                        for (unsigned c = 0; c < 3; ++c)
-                            gram[r][c] += normalized[r] * normalized[c];
-                }
-                //构建运动学矩阵与Gram矩阵
-                // 三自由度必须满秩：A三列线性独立，G的行列式才为正。
-                // 退化例子：所有轮子的驱动方向都平行，无法独立产生任意方向的平移。
-                // 1e-5是数值判定阈值，也会拒绝部分接近退化的机构，并非精确的条件数评估。
-                const float det = gram[0][0] * (gram[1][1] * gram[2][2] - gram[1][2] * gram[2][1]) -
-                                  gram[0][1] * (gram[1][0] * gram[2][2] - gram[1][2] * gram[2][0]) +
-                                  gram[0][2] * (gram[1][0] * gram[2][1] - gram[1][1] * gram[2][0]);
-                if (!std::isfinite(det) || det <= 1e-5F)
-                    return false;
-                // (A^T A)^-1 的第三行。按轮半径和归一化长度还原车体偏航角。
-                const float yawRow[3]{
-                    (gram[0][1] * gram[1][2] - gram[0][2] * gram[1][1]) / det,
-                    (gram[0][2] * gram[1][0] - gram[0][0] * gram[1][2]) / det,
-                    (gram[0][0] * gram[1][1] - gram[0][1] * gram[1][0]) / det,
-                };
                 for (unsigned i = 0; i < kWheelCount; ++i)
                 {
-                    const auto& row = rows_[i];
-                    yawProjection_[i] = (yawRow[0] * row[0] + yawRow[1] * row[1] +
-                                         yawRow[2] * row[2] / reference) * geometry[i].radius_m / reference;
-                    if (!std::isfinite(yawProjection_[i]))
+                    const auto& wheel = geometry[i];
+                    const float theta = std::remainder(wheel.drive_direction_deg, 360.0F) * kDegToRad;
+                    const float tx = std::cos(theta), ty = std::sin(theta);
+                    const float moment = -wheel.y_m * tx + wheel.x_m * ty;
+                    if (!std::isfinite(moment))
                         return false;
+                    rows_[i] = {tx, ty, moment};
                 }
-                geometry_   = geometry; // 值拷贝保存机械配置，不依赖调用方变量的生命周期。
-                limits_     = limits;   // 保存后续Update需要的速度和加速度上限。
-                configured_ = true;     // 全部检查通过后才允许Update生成目标。
+                geometry_ = geometry;
+                for (WheelMask mask = 1U; mask <= kAllWheelsMask; ++mask)
+                    yawObservable_[mask] = ConfigureYawProjection(mask, reference);
+                if (!yawObservable_[kAllWheelsMask])
+                    return false;
+                limits_ = limits;
+                configured_ = true;
                 return true;
             }
 
-            /** @brief 从四轮输出轴角位移估算车体偏航角位移，输入输出均为度。 */
-            bool EstimateYawDelta(const std::array<float, kWheelCount>& wheelDeltaDeg, float& yawDeltaDeg) const
+            [[nodiscard]] bool CanEstimateYaw(WheelMask mask) const
+            {
+                return configured_ && mask <= kAllWheelsMask && yawObservable_[mask];
+            }
+
+            /** @brief 从连续在线的轮轴角位移估算车体偏航角位移，输入输出均为度。 */
+            bool EstimateYawDelta(const std::array<float, kWheelCount>& wheelDeltaDeg, float& yawDeltaDeg,
+                                  WheelMask mask = kAllWheelsMask) const
             {
                 yawDeltaDeg = 0.0F;
-                if (!configured_)
+                if (!CanEstimateYaw(mask))
                     return false;
                 float delta = 0.0F;
                 for (unsigned i = 0; i < kWheelCount; ++i)
-                    delta += yawProjection_[i] * wheelDeltaDeg[i];
+                    if ((mask & (1U << i)) != 0U)
+                        delta += yawProjection_[mask][i] * wheelDeltaDeg[i];
                 if (!std::isfinite(delta))
                     return false;
                 yawDeltaDeg = delta;
@@ -259,6 +232,56 @@ namespace chassis
             }
 
         private:
+            using WheelColumn = std::array<float, kWheelCount>;
+            static constexpr float kMinimumNormSquared = 1e-5F;
+
+            static float RemoveProjection(WheelColumn& column, const WheelColumn& direction)
+            {
+                const float normSquared = std::inner_product(direction.begin(), direction.end(), direction.begin(), 0.0F);
+                if (normSquared > kMinimumNormSquared)
+                {
+                    const float scale =
+                        std::inner_product(column.begin(), column.end(), direction.begin(), 0.0F) / normSquared;
+                    for (unsigned i = 0; i < kWheelCount; ++i)
+                        column[i] -= scale * direction[i];
+                }
+                return normSquared;
+            }
+
+            bool ConfigureYawProjection(WheelMask mask, float reference)
+            {
+                WheelColumn forward{}, left{}, yaw{};
+                for (unsigned i = 0; i < kWheelCount; ++i)
+                {
+                    if ((mask & (1U << i)) == 0U)
+                        continue;
+                    forward[i] = rows_[i][0];
+                    left[i] = rows_[i][1];
+                    yaw[i] = rows_[i][2] / reference;
+                }
+
+                // 从偏航列中移除平移分量。若仍有独立分量，就能只用这组轮子估算偏航。
+                const float forwardNorm = RemoveProjection(left, forward);
+                RemoveProjection(yaw, forward);
+                const float leftNorm = RemoveProjection(yaw, left);
+                const float yawNorm = std::inner_product(yaw.begin(), yaw.end(), yaw.begin(), 0.0F);
+                if (!std::isfinite(yawNorm) || yawNorm <= kMinimumNormSquared)
+                    return false;
+                // 四轮配置仍要求整个运动学矩阵满秩，三列正交化后的模平方乘积等于 Gram 行列式。
+                if (mask == kAllWheelsMask &&
+                    forwardNorm * leftNorm * yawNorm <= kMinimumNormSquared)
+                    return false;
+
+                for (unsigned i = 0; i < kWheelCount; ++i)
+                {
+                    const float weight = yaw[i] * geometry_[i].radius_m / (reference * yawNorm);
+                    if (!std::isfinite(weight))
+                        return false;
+                    yawProjection_[mask][i] = weight;
+                }
+                return true;
+            }
+
             static constexpr float kDegToRad = 0.017453292519943295F; // pi/180，度到弧度的换算系数。
             // 对称限幅到[-limit,+limit]；limit来自已校验的上限或本周期允许变化量。
             static float           Limit(float v, float limit)
@@ -276,7 +299,8 @@ namespace chassis
 
             std::array<WheelGeometry, kWheelCount>        geometry_{};          // 四轮机械参数的本地副本。
             std::array<std::array<float, 3>, kWheelCount> rows_{};              // 各轮[tx,ty,moment]，初始化时计算。
-            std::array<float, kWheelCount> yawProjection_{};
+            std::array<WheelColumn, kAllWheelsMask + 1U> yawProjection_{};
+            std::array<bool, kAllWheelsMask + 1U> yawObservable_{};
             MotionLimits                                  limits_{};            // 当前有效的车体运动限制。
             float                                         vx_{}, vy_{}, yaw_{}; // 上周期限幅后的目标：m/s、m/s、°/s。
             bool                                          configured_{};        // 成功配置后为true；Reset不会将其清零。
