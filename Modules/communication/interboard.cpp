@@ -18,7 +18,9 @@ namespace
     constexpr uint32_t kHeartbeatMs = 100U, kOfflineMs = 300U, kAssemblyTimeoutMs = 50U;
     constexpr uint32_t kPollMs = 2U;
     constexpr size_t kTopicCapacity = 8U;
-    constexpr unsigned kTxBudget = 2U;
+    constexpr unsigned kFdTxBudget = 2U;
+    // Yaw 状态在经典 CAN 下需要三片，给它和同周期的短话题留出发送预算。
+    constexpr unsigned kClassicTxBudget = 4U;
 	constexpr unsigned kMotorReservedSlots = 4U;//始终为fifo保留4个槽位给电机控制
 #if INFANTRY_INTERBOARD_FDCAN == 1
     FDCAN_HandleTypeDef* const canHandle = &hfdcan1;
@@ -249,7 +251,7 @@ namespace
             wire::Frame frame{};
             while (osMessageQueueGet(rxQueue, &frame, nullptr, 0U) == osOK) Process(frame);
             const uint32_t now = osKernelGetTickCount();
-            unsigned budget = kTxBudget;
+            unsigned budget = fdMode ? kFdTxBudget : kClassicTxBudget;
             if (Expired(now, heartbeatTick, kHeartbeatMs) && CanSend())
             {
                 const bool encoded = fdMode ? wire::EncodeFd(0,0,nullptr,0,frame)
