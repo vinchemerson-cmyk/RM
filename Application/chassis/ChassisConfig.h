@@ -59,7 +59,7 @@ kChassisWheels{
         {
             //FL左前
             .type        = DJI::M3508,
-            .feedback_id = 0x203,
+            .feedback_id = 0x201,
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
@@ -71,7 +71,7 @@ kChassisWheels{
         {
             //FR右前
             .type        = DJI::M3508,
-            .feedback_id = 0x202,
+            .feedback_id = 0x204,
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
@@ -83,7 +83,7 @@ kChassisWheels{
         {
             //BL左后
             .type        = DJI::M3508,
-            .feedback_id = 0x204,
+            .feedback_id = 0x202,
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
@@ -95,7 +95,7 @@ kChassisWheels{
         {
             //BR右后
             .type        = DJI::M3508,
-            .feedback_id = 0x201,
+            .feedback_id = 0x203,
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
