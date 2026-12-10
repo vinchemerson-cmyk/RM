@@ -15,8 +15,6 @@
 
 namespace
 {
-    using InfantryInitialization::kChassisFixedCurrentTestEnabled;
-
     // 匿名命名空间内的状态仅供本文件使用，对外通过Init和快照接口访问。
     // 四轮各自保存电机实例和快照；PI历史位于motor->controller.speed_PID，不在这里重复保存。
     struct ChassisSingleMotor
@@ -135,8 +133,8 @@ namespace
         config.motor_type = hardware.type;
         config.controller_param_init_config.speed_PID = hardware.speed_pi;
         auto& setting = config.controller_setting_init_config;
-        setting.close_loop_type = kChassisFixedCurrentTestEnabled ? CURRENT_LOOP : SPEED_AND_CURRENT_LOOP;
-        setting.outer_loop_type = kChassisFixedCurrentTestEnabled ? CURRENT_LOOP : SPEED_LOOP;
+        setting.close_loop_type = SPEED_AND_CURRENT_LOOP; // MCU速度PI算电流指令，电调内部闭合电流环。
+        setting.outer_loop_type = SPEED_LOOP; // 记录外层控制目标为速度，不要求车轮保持累计转角。
         // 驱动统一处理反馈和输出方向，应用层始终使用几何配置所定义的逻辑正轮速。
         setting.motor_reverse_flag = hardware.reverse ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
         setting.angle_feedback_source = MOTOR_FEED;
@@ -208,10 +206,8 @@ namespace
                                         ? motor.motor_settings.speed / kChassisWheels[index].gear_ratio
                                         : 0.0F;
         snapshot.actual_speed_dps    = feedback.speed / kChassisWheels[index].gear_ratio;
-        // 记录方向翻转和量化前的逻辑电流指令码。
-        if (motor.enabled)
-            snapshot.command_current_raw = kChassisFixedCurrentTestEnabled ? motor.motor_settings.current
-                                                                           : motor.controller.speed_PID.Output();
+        // 这是PI逻辑坐标的电流指令码，不是安培，也不是方向翻转/量化后的最终CAN数据。
+        snapshot.command_current_raw = motor.enabled ? motor.controller.speed_PID.Output() : 0.0F;
         snapshot.feedback_current_a  = feedback.current; // 已由驱动解码并统一反馈方向，单位A。
         snapshot.output_enabled      = motor.enabled;
         snapshot.feedback_seen       = feedback.angle_initialized;
@@ -331,44 +327,6 @@ namespace
         taskEXIT_CRITICAL();
         return feedback.angle_initialized && std::isfinite(feedback.speed) &&
                Fresh(tick, feedback.last_update_tick, kChassisFeedbackTimeoutMs);
-    }
-
-    void FixedCurrentTask(void*)
-    {
-        MotorCanRecovery motorCanRecovery{};
-        DJI_Motor_s* motors[chassis::kWheelCount]{};
-        for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-            motors[i] = wheels[i].motor;
-
-        uint32_t lastTick = osKernelGetTickCount();
-        const float tickFrequency = static_cast<float>(osKernelGetTickFreq());
-        for (;;)
-        {
-            const uint32_t now = osKernelGetTickCount();
-            const bool canReady = motorCanRecovery.Poll(now);
-            for (auto* motor : motors)
-            {
-                if (canReady)
-                {
-                    if (!motor->enabled)
-                        DJI_Motor_Enable(motor);
-                    motor->motor_settings.current = kChassisFixedCurrentTestRaw;
-                }
-                else if (motor->enabled)
-                    DJI_Motor_Disable(motor);
-            }
-
-            if (canReady)
-                DJI_Motor_Control(motors, chassis::kWheelCount, kChassisControlPeriodS);
-
-            const float dt = static_cast<float>(now - lastTick) / tickFrequency;
-            lastTick = now;
-            for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-                PublishWheelControlSnapshot(i, now, dt);
-
-            if (osDelayUntil(now + periodTicks) != osOK)
-                osDelay(periodTicks);
-        }
     }
 
     /** @brief 周期执行：等截止时间 -> 取指令/安全条件 -> 四轮目标 -> PI/CAN -> 快照。 */
@@ -493,7 +451,7 @@ namespace
                                             (lastSafety.flags & kFeederRequiredSafety) == kFeederRequiredSafety &&
                                             (lastSafety.flags & kForbiddenSafety) == 0U;
 
-            // 正常操控和拨弹在 CAN 恢复后仍须释放运行请求才能解除故障锁存。
+            // CAN 恢复后须先释放运行请求再进入，避免持续置位的旧请求让电机续转。
             const bool motorCanReady = motorCanRecovery.Poll(now);
             if (!motorCanReady)
                 txFault = true;
@@ -501,8 +459,7 @@ namespace
                 txFault = false;
 
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
-            const auto commandMode = kChassisFixedSpeedTestEnabled ? chassis::Mode::Direct
-                                                                  : static_cast<chassis::Mode>(lastCommand.mode);
+            const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
             const bool gimbalAngleFollow = !kChassisWheelTestEnabled && commandMode == chassis::Mode::GimbalFrame;
             if (commandMode != previousMode)
             {
@@ -512,11 +469,10 @@ namespace
             }
             std::array<float, chassis::kWheelCount> wheelAngles{};
             const chassis::WheelMask onlineWheels = ReadWheelAngles(feedbackNow, wheelAngles);
-            const bool driveRequested = kChassisFixedSpeedTestEnabled || (commandFresh && safetyAllows && !txFault);
-            bool allowed = timingValid && motorCanReady && driveRequested && onlineWheels != 0U;
-            if constexpr (!kChassisFixedSpeedTestEnabled && kChassisWheelTestEnabled)
+            bool allowed = timingValid && commandFresh && safetyAllows && !txFault && onlineWheels != 0U;
+            if constexpr (kChassisWheelTestEnabled)
                 allowed = allowed && (commandMode == chassis::Mode::GimbalFrame || commandMode == chassis::Mode::WorldFrame);
-            else if constexpr (!kChassisFixedSpeedTestEnabled)
+            else
             {
                 const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
                 const bool yawEncoderReady = followSeen && chassis::YawEncoderFeedbackFresh(lastFollow, followAge);
@@ -584,8 +540,7 @@ namespace
 
             const bool translationIdle = lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0;
             // 左摇杆回中立即刹停平移，云台角度跟随可以继续转车身。
-            const bool braking = !kChassisFixedSpeedTestEnabled && allowed && translationIdle &&
-                                 commandMode != chassis::Mode::Spin &&
+            const bool braking = allowed && translationIdle && commandMode != chassis::Mode::Spin &&
                                  (gimbalAngleFollow ? yaw == 0.0F
                                                     : (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0));
             std::array<float, chassis::kWheelCount> target{};
@@ -596,9 +551,7 @@ namespace
             }
             else if (allowed)
             {
-                if constexpr (kChassisFixedSpeedTestEnabled)
-                    target.fill(kChassisFixedSpeedTestDps);
-                else if constexpr (kChassisWheelTestEnabled)
+                if constexpr (kChassisWheelTestEnabled)
                     target = chassis::CardinalWheelTargets(lastCommand.com_vx_mmps, lastCommand.com_vy_mmps,
                                                            kChassisWheelTestSpeedDps);
                 else
@@ -715,11 +668,9 @@ namespace
                 hardware.feedback_id < 0x201U || hardware.feedback_id > 0x208U ||
                 !std::isfinite(hardware.gear_ratio) || hardware.gear_ratio <= 0.0F)
                 return false;
-            if constexpr (kChassisFixedSpeedTestEnabled || kChassisWheelTestEnabled)
+            if constexpr (kChassisWheelTestEnabled)
             {
-                constexpr float testSpeedDps = kChassisFixedSpeedTestEnabled ? kChassisFixedSpeedTestDps
-                                                                            : kChassisWheelTestSpeedDps;
-                if (!(testSpeedDps <= kChassisGeometry[i].max_output_speed_dps))
+                if (!(kChassisWheelTestSpeedDps <= kChassisGeometry[i].max_output_speed_dps))
                     return false;
             }
             const float peakRotorSpeed = hardware.gear_ratio * kChassisGeometry[i].max_output_speed_dps;
@@ -732,7 +683,7 @@ namespace
                 if (hardware.feedback_id == kChassisWheels[j].feedback_id)
                     return false;
         }
-        if constexpr (kChassisFixedSpeedTestEnabled || kChassisWheelTestEnabled)
+        if constexpr (kChassisWheelTestEnabled)
             return true;
         else
             return planner.Configure(kChassisGeometry, kChassisMotionLimits);
@@ -819,18 +770,14 @@ bool chassis::Init()
             return false; // 驱动池无注销接口，不重试以免重复占用。
         }
     }
-    if constexpr (!kChassisFixedCurrentTestEnabled)
+    feederMotor = DJI_Motor_Init(MakeFeederMotorConfig());
+    if (feederMotor == nullptr)
     {
-        feederMotor = DJI_Motor_Init(MakeFeederMotorConfig());
-        if (feederMotor == nullptr)
-        {
-            StopWheels();
-            LOGERROR("[chassis] feeder motor registration failed; task not created");
-            return false;
-        }
+        StopWheels();
+        LOGERROR("[chassis] feeder motor registration failed; task not created");
+        return false;
     }
-    const auto entry = kChassisFixedCurrentTestEnabled ? FixedCurrentTask : Task;
-    taskHandle = osThreadNew(entry, nullptr, &taskAttrs);
+    taskHandle = osThreadNew(Task, nullptr, &taskAttrs); // 四轮均注册成功后，才创建拥有它们的控制任务。
     if (taskHandle == nullptr)
     {
         StopWheels();

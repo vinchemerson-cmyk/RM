@@ -157,9 +157,9 @@ kChassisMotionLimits{
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
 // 当前几何/轮速上限（50°/s 输出轴）下，纯 yaw 约 10.8°/s 就会触发四轮统一缩放；
 // 6+3=9°/s 保持在范围内，提高幅值前必须先核对轮速/电流能力。
-inline constexpr float kSpinAmplitudeDps = 3.0F;
-inline constexpr float kSpinBiasDps      = 6.0F;
-inline constexpr float kSpinFrequencyHz  = 0.2F;
+inline constexpr float kSpinAmplitudeDps = 25.0F;
+inline constexpr float kSpinBiasDps      = 50.0F;
+inline constexpr float kSpinFrequencyHz  = 0.4F;
 
 static_assert(kSpinAmplitudeDps >= 0.0F, "Spin amplitude must be non-negative");
 static_assert(kSpinFrequencyHz > 0.0F, "Spin frequency must be positive");
@@ -198,14 +198,6 @@ inline constexpr uint32_t kChassisFeedbackTimeoutMs = 100U;                     
 inline constexpr bool  kChassisWheelTestEnabled = false;
 inline constexpr float kChassisWheelTestSpeedDps = 360.0F; // 轮轴 °/s。
 static_assert(kChassisWheelTestSpeedDps > 0.0F);
-
-// CAN1 台架联调：上电周期发送控制帧，收到轮速反馈时自动执行固定前进轮速。
-inline constexpr bool  kChassisFixedSpeedTestEnabled = true;
-inline constexpr float kChassisFixedSpeedTestDps = 60.0F; // 轮轴 °/s（10 rpm）。
-static_assert(kChassisFixedSpeedTestDps > 0.0F);
-
-// 下板独立台架测试的 C620 电流指令码，200 对应约 0.24 A。
-inline constexpr float kChassisFixedCurrentTestRaw = 200.0F;
 
 // 外置 IMU 观测超时。偏航纠偏仅在直通/不跟随模式且有运动请求时可参与逆解。
 inline constexpr uint32_t kChassisExternalMotionTimeoutMs = 50U;
