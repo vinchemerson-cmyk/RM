@@ -15,6 +15,8 @@
 
 namespace
 {
+    using InfantryInitialization::kChassisFixedCurrentTestEnabled;
+
     // 匿名命名空间内的状态仅供本文件使用，对外通过Init和快照接口访问。
     // 四轮各自保存电机实例和快照；PI历史位于motor->controller.speed_PID，不在这里重复保存。
     struct ChassisSingleMotor
@@ -133,8 +135,8 @@ namespace
         config.motor_type = hardware.type;
         config.controller_param_init_config.speed_PID = hardware.speed_pi;
         auto& setting = config.controller_setting_init_config;
-        setting.close_loop_type = SPEED_AND_CURRENT_LOOP; // MCU速度PI算电流指令，电调内部闭合电流环。
-        setting.outer_loop_type = SPEED_LOOP; // 记录外层控制目标为速度，不要求车轮保持累计转角。
+        setting.close_loop_type = kChassisFixedCurrentTestEnabled ? CURRENT_LOOP : SPEED_AND_CURRENT_LOOP;
+        setting.outer_loop_type = kChassisFixedCurrentTestEnabled ? CURRENT_LOOP : SPEED_LOOP;
         // 驱动统一处理反馈和输出方向，应用层始终使用几何配置所定义的逻辑正轮速。
         setting.motor_reverse_flag = hardware.reverse ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
         setting.angle_feedback_source = MOTOR_FEED;
@@ -206,8 +208,10 @@ namespace
                                         ? motor.motor_settings.speed / kChassisWheels[index].gear_ratio
                                         : 0.0F;
         snapshot.actual_speed_dps    = feedback.speed / kChassisWheels[index].gear_ratio;
-        // 这是PI逻辑坐标的电流指令码，不是安培，也不是方向翻转/量化后的最终CAN数据。
-        snapshot.command_current_raw = motor.enabled ? motor.controller.speed_PID.Output() : 0.0F;
+        // 记录方向翻转和量化前的逻辑电流指令码。
+        if (motor.enabled)
+            snapshot.command_current_raw = kChassisFixedCurrentTestEnabled ? motor.motor_settings.current
+                                                                           : motor.controller.speed_PID.Output();
         snapshot.feedback_current_a  = feedback.current; // 已由驱动解码并统一反馈方向，单位A。
         snapshot.output_enabled      = motor.enabled;
         snapshot.feedback_seen       = feedback.angle_initialized;
@@ -327,6 +331,44 @@ namespace
         taskEXIT_CRITICAL();
         return feedback.angle_initialized && std::isfinite(feedback.speed) &&
                Fresh(tick, feedback.last_update_tick, kChassisFeedbackTimeoutMs);
+    }
+
+    void FixedCurrentTask(void*)
+    {
+        MotorCanRecovery motorCanRecovery{};
+        DJI_Motor_s* motors[chassis::kWheelCount]{};
+        for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+            motors[i] = wheels[i].motor;
+
+        uint32_t lastTick = osKernelGetTickCount();
+        const float tickFrequency = static_cast<float>(osKernelGetTickFreq());
+        for (;;)
+        {
+            const uint32_t now = osKernelGetTickCount();
+            const bool canReady = motorCanRecovery.Poll(now);
+            for (auto* motor : motors)
+            {
+                if (canReady)
+                {
+                    if (!motor->enabled)
+                        DJI_Motor_Enable(motor);
+                    motor->motor_settings.current = kChassisFixedCurrentTestRaw;
+                }
+                else if (motor->enabled)
+                    DJI_Motor_Disable(motor);
+            }
+
+            if (canReady)
+                DJI_Motor_Control(motors, chassis::kWheelCount, kChassisControlPeriodS);
+
+            const float dt = static_cast<float>(now - lastTick) / tickFrequency;
+            lastTick = now;
+            for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                PublishWheelControlSnapshot(i, now, dt);
+
+            if (osDelayUntil(now + periodTicks) != osOK)
+                osDelay(periodTicks);
+        }
     }
 
     /** @brief 周期执行：等截止时间 -> 取指令/安全条件 -> 四轮目标 -> PI/CAN -> 快照。 */
@@ -777,14 +819,18 @@ bool chassis::Init()
             return false; // 驱动池无注销接口，不重试以免重复占用。
         }
     }
-    feederMotor = DJI_Motor_Init(MakeFeederMotorConfig());
-    if (feederMotor == nullptr)
+    if constexpr (!kChassisFixedCurrentTestEnabled)
     {
-        StopWheels();
-        LOGERROR("[chassis] feeder motor registration failed; task not created");
-        return false;
+        feederMotor = DJI_Motor_Init(MakeFeederMotorConfig());
+        if (feederMotor == nullptr)
+        {
+            StopWheels();
+            LOGERROR("[chassis] feeder motor registration failed; task not created");
+            return false;
+        }
     }
-    taskHandle = osThreadNew(Task, nullptr, &taskAttrs); // 四轮均注册成功后，才创建拥有它们的控制任务。
+    const auto entry = kChassisFixedCurrentTestEnabled ? FixedCurrentTask : Task;
+    taskHandle = osThreadNew(entry, nullptr, &taskAttrs);
     if (taskHandle == nullptr)
     {
         StopWheels();

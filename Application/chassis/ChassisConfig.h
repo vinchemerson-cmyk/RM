@@ -204,6 +204,9 @@ inline constexpr bool  kChassisFixedSpeedTestEnabled = true;
 inline constexpr float kChassisFixedSpeedTestDps = 60.0F; // 轮轴 °/s（10 rpm）。
 static_assert(kChassisFixedSpeedTestDps > 0.0F);
 
+// 下板独立台架测试的 C620 电流指令码，200 对应约 0.24 A。
+inline constexpr float kChassisFixedCurrentTestRaw = 200.0F;
+
 // 外置 IMU 观测超时。偏航纠偏仅在直通/不跟随模式且有运动请求时可参与逆解。
 inline constexpr uint32_t kChassisExternalMotionTimeoutMs = 50U;
 inline constexpr float kChassisYawRateCorrectionKp = 0.0F; // 0 关闭纠偏，观测仍可读取。
