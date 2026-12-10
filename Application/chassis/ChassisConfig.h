@@ -199,7 +199,7 @@ inline constexpr bool  kChassisWheelTestEnabled = false;
 inline constexpr float kChassisWheelTestSpeedDps = 360.0F; // 轮轴 °/s。
 static_assert(kChassisWheelTestSpeedDps > 0.0F);
 
-// CAN1 台架联调：收到安全许可和轮速反馈后自动执行固定前进轮速。
+// CAN1 台架联调：上电周期发送控制帧，收到轮速反馈时自动执行固定前进轮速。
 inline constexpr bool  kChassisFixedSpeedTestEnabled = true;
 inline constexpr float kChassisFixedSpeedTestDps = 60.0F; // 轮轴 °/s（10 rpm）。
 static_assert(kChassisFixedSpeedTestDps > 0.0F);

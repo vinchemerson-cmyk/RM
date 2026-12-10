@@ -451,7 +451,7 @@ namespace
                                             (lastSafety.flags & kFeederRequiredSafety) == kFeederRequiredSafety &&
                                             (lastSafety.flags & kForbiddenSafety) == 0U;
 
-            // CAN 恢复后须先释放运行请求再进入，避免持续置位的旧请求让电机续转。
+            // 正常操控和拨弹在 CAN 恢复后仍须释放运行请求才能解除故障锁存。
             const bool motorCanReady = motorCanRecovery.Poll(now);
             if (!motorCanReady)
                 txFault = true;
@@ -470,8 +470,8 @@ namespace
             }
             std::array<float, chassis::kWheelCount> wheelAngles{};
             const chassis::WheelMask onlineWheels = ReadWheelAngles(feedbackNow, wheelAngles);
-            bool allowed = timingValid && (kChassisFixedSpeedTestEnabled || commandFresh) &&
-                           safetyAllows && !txFault && onlineWheels != 0U;
+            const bool driveRequested = kChassisFixedSpeedTestEnabled || (commandFresh && safetyAllows && !txFault);
+            bool allowed = timingValid && motorCanReady && driveRequested && onlineWheels != 0U;
             if constexpr (!kChassisFixedSpeedTestEnabled && kChassisWheelTestEnabled)
                 allowed = allowed && (commandMode == chassis::Mode::GimbalFrame || commandMode == chassis::Mode::WorldFrame);
             else if constexpr (!kChassisFixedSpeedTestEnabled)
