@@ -459,7 +459,8 @@ namespace
                 txFault = false;
 
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
-            const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
+            const auto commandMode = kChassisFixedSpeedTestEnabled ? chassis::Mode::Direct
+                                                                  : static_cast<chassis::Mode>(lastCommand.mode);
             const bool gimbalAngleFollow = !kChassisWheelTestEnabled && commandMode == chassis::Mode::GimbalFrame;
             if (commandMode != previousMode)
             {
@@ -469,10 +470,11 @@ namespace
             }
             std::array<float, chassis::kWheelCount> wheelAngles{};
             const chassis::WheelMask onlineWheels = ReadWheelAngles(feedbackNow, wheelAngles);
-            bool allowed = timingValid && commandFresh && safetyAllows && !txFault && onlineWheels != 0U;
-            if constexpr (kChassisWheelTestEnabled)
+            bool allowed = timingValid && (kChassisFixedSpeedTestEnabled || commandFresh) &&
+                           safetyAllows && !txFault && onlineWheels != 0U;
+            if constexpr (!kChassisFixedSpeedTestEnabled && kChassisWheelTestEnabled)
                 allowed = allowed && (commandMode == chassis::Mode::GimbalFrame || commandMode == chassis::Mode::WorldFrame);
-            else
+            else if constexpr (!kChassisFixedSpeedTestEnabled)
             {
                 const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
                 const bool yawEncoderReady = followSeen && chassis::YawEncoderFeedbackFresh(lastFollow, followAge);
@@ -540,7 +542,8 @@ namespace
 
             const bool translationIdle = lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0;
             // 左摇杆回中立即刹停平移，云台角度跟随可以继续转车身。
-            const bool braking = allowed && translationIdle && commandMode != chassis::Mode::Spin &&
+            const bool braking = !kChassisFixedSpeedTestEnabled && allowed && translationIdle &&
+                                 commandMode != chassis::Mode::Spin &&
                                  (gimbalAngleFollow ? yaw == 0.0F
                                                     : (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0));
             std::array<float, chassis::kWheelCount> target{};
@@ -551,7 +554,9 @@ namespace
             }
             else if (allowed)
             {
-                if constexpr (kChassisWheelTestEnabled)
+                if constexpr (kChassisFixedSpeedTestEnabled)
+                    target.fill(kChassisFixedSpeedTestDps);
+                else if constexpr (kChassisWheelTestEnabled)
                     target = chassis::CardinalWheelTargets(lastCommand.com_vx_mmps, lastCommand.com_vy_mmps,
                                                            kChassisWheelTestSpeedDps);
                 else
@@ -668,9 +673,11 @@ namespace
                 hardware.feedback_id < 0x201U || hardware.feedback_id > 0x208U ||
                 !std::isfinite(hardware.gear_ratio) || hardware.gear_ratio <= 0.0F)
                 return false;
-            if constexpr (kChassisWheelTestEnabled)
+            if constexpr (kChassisFixedSpeedTestEnabled || kChassisWheelTestEnabled)
             {
-                if (!(kChassisWheelTestSpeedDps <= kChassisGeometry[i].max_output_speed_dps))
+                constexpr float testSpeedDps = kChassisFixedSpeedTestEnabled ? kChassisFixedSpeedTestDps
+                                                                            : kChassisWheelTestSpeedDps;
+                if (!(testSpeedDps <= kChassisGeometry[i].max_output_speed_dps))
                     return false;
             }
             const float peakRotorSpeed = hardware.gear_ratio * kChassisGeometry[i].max_output_speed_dps;
@@ -683,7 +690,7 @@ namespace
                 if (hardware.feedback_id == kChassisWheels[j].feedback_id)
                     return false;
         }
-        if constexpr (kChassisWheelTestEnabled)
+        if constexpr (kChassisFixedSpeedTestEnabled || kChassisWheelTestEnabled)
             return true;
         else
             return planner.Configure(kChassisGeometry, kChassisMotionLimits);

@@ -199,6 +199,11 @@ inline constexpr bool  kChassisWheelTestEnabled = false;
 inline constexpr float kChassisWheelTestSpeedDps = 360.0F; // 轮轴 °/s。
 static_assert(kChassisWheelTestSpeedDps > 0.0F);
 
+// CAN1 台架联调：收到安全许可和轮速反馈后自动执行固定前进轮速。
+inline constexpr bool  kChassisFixedSpeedTestEnabled = true;
+inline constexpr float kChassisFixedSpeedTestDps = 60.0F; // 轮轴 °/s（10 rpm）。
+static_assert(kChassisFixedSpeedTestDps > 0.0F);
+
 // 外置 IMU 观测超时。偏航纠偏仅在直通/不跟随模式且有运动请求时可参与逆解。
 inline constexpr uint32_t kChassisExternalMotionTimeoutMs = 50U;
 inline constexpr float kChassisYawRateCorrectionKp = 0.0F; // 0 关闭纠偏，观测仍可读取。
