@@ -27,7 +27,7 @@ auto* motor = MITMotorInit(&config); // 默认停止，不发送使能。
 `DMMotorTask()` 由上层每个控制周期调用一次, 对每个电机检查反馈并调用 `SendControl()` 发送控制帧。
 
 - **使能**: `DMMotorEnable()` / `DMMotorEnableForFeedback()` 发送 `0xFC`。收到新的使能应答之前电机不算进入控制状态,
-  此期间发送全零 MIT 帧。
+  默认发送零转矩 MIT 帧。云台 Yaw 使用首帧反馈门控，收到有效反馈后才进入 MIT 控制帧发送流程。
 - **软件停止** `DMMotorStop()`: 清除参考值并发送全零 MIT 帧 (位置、速度、Kp、Kd、转矩均为 0), 不发送 `0xFD`。
 - **硬件失能** `DMMotorDisable()`: 先执行软件停止, 再发送 `0xFD`。
 - `0xFE` 保存位置零点 (`DMMotorCaliEncoder`), `0xFB` 清除错误 (`DMMotorClearError`); 两者只在电机处于停止状态时发送。

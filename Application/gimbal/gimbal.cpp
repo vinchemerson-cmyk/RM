@@ -1356,6 +1356,7 @@ void gimbal::Init()
         kYawCanHandle, dm4310, kYawMotorMasterId, kYawMotorFeedbackId,
         kYawMotorReverse);
     yawConfig.control_period_ticks = kYawCanPeriodTicks;
+    yawConfig.wait_for_initial_feedback = true;
     const MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
         kPitchCanHandle, dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
         kAimPitchMotorReverse);

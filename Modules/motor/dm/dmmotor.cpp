@@ -54,10 +54,18 @@ namespace
 	 * @brief 发送控制帧
 	 * @param motor 控制对象
 	 * @param active 是否允许控制
-	 * @return 本次入队成功或尚未到发送时刻时返回 true
+	 * @return 本次入队成功或暂缓发送时返回 true
 	 */
 	bool SendControl(DMMotorInstance& motor, bool active)
 	{
+		if (motor.wait_for_initial_feedback)
+		{
+			taskENTER_CRITICAL();
+			const bool feedbackReceived = motor.rx_init_flag != 0;
+			taskEXIT_CRITICAL();
+			if (!feedbackReceived)
+				return true;
+		}
 		if (motor.control_period_ticks != 0U)
 		{
 			const uint32_t now = osKernelGetTickCount();
@@ -201,6 +209,7 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 	motor.protocol_limits        = config->protocol_limits;
 	motor.feedback_timeout_ms    = config->feedback_timeout_ms;
 	motor.control_period_ticks   = config->control_period_ticks;
+	motor.wait_for_initial_feedback = config->wait_for_initial_feedback;
 	motor.MIT_controller.Kp      = config->controller_param_init_config.Kp;
 	motor.MIT_controller.Kd      = config->controller_param_init_config.Kd;
 	auto can_config              = config->can_init_config;
@@ -334,7 +343,7 @@ void DMMotorTask()
 			motor.stop_flag = MOTOR_STOP;
 		const bool active = motor.stop_flag == MOTOR_ENABLE && !motor.enable_pending && fresh && feedback.state ==
 							DM_STATE_ENABLE;
-		// ,发送控制帧,未见有效反馈时发送零转矩，故障不自动清错或恢复。
+		// 输出未放行时使用零转矩目标。配置了首帧门控的轴先等待反馈。
 		if (!SendControl(motor, active))
 			motor.stop_flag = MOTOR_STOP;
 	}

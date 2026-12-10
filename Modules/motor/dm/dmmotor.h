@@ -69,6 +69,7 @@ struct MIT_Init_Config_s
 	Feedfoward_Type_e      Feedforward_Type{static_cast<Feedfoward_Type_e>(MOTOR_DIRECTION_NORMAL)};
 	Feedback_Source_From_e Feedback_Source_From{MOTOR_FEED};
 	uint32_t               control_period_ticks{}; // 0 表示每次调用都发送。
+	bool                   wait_for_initial_feedback{}; // 首帧反馈前只允许模式帧。
 };
 
 /**
@@ -121,6 +122,7 @@ struct DMMotorInstance
 	uint32_t             enable_tick{};                              //使能的时刻
 	bool                 enable_pending{};                           //发送但未反馈
 	uint32_t             control_period_ticks{};
+	bool                 wait_for_initial_feedback{};
 	uint32_t             last_control_tx_tick{};
 	bool                 control_tx_started{};
 };
