@@ -51,6 +51,53 @@ namespace
         return angleMath::Fresh(now, sample, timeoutMs, osKernelGetTickFreq());
     }
 
+    // 下板电机总线由本任务发送；恢复期间暂停向该实例提交控制帧。
+    class MotorCanRecovery
+    {
+    public:
+        bool Poll(uint32_t now)
+        {
+            auto& can = *kChassisCanHandle->Instance;
+            const uint32_t control = can.CCCR;
+            if ((control & FDCAN_CCCR_INIT) == 0U)
+            {
+                // 正常工作期间避免读 PSR，以保留其中的最后一次协议错误。
+                if (phase_ == Phase::Active)
+                    return true;
+                if ((can.PSR & FDCAN_PSR_BO) != 0U)
+                    return false;
+                phase_ = Phase::Active;
+                return true;
+            }
+
+            if ((can.PSR & FDCAN_PSR_BO) == 0U)
+                return false;
+
+            if (phase_ != Phase::Hold)
+            {
+                phase_ = Phase::Hold;
+                busOffTick_ = now;
+            }
+
+            // CCE 在 INIT 下清空本实例的 FIFO 和待发请求，避免上线时补发旧指令。
+            if ((control & FDCAN_CCCR_CCE) == 0U)
+                SET_BIT(can.CCCR, FDCAN_CCCR_CCE);
+            if (Fresh(now, busOffTick_, kHoldMs) || (can.CCCR & FDCAN_CCCR_CCE) == 0U || can.TXBRP != 0U)
+                return false;
+
+            // HAL 仍处于 BUSY。释放硬件设置的 INIT，由控制器执行总线空闲检测。
+            CLEAR_BIT(can.CCCR, FDCAN_CCCR_INIT);
+            phase_ = Phase::Synchronizing;
+            return false;
+        }
+
+    private:
+        enum class Phase { Active, Hold, Synchronizing };
+        static constexpr uint32_t kHoldMs = 100U;
+        Phase phase_{Phase::Active};
+        uint32_t busOffTick_{};
+    };
+
     void PublishYawOdometry(float headingDeg, uint16_t epoch, uint32_t now, uint32_t tickFrequency)
     {
         static uint32_t lastTick{};
@@ -287,7 +334,8 @@ namespace
     {
         uint32_t     lastTick = osKernelGetTickCount(); // 用实际两次采样时刻计算dt，不把标称周期当成实测值。
         uint32_t     wakeTick = lastTick;               // 绝对调度时间，与lastTick用途不同。
-        bool         txFault  = false;                  // CAN入队失败锁存；不是电调反馈的故障状态。
+        bool         txFault  = false;                  // CAN入队失败或总线暂停时锁存。
+        MotorCanRecovery motorCanRecovery{};
         // Task只会在四轮注册完成后创建，故这里取得的是有效指针，不是启动时复制的四个nullptr。
         DJI_Motor_s* motors[chassis::kWheelCount + 1U]{};
         for (unsigned i = 0; i < chassis::kWheelCount; ++i)
@@ -403,8 +451,11 @@ namespace
                                             (lastSafety.flags & kFeederRequiredSafety) == kFeederRequiredSafety &&
                                             (lastSafety.flags & kForbiddenSafety) == 0U;
 
-            // 发送故障须先释放运行请求再进入，不在故障后自动续转。
-            if (safetyFresh && !(lastSafety.flags & chassis::kSafetyRunRequested))
+            // CAN 恢复后须先释放运行请求再进入，避免持续置位的旧请求让电机续转。
+            const bool motorCanReady = motorCanRecovery.Poll(now);
+            if (!motorCanReady)
+                txFault = true;
+            else if (safetyFresh && !(lastSafety.flags & chassis::kSafetyRunRequested))
                 txFault = false;
 
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
@@ -547,7 +598,7 @@ namespace
                 };
                 const auto feederOutput = feederController.Update(
                     feederCommandFresh ? lastFeederCommand.trigger : feeder::Trigger::Stop,
-                    timingValid && feederSafetyAllows && feederCommandFresh && FeederFeedbackReady(feedbackNow),
+                    timingValid && !txFault && feederSafetyAllows && feederCommandFresh && FeederFeedbackReady(feedbackNow),
                     feederFeedback, now, timingValid ? dt : kChassisControlPeriodS);
                 feederMotor->motor_settings.close_loop_type = feederOutput.position_mode
                                                                   ? ANGLE_AND_SPEED_LOOP
@@ -564,27 +615,26 @@ namespace
                 else if (feederMotor->enabled)
                     DJI_Motor_Disable(feederMotor);
             }
-            // 发送前记录累计失败计数，发送后比较是否变化，用于判断“本次”是否发生入队失败。
-            uint32_t failures[chassis::kWheelCount + 1U]{};
-
-            for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-                failures[i] = motors[i]->tx_enqueue_failures;
-            failures[chassis::kWheelCount] = feederMotor->tx_enqueue_failures;
-
-            //发送控制帧
-            DJI_Motor_Control(motors, chassis::kWheelCount + 1U, timingValid ? dt : kChassisControlPeriodS);
-            for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-                if (motors[i]->tx_enqueue_failures != failures[i])
-                    txFault = true;
-            if (feederMotor->tx_enqueue_failures != failures[chassis::kWheelCount])
-                txFault = true;
-
-            if (txFault)
+            if (motorCanReady)
             {
-                StopWheels(); //电机电流归零
-                StopFeeder();//拨弹盘电机电流归零
-                // 最多补发一次零指令，不无限重试；不能撤回已入队的旧帧，也不能保证总线故障时成功送达。
-                DJI_Motor_Control(motors, chassis::kWheelCount + 1U, kChassisControlPeriodS);
+                // 比较本轮发送前后的累计计数，判断是否有控制帧入队失败。
+                uint32_t failures[chassis::kWheelCount + 1U]{};
+                for (unsigned i = 0; i < std::size(motors); ++i)
+                    failures[i] = motors[i]->tx_enqueue_failures;
+
+                DJI_Motor_Control(motors, chassis::kWheelCount + 1U, timingValid ? dt : kChassisControlPeriodS);
+                bool enqueueFailed = false;
+                for (unsigned i = 0; i < std::size(motors); ++i)
+                    enqueueFailed |= motors[i]->tx_enqueue_failures != failures[i];
+
+                if (enqueueFailed)
+                {
+                    txFault = true;
+                    StopWheels();
+                    StopFeeder();
+                    // 入队失败时最多补发一次零指令。
+                    DJI_Motor_Control(motors, chassis::kWheelCount + 1U, kChassisControlPeriodS);
+                }
             }
             // 放在PI与发送之后，快照才能包含本周期输出和入队计数；四轮共享本周期时间标记。
             for (unsigned i = 0; i < chassis::kWheelCount; ++i)
