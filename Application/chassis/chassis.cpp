@@ -9,7 +9,9 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "communication/interboard.h"
+#include "gimbal/GimbalConfig.hpp"
 #include "message_center/message_center.h"
+#include "motor/dm/dmmotor.h"
 #include "RobotConfig.hpp"
 #include "imu/ExamenPitch.h"
 
@@ -25,6 +27,7 @@ namespace
 
     std::array<ChassisSingleMotor, chassis::kWheelCount> wheels{}; // 轮序始终为FL/FR/BL/BR。
     DJI_Motor_s*                                         feederMotor{};
+    DMMotorInstance*                                     yawEncoderMonitor{};
     chassis::WheelVelocityPlanner                        planner{}; // 车体斜坡、全向轮逆解及统一轮速限幅。
     chassis::ExternalMotionSample externalMotion{};
     bool externalMotionSeen{};
@@ -49,6 +52,38 @@ namespace
         // 比较“tick差*1000”和“毫秒上限*tick频率”，避免默认tick必然等于1ms。
         // 乘法前提升为uint64_t，减少长时间差乘1000时的整数溢出风险。
         return angleMath::Fresh(now, sample, timeoutMs, osKernelGetTickFreq());
+    }
+
+    bool ReadDirectYaw(float& relativeDeg, const chassis::YawFollowState* reference)
+    {
+        if (yawEncoderMonitor == nullptr || !kYawAngleLimits.calibrated)
+            return false;
+
+        taskENTER_CRITICAL();
+        const bool seen = yawEncoderMonitor->rx_init_flag != 0;
+        const float position = yawEncoderMonitor->measure.total_position;
+        const float velocity = yawEncoderMonitor->measure.velocity;
+        const uint32_t receivedTick = yawEncoderMonitor->measure.last_update_tick;
+        const uint32_t now = osKernelGetTickCount();
+        taskEXIT_CRITICAL();
+
+        if (!seen || !std::isfinite(position) || !Fresh(now, receivedTick, chassis::kYawFollowEncoderTimeoutMs))
+            return false;
+
+        const float physicalPosition = kYawMotorReverse ? -position : position;
+        const float directDeg = YawRelativeHeadingFromEncoder(MotorRawAngleFromRadians(physicalPosition));
+        static bool referenceAligned = false;
+        static float referenceOffsetDeg = 0.0F;
+        // 单板重启可能让两侧记住的 MIT 跨量程圈数不同，静止时用一次转发角度对齐参考。
+        constexpr float kReferenceSyncRateDps = 1.0F;
+        if (!referenceAligned && reference != nullptr &&
+            std::fabs(velocity) <= kReferenceSyncRateDps * angleMath::kDegToRad)
+        {
+            referenceOffsetDeg = angleMath::Wrap180(static_cast<float>(reference->relative_yaw_cdeg) / 100.0F - directDeg);
+            referenceAligned = true;
+        }
+        relativeDeg = angleMath::Wrap180(directDeg + referenceOffsetDeg);
+        return true;
     }
 
     // 下板电机总线由本任务发送；恢复期间暂停向该实例提交控制帧。
@@ -236,7 +271,8 @@ namespace
      */
     bool ModeTargets(const chassis::Command& command, chassis::Mode               mode, float dt,
                      SpinOscillator&         spin, const chassis::YawFollowState& follow,
-                     float chassisRateDps, float worldHeadingDeg, float& vx, float& vy, float& yaw)
+                     float chassisRateDps, float worldHeadingDeg, float gimbalRelativeDeg,
+                     float& vx, float& vy, float& yaw)
     {
         vx = vy = yaw = 0.0F;
         if (mode != chassis::Mode::Spin)
@@ -259,8 +295,7 @@ namespace
             case chassis::Mode::WorldFrame:
             {
                 const float frameToBodyDeg = mode == chassis::Mode::GimbalFrame
-                    ? kChassisGimbalFrameYawSign * (static_cast<float>(follow.relative_yaw_cdeg) / 100.0F) +
-                      kChassisGimbalFrameOffsetDeg
+                    ? kChassisGimbalFrameYawSign * gimbalRelativeDeg + kChassisGimbalFrameOffsetDeg
                     : -worldHeadingDeg;
                 yaw = mode == chassis::Mode::WorldFrame ? static_cast<float>(command.com_yaw_ddps) / 10.0F : 0.0F;
                 return chassis::GimbalToChassis(frameToBodyDeg,
@@ -461,6 +496,7 @@ namespace
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
             const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
             const bool gimbalAngleFollow = !kChassisWheelTestEnabled && commandMode == chassis::Mode::GimbalFrame;
+            const bool translationIdle = lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0;
             if (commandMode != previousMode)
             {
                 StopWheels();
@@ -475,7 +511,10 @@ namespace
             else
             {
                 const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
-                const bool yawEncoderReady = followSeen && chassis::YawEncoderFeedbackFresh(lastFollow, followAge);
+                float gimbalRelativeDeg = 0.0F;
+                const auto* yawReference = translationIdle && followSeen &&
+                    chassis::YawEncoderFeedbackFresh(lastFollow, followAge) ? &lastFollow : nullptr;
+                const bool yawEncoderReady = !gimbalAngleFollow || ReadDirectYaw(gimbalRelativeDeg, yawReference);
                 bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow, followAge) && localHeadingReady;
                 if (attitudeAvailable && attitude.reference_epoch != chassisImuEpoch)
                 {
@@ -507,13 +546,15 @@ namespace
                                    feedbackNow, osKernelGetTickFreq());
 
                 // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
-                allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady) &&
-                               (!gimbalAngleFollow || yawEncoderReady);
+                allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady) && yawEncoderReady;
                 if (allowed)
                 {
                     allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
-                                          chassisHeadingRateDps, worldHeadingDeg, vx, vy, yaw);
-                    if (allowed && gimbalAngleFollow && worldHeadingReady &&
+                                          chassisHeadingRateDps, worldHeadingDeg, gimbalRelativeDeg, vx, vy, yaw);
+                    const bool headingTargetFresh = followSeen && lastFollow.version == chassis::kYawFollowVersion &&
+                        static_cast<uint32_t>(followAge) + chassis::kYawFollowTransportMarginMs <
+                        chassis::kYawFollowEncoderTimeoutMs;
+                    if (allowed && gimbalAngleFollow && worldHeadingReady && headingTargetFresh &&
                         chassis::HeadingTargetMatchesOdometry(lastFollow, yawOdometryEpoch))
                     {
                         const float targetDeg = static_cast<float>(lastFollow.target_world_yaw_cdeg) / 100.0F;
@@ -538,7 +579,6 @@ namespace
                 }
             }
 
-            const bool translationIdle = lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0;
             // 左摇杆回中立即刹停平移，云台角度跟随可以继续转车身。
             const bool braking = allowed && translationIdle && commandMode != chassis::Mode::Spin &&
                                  (gimbalAngleFollow ? yaw == 0.0F
@@ -737,6 +777,18 @@ bool chassis::Init()
             return false;
         if constexpr (!kChassisWheelTestEnabled)
         {
+            MIT_Init_Config_s yawConfig{};
+            yawConfig.can_init_config.can_handle = &hfdcan2;
+            yawConfig.can_init_config.can_id = kYawMotorFeedbackId;
+            yawConfig.can_init_config.master_id = kYawMotorMasterId;
+            yawConfig.can_init_config.use_fifo = canConfig::fifo::CAN_RX_FIF1;
+            yawConfig.protocol_limits = LimitsFor(dm4310);
+            yawConfig.motor_reverse_flag = kYawMotorReverse ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
+            yawConfig.feedback_only = true;
+            yawEncoderMonitor = MITMotorInit(&yawConfig);
+            if (yawEncoderMonitor == nullptr)
+                LOGERROR("[chassis] direct yaw CAN2 feedback registration failed");
+
             if (!interboard::RegisterTxTopic(kYawOdometryTopicId, kYawOdometryTopicName,
                                             sizeof(YawOdometry), kYawFollowTxMaxAgeMs))
                 return false;

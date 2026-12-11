@@ -14,7 +14,7 @@ namespace
 
 	HAL_StatusTypeDef Send(DMMotorInstance& motor, const classicCan::Input& input)
 	{
-		if (motor.motor_can_instance == nullptr && motor.motor_fdcan_instance == nullptr)
+		if (motor.feedback_only || (motor.motor_can_instance == nullptr && motor.motor_fdcan_instance == nullptr))
 			return HAL_ERROR;
 		++motor.tx_enqueue_attempts;
 		HAL_StatusTypeDef status = HAL_ERROR;
@@ -210,6 +210,7 @@ DMMotorInstance* MITMotorInit(const MIT_Init_Config_s* config)
 	motor.feedback_timeout_ms    = config->feedback_timeout_ms;
 	motor.control_period_ticks   = config->control_period_ticks;
 	motor.wait_for_initial_feedback = config->wait_for_initial_feedback;
+	motor.feedback_only             = config->feedback_only;
 	motor.MIT_controller.Kp      = config->controller_param_init_config.Kp;
 	motor.MIT_controller.Kd      = config->controller_param_init_config.Kd;
 	auto can_config              = config->can_init_config;
@@ -321,6 +322,8 @@ void DMMotorTask()
 	for (uint8_t i = 0U; i < motorcount; ++i)
 	{
 		auto& motor = motors[i];
+		if (motor.feedback_only)
+			continue;
 		taskENTER_CRITICAL();
 		const auto     feedback          = motor.measure;
 		const bool     seen              = motor.rx_init_flag != 0;

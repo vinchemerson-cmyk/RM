@@ -180,6 +180,12 @@ inline constexpr float kFoldingPitchTargetRateDps = 230.0F;
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使平台在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
 inline constexpr float kYawMotorToHeadingSign  = 1.0F;
+
+inline float YawRelativeHeadingFromEncoder(uint16_t rawAngle)
+{
+    const float direction = (kYawMotorReverse ? -1.0F : 1.0F) * kYawMotorToHeadingSign;
+    return MotorEncoderDelta(kYawZeroRaw, rawAngle) * (360.0F / 8192.0F) * direction;
+}
 inline constexpr float kYawStickToHeadingSign  = 1.0F;
 // EXAMEN 航向角到俯视逆时针航向的符号，取决于传感器安装方向。
 inline constexpr float kExamenYawToHeadingSign = 1.0F;

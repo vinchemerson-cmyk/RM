@@ -70,6 +70,7 @@ struct MIT_Init_Config_s
 	Feedback_Source_From_e Feedback_Source_From{MOTOR_FEED};
 	uint32_t               control_period_ticks{}; // 0 表示每次调用都发送。
 	bool                   wait_for_initial_feedback{}; // 首帧反馈前只允许模式帧。
+	bool                   feedback_only{}; // 仅注册反馈，不发送电机命令。
 };
 
 /**
@@ -123,6 +124,7 @@ struct DMMotorInstance
 	bool                 enable_pending{};                           //发送但未反馈
 	uint32_t             control_period_ticks{};
 	bool                 wait_for_initial_feedback{};
+	bool                 feedback_only{};
 	uint32_t             last_control_tx_tick{};
 	bool                 control_tx_started{};
 };

@@ -267,12 +267,6 @@ namespace
         lqi.Reset();
     }
 
-    float RelativeYawFromEncoder(const AxisFeedback& feedback)
-    {
-        const float direction = (kYawMotorReverse ? -1.0F : 1.0F) * kYawMotorToHeadingSign;
-        return MotorEncoderDelta(kYawZeroRaw, feedback.raw_angle) * (360.0F / 8192.0F) * direction;
-    }
-
     /** @brief 遥控允许输出后先请求使能；收到新应答后才运行 Yaw 位置环。 */
     void UpdateYawPosition(bool outputAllowed, bool compensateChassisYaw, float stick, float dtS)
     {
@@ -359,7 +353,8 @@ namespace
         if (useOdometry)
         {
             const float bodyDeg = static_cast<float>(yawOdometry.heading_cdeg) / 100.0F;
-            const float relativeDeg = RelativeYawFromEncoder(feedback) * frameSign + kChassisGimbalFrameOffsetDeg;
+            const float relativeDeg = YawRelativeHeadingFromEncoder(feedback.raw_angle) * frameSign +
+                                      kChassisGimbalFrameOffsetDeg;
             yawWorldFeedback = gimbal::ComposeWorldYaw(bodyDeg, bodyRateDps, relativeDeg,
                                                        feedback.speed_dps * motorToHeadingSign);
         }
@@ -1073,7 +1068,7 @@ namespace
                 angleMath::Fresh(now, yawControlFeedback.last_update_tick, kYawEncoderTimeoutMs, frequency))
             {
                 state.relative_yaw_cdeg = QuantizeCommand(
-                    angleMath::Wrap180(RelativeYawFromEncoder(yawControlFeedback)), 100.0F);
+                    angleMath::Wrap180(YawRelativeHeadingFromEncoder(yawControlFeedback.raw_angle)), 100.0F);
                 state.flags             |= chassis::kYawFollowEncoderValid;
             }
             if (yawControlAttitude.valid && yawControlAttitude.heading_valid &&
