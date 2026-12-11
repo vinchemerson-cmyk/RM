@@ -584,10 +584,9 @@ namespace
                 }
             }
 
-            // 左摇杆回中立即刹停平移，云台角度跟随可以继续转车身。
-            const bool braking = allowed && translationIdle && !spinMode &&
-                                 (gimbalAngleFollow ? yaw == 0.0F
-                                                    : (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0));
+            // 云台跟随始终推进偏航斜坡，航向目标暂时失效时也按斜坡减速。
+            bool braking = allowed && translationIdle && !spinMode && !gimbalAngleFollow &&
+                           (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0);
             std::array<float, chassis::kWheelCount> target{};
             if (braking)
             {
@@ -604,6 +603,9 @@ namespace
                     if ((gimbalAngleFollow && translationIdle) || (spinMode && vx == 0.0F && vy == 0.0F))
                         planner.ResetTranslation();
                     allowed = planner.Update(vx, vy, yaw, dt, target);
+                    // 跟随斜坡走到零速后，再进入静止时的轮速 PI 复位。
+                    braking = allowed && gimbalAngleFollow && translationIdle && yaw == 0.0F &&
+                              std::all_of(target.begin(), target.end(), [](float speed) { return speed == 0.0F; });
                 }
             }
             if (!allowed)

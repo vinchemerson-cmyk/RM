@@ -593,6 +593,28 @@ namespace
             {0.236F, 0.236F, -45, 0.072F, 50}, {0.236F, -0.236F, 45, 0.072F, 50},
             {-0.236F, 0.236F, 45, 0.072F, 50}, {-0.236F, -0.236F, -45, 0.072F, 50}}};
 
+        chassis::WheelVelocityPlanner stationaryFollow;
+        const chassis::MotionLimits followLimits{5.0F, 90.0F, 3.0F, 45.0F};
+        Check(stationaryFollow.Configure(geometry, followLimits), "Configure stationary follow planner");
+        std::array<float, chassis::kWheelCount> followWheels{};
+        constexpr float requestedYaw = 10.0F;
+        Check(stationaryFollow.Update(0.0F, 0.0F, requestedYaw, 0.25F, followWheels),
+              "Reach the requested yaw rate during stationary follow");
+        stationaryFollow.ResetTranslation();
+        Check(stationaryFollow.Update(0.0F, 0.0F, 0.0F, dt, followWheels),
+              "A missing heading target is a zero yaw request");
+        float yawRate{};
+        Check(stationaryFollow.EstimateYawDelta(followWheels, yawRate),
+              "Estimate yaw rate after the missing target");
+        Near(yawRate, requestedYaw - followLimits.yaw_acceleration_dps2 * dt, 0.001F,
+             "One missing target must not immediately stop rotation");
+        Check(stationaryFollow.Update(0.0F, 0.0F, requestedYaw, dt, followWheels) &&
+              stationaryFollow.EstimateYawDelta(followWheels, yawRate), "Resume from the current yaw rate");
+        Near(yawRate, requestedYaw, 0.001F, "A fresh target resumes without starting from zero");
+        Check(stationaryFollow.Update(0.0F, 0.0F, 0.0F, 0.25F, followWheels) &&
+              followWheels == std::array<float, chassis::kWheelCount>{},
+              "A sustained missing target ramps to a complete stop");
+
         chassis::WheelVelocityPlanner dropoutPlanner;
         Check(dropoutPlanner.Configure(geometry, {5, 90, 3, 45}), "Configure wheel odometry with dropout support");
         std::array<float, chassis::kWheelCount> wheelDelta{};
