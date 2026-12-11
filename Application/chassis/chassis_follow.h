@@ -17,7 +17,7 @@ namespace chassis
         float rate_feedback_gain{0.2F};
         float deadband_deg{1.0F};
         float alignment_deg{};
-        float max_yaw_dps{720.0F};
+        float max_yaw_dps{360.0F};
         float acceleration_dps2{360.0F};
 
         [[nodiscard]] bool IsValid() const

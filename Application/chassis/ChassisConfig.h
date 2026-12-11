@@ -63,7 +63,7 @@ kChassisWheels{
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -8000.0F, .output_max = 8000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
@@ -75,7 +75,7 @@ kChassisWheels{
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -6000.0F, .output_max = 6000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
@@ -87,7 +87,7 @@ kChassisWheels{
             .reverse     = true,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -6000.0F, .output_max = 6000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
@@ -99,7 +99,7 @@ kChassisWheels{
             .reverse     = false,
             .gear_ratio  = 268.0F / 17.0F,
             .speed_pi    = {
-                .kp = 1.5F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -6000.0F, .output_max = 6000.0F,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
@@ -148,7 +148,7 @@ kChassisGeometry{
 inline constexpr chassis::MotionLimits
 kChassisMotionLimits{
     //todo:电机的限制
-    .max_translation_mps           = 80,
+    .max_translation_mps           = 50,
     .max_yaw_dps                   = 720,
     .translation_acceleration_mps2 = 30,
     .yaw_acceleration_dps2         = 720
@@ -157,8 +157,8 @@ kChassisMotionLimits{
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
 // 当前几何/轮速上限（50°/s 输出轴）下，纯 yaw 约 10.8°/s 就会触发四轮统一缩放；
 // 6+3=9°/s 保持在范围内，提高幅值前必须先核对轮速/电流能力。
-inline constexpr float kSpinAmplitudeDps = 25.0F;
-inline constexpr float kSpinBiasDps      = 50.0F;
+inline constexpr float kSpinAmplitudeDps = 50.0F;
+inline constexpr float kSpinBiasDps      = 150.0F;
 inline constexpr float kSpinFrequencyHz  = 0.4F;
 
 static_assert(kSpinAmplitudeDps >= 0.0F, "Spin amplitude must be non-negative");

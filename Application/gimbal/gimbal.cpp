@@ -274,7 +274,7 @@ namespace
     }
 
     /** @brief 遥控允许输出后先请求使能；收到新应答后才运行 Yaw 位置环。 */
-    void UpdateYawPosition(bool outputAllowed, bool followRequested, float stick, float dtS)
+    void UpdateYawPosition(bool outputAllowed, bool compensateChassisYaw, float stick, float dtS)
     {
         yawStabilizing           = yawControlRequested = false;
         yawControlTargetSpeedDps = 0.0F;
@@ -310,7 +310,7 @@ namespace
                                       std::isfinite(feedback.total_angle_deg) && std::isfinite(feedback.speed_dps);
         const bool attitudeFresh = attitudeAvailable && yawControlAttitude.heading_valid &&
                                    angleMath::Fresh(now, yawControlAttitude.tick, kYawAttitudeTimeoutMs, frequency);
-        const bool useOdometry = followRequested && kYawAngleLimits.calibrated &&
+        const bool useOdometry = compensateChassisYaw && kYawAngleLimits.calibrated &&
                                  chassis::YawOdometryValid(yawOdometry) &&
                                  angleMath::Fresh(now, yawOdometryTick, chassis::kYawOdometryTimeoutMs, frequency);
         const bool useInertial = kYawUseExamen && !useOdometry;
@@ -1198,12 +1198,13 @@ namespace
 
             if (yawOdometrySubscriber != nullptr)
                 (void)SubGetMessageWithTick(yawOdometrySubscriber, &yawOdometry, &yawOdometryTick);
-            const bool followRequested = !kChassisWheelTestEnabled &&
-                robot::SelectChassisMode(remote, yawOutputAllowed) == chassis::Mode::GimbalFrame;
+            const auto chassisMode = robot::SelectChassisMode(remote, yawOutputAllowed);
+            const bool compensateChassisYaw = !kChassisWheelTestEnabled &&
+                (chassisMode == chassis::Mode::GimbalFrame || chassisMode == chassis::Mode::Spin);
             if (yawStartup.Poll(yawStartupRetryTicks))
             {
                 if constexpr (kYawPositionMode)
-                    UpdateYawPosition(yawOutputAllowed, followRequested, yawStick, dt_s);
+                    UpdateYawPosition(yawOutputAllowed, compensateChassisYaw, yawStick, dt_s);
             }
             else if (yawMotor != nullptr)
             {
