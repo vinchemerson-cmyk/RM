@@ -7,6 +7,15 @@
 
 namespace gimbal
 {
+    enum class YawFeedbackSource { MotorEncoder, WheelOdometry, Examen };
+
+    constexpr YawFeedbackSource SelectYawFeedback(bool spinImuReady, bool odometryReady)
+    {
+        if (spinImuReady)
+            return YawFeedbackSource::Examen;
+        return odometryReady ? YawFeedbackSource::WheelOdometry : YawFeedbackSource::MotorEncoder;
+    }
+
     struct WorldYaw
     {
         float heading_deg{};

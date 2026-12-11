@@ -305,6 +305,17 @@ namespace
 
     void Follow()
     {
+        using gimbal::SelectYawFeedback;
+        using gimbal::YawFeedbackSource;
+        Check(SelectYawFeedback(true, true) == YawFeedbackSource::Examen,
+              "Spin prefers fresh EXAMEN heading even with wheel odometry");
+        Check(SelectYawFeedback(true, false) == YawFeedbackSource::Examen,
+              "Spin can hold inertial heading without wheel odometry");
+        Check(SelectYawFeedback(false, true) == YawFeedbackSource::WheelOdometry,
+              "Stale EXAMEN heading falls back to wheel odometry");
+        Check(SelectYawFeedback(false, false) == YawFeedbackSource::MotorEncoder,
+              "Yaw falls back to the motor encoder when both world references are unavailable");
+
         const chassis::FollowConfig config;
         for (float sign : {-1.0F, 1.0F})
         {

@@ -160,8 +160,8 @@ kChassisMotionLimits{
 
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
 // 自旋和平移合成后，运动规划器按轮速上限统一缩放四轮目标。
-inline constexpr float kSpinAmplitudeDps = 50.0F;
-inline constexpr float kSpinBiasDps      = 350.0F;
+inline constexpr float kSpinAmplitudeDps = 150.0F;
+inline constexpr float kSpinBiasDps      = 450.0F;
 inline constexpr float kSpinFrequencyHz  = 0.4F;
 
 static_assert(kSpinAmplitudeDps >= 0.0F, "Spin amplitude must be non-negative");
@@ -179,7 +179,7 @@ static_assert(kChassisForwardChannel < rc::CHANNEL_COUNT && kChassisLeftChannel 
 // 跟随时右摇杆瞄准，左摇杆平移；坐标系采用枪口系，在底盘板转换坐标。
 inline constexpr unsigned              kChassisFollowForwardChannel = 3U;
 inline constexpr unsigned              kChassisFollowLeftChannel    = 2U;
-inline constexpr float kChassisGimbalFrameOffsetDeg = 180.0F;               // SWC 上档：编码器航向到云台前向的安装偏角。
+inline constexpr float kChassisGimbalFrameOffsetDeg = 180.0F;               // 跟随和自旋共用的云台前向安装偏角。
 inline constexpr float kChassisGimbalFrameYawSign = -1.0F; // 上板相对 Yaw 正向到车体偏航正向。
 static_assert(kChassisGimbalFrameYawSign == 1.0F || kChassisGimbalFrameYawSign == -1.0F);
 inline constexpr chassis::FollowConfig kChassisFollowConfig{};

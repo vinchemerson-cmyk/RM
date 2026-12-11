@@ -72,9 +72,8 @@ inline constexpr bool kFoldingPitchMotorReverse = false;
  *  开启前先记录物理零位的 13 位编码器值，并实测相对零位的可动角度。
  */
 inline constexpr bool kYawPositionMode          = true;  // 与 pitch 一样使用位置目标，松杆保持。
-inline constexpr bool kGimbalUseExamenFeedback  = false; // 姿态接收联调期间使用编码器闭环。
-inline constexpr bool kYawUseExamen             = InfantryInitialization::ENABLE_EXAMEN_IMU &&
-                                                 kGimbalUseExamenFeedback;
+inline constexpr bool kGimbalUseExamenFeedback  = false; // 小 Pitch 手动模式使用编码器闭环。
+inline constexpr bool kYawUseExamenDuringSpin   = InfantryInitialization::ENABLE_EXAMEN_IMU;
 inline constexpr bool kAimPitchPositionMode     = true;  // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 

@@ -65,8 +65,8 @@ Core/Src/main.c        外设初始化 (CubeMX 生成)
   松杆后保持目标。yaw 的输出许可还要求 `SWD` 拨在 UP。
 - **折叠与展开**: `SWB` 选择动作, UP 折叠、MIDDLE 保持、DOWN 展开。展开时 aim pitch 沿跨过编码器零点的弧线运动到预设位置;
   aim pitch 和折叠 pitch 都到位后, aim pitch 交回手动瞄准。
-- **姿态反馈**: yaw 默认使用电机编码器闭环 (`kYawUseExamen=false`)。EXAMEN 的俯仰角可用时, aim pitch 叠加对地俯仰修正;
-  不可用时 (`kRequireExamenAttitude=false`) 退回纯编码器控制。
+- **姿态反馈**: 自旋档的 yaw 优先用上板 EXAMEN 航向保持对地朝向，IMU 数据过期时退回轮速里程计或电机编码器。
+  自旋中的平移使用云台坐标。小 Pitch 在折叠和展开到位后用 EXAMEN 调平。
 - **LQI 增益**: 三轴当前都是手填增益 (`GimbalLqiGainSource::Manual`), 取值和参数含义见 `GimbalConfig.hpp` 中各轴的 LQI
   配置及其注释。`BootSolve` 模式需要先辨识并填写模型, 当前模型为空, 求解失败时该轴保持禁用。
 - **启动**: 每个轴在收到使能应答之前保持停止, 并周期性重发使能帧; yaw 的重发间隔为 2ms, 两根 pitch 轴为 1s。

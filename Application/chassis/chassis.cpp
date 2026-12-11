@@ -2,6 +2,7 @@
 #include "chassis.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include "bsp_log.h"
 #include "RobotCommand.hpp"
 #include "ChassisConfig.h"
@@ -271,7 +272,7 @@ namespace
      */
     bool ModeTargets(const chassis::Command& command, chassis::Mode               mode, float dt,
                      SpinOscillator&         spin, const chassis::YawFollowState& follow,
-                     float chassisRateDps, float worldHeadingDeg, float gimbalRelativeDeg,
+                     float chassisRateDps, float worldHeadingDeg, std::optional<float> gimbalRelativeDeg,
                      float& vx, float& vy, float& yaw)
     {
         vx = vy = yaw = 0.0F;
@@ -291,13 +292,26 @@ namespace
                 vy  = static_cast<float>(command.com_vy_mmps) / 1000.0F;
                 yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
                 return true;
+            case chassis::Mode::Spin:
+                if (!spin.active)
+                {
+                    spin.phase  = 0.0F;
+                    spin.active = true;
+                }
+                yaw        = kSpinBiasDps + kSpinAmplitudeDps * std::sin(spin.phase);
+                spin.phase = std::fmod(spin.phase + kTwoPi * kSpinFrequencyHz * dt, kTwoPi);
+                [[fallthrough]];
             case chassis::Mode::GimbalFrame:
             case chassis::Mode::WorldFrame:
             {
-                const float frameToBodyDeg = mode == chassis::Mode::GimbalFrame
-                    ? kChassisGimbalFrameYawSign * gimbalRelativeDeg + kChassisGimbalFrameOffsetDeg
-                    : -worldHeadingDeg;
-                yaw = mode == chassis::Mode::WorldFrame ? static_cast<float>(command.com_yaw_ddps) / 10.0F : 0.0F;
+                const bool useWorldFrame = mode == chassis::Mode::WorldFrame;
+                // Yaw 角度过期时，自旋只保留车身旋转。
+                if (!useWorldFrame && !gimbalRelativeDeg)
+                    return mode == chassis::Mode::Spin;
+                const float frameToBodyDeg = useWorldFrame ? -worldHeadingDeg :
+                    kChassisGimbalFrameYawSign * *gimbalRelativeDeg + kChassisGimbalFrameOffsetDeg;
+                if (useWorldFrame)
+                    yaw = static_cast<float>(command.com_yaw_ddps) / 10.0F;
                 return chassis::GimbalToChassis(frameToBodyDeg,
                                                 static_cast<float>(command.com_vx_mmps) / 1000.0F,
                                                 static_cast<float>(command.com_vy_mmps) / 1000.0F, vx, vy);
@@ -312,18 +326,6 @@ namespace
                                           static_cast<float>(follow.world_yaw_rate_ddps) / 10.0F,
                                           chassisRateDps, dt, yaw);
             }
-            case chassis::Mode::Spin:
-                if (!spin.active)
-                {
-                    spin.phase  = 0.0F;
-                    spin.active = true;
-                }
-                // 连续自旋：偏置保证方向不变，正弦只调制速度；平移仍来自命令。
-                vx         = static_cast<float>(command.com_vx_mmps) / 1000.0F;
-                vy         = static_cast<float>(command.com_vy_mmps) / 1000.0F;
-                yaw        = kSpinBiasDps + kSpinAmplitudeDps * std::sin(spin.phase);
-                spin.phase = std::fmod(spin.phase + kTwoPi * kSpinFrequencyHz * dt, kTwoPi);
-                return true;
             default:
                 return false;
         }
@@ -496,6 +498,7 @@ namespace
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
             const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
             const bool gimbalAngleFollow = !kChassisWheelTestEnabled && commandMode == chassis::Mode::GimbalFrame;
+            const bool spinMode = commandMode == chassis::Mode::Spin;
             const bool translationIdle = lastCommand.com_vx_mmps == 0 && lastCommand.com_vy_mmps == 0;
             if (commandMode != previousMode)
             {
@@ -511,10 +514,12 @@ namespace
             else
             {
                 const auto followAge = angleMath::AgeMs(feedbackNow, lastFollowTick, osKernelGetTickFreq());
-                float gimbalRelativeDeg = 0.0F;
+                std::optional<float> gimbalRelativeDeg;
                 const auto* yawReference = translationIdle && followSeen &&
                     chassis::YawEncoderFeedbackFresh(lastFollow, followAge) ? &lastFollow : nullptr;
-                const bool yawEncoderReady = !gimbalAngleFollow || ReadDirectYaw(gimbalRelativeDeg, yawReference);
+                float relativeDeg = 0.0F;
+                if ((gimbalAngleFollow || spinMode) && ReadDirectYaw(relativeDeg, yawReference))
+                    gimbalRelativeDeg = relativeDeg;
                 bool followReady = followSeen && chassis::FollowFeedbackFresh(lastFollow, followAge) && localHeadingReady;
                 if (attitudeAvailable && attitude.reference_epoch != chassisImuEpoch)
                 {
@@ -546,7 +551,7 @@ namespace
                                    feedbackNow, osKernelGetTickFreq());
 
                 // 命令、模式、转发安全状态、本板反馈和发送状态分别检查。
-                allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady) && yawEncoderReady;
+                allowed = allowed && (commandMode != chassis::Mode::FollowGimbal || followReady);
                 if (allowed)
                 {
                     allowed = ModeTargets(lastCommand, commandMode, dt, spin, lastFollow,
@@ -580,7 +585,7 @@ namespace
             }
 
             // 左摇杆回中立即刹停平移，云台角度跟随可以继续转车身。
-            const bool braking = allowed && translationIdle && commandMode != chassis::Mode::Spin &&
+            const bool braking = allowed && translationIdle && !spinMode &&
                                  (gimbalAngleFollow ? yaw == 0.0F
                                                     : (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0));
             std::array<float, chassis::kWheelCount> target{};
@@ -596,7 +601,7 @@ namespace
                                                            kChassisWheelTestSpeedDps);
                 else
                 {
-                    if (gimbalAngleFollow && translationIdle)
+                    if ((gimbalAngleFollow && translationIdle) || (spinMode && vx == 0.0F && vy == 0.0F))
                         planner.ResetTranslation();
                     allowed = planner.Update(vx, vy, yaw, dt, target);
                 }
