@@ -13,7 +13,7 @@ static_assert(configTICK_RATE_HZ == 1000U, "Remote and motor timing requires 1ms
 
 namespace
 {
-    // 应用栈按各任务 osThreadAttr_t 的字节数计；另留 8KB 给 TCB、内核任务和驱动对象。
+    // 默认任务和应用任务的动态栈，TCB、内核任务和队列还会占用堆。
     constexpr size_t kApplicationStackBytes = 4096U +
                                               (InfantryInitialization::ENABLE_USB_SERIAL ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_VISION_COMM ? 2048U : 0U) +
@@ -25,6 +25,8 @@ namespace
                                               (InfantryInitialization::ENABLE_ENCODER_UART7 ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_BUZZER ? 1024U : 0U) +
                                               (InfantryInitialization::ENABLE_CHASSIS ? 2048U : 0U);
+    static_assert(configTOTAL_HEAP_SIZE > kApplicationStackBytes,
+                  "FreeRTOS heap must fit the configured task stacks and kernel objects");
 }
 
 #include "main.h"

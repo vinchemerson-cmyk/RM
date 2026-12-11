@@ -45,6 +45,8 @@ namespace usartConfig
 		std::array<uint8_t, RX_BUF_SIZE> rx_buffer{}; // DMA 接收缓冲区.
 		uint32_t                         rx_len{};    // DMA 接收缓冲配置长度.
 		uint32_t                         rx_size{};   // 本次实际接收字节数.
+		volatile HAL_StatusTypeDef       rx_start_status{HAL_OK}; // 最近一次 DMA 接收启动或恢复的结果。
+		volatile uint32_t                rx_start_failures{};     // 累计启动或恢复失败次数。
 	};
 
 	// USART 实例整个生命周期内持续存在的属性.

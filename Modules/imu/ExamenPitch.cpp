@@ -93,11 +93,14 @@ namespace imu::examen
         {
             for (;;)
             {
+                if (uart->Receive().rx_start_status != HAL_OK)
+                    uart->restartRx();
+
                 EulerSample sample{};
                 AngularRateSample angularRate{};
                 const bool healthy = LatestEuler(sample) && (!streamAngularRate || LatestAngularRate(angularRate));
                 // UART 订阅在 EXAMEN 重启后丢失，收不到有效帧时重新订阅。
-                if (!healthy && Send(kStop))
+                if (!healthy && uart->Receive().rx_start_status == HAL_OK && Send(kStop))
                 {
                     osDelay(2U);
                     bool subscribed = true;

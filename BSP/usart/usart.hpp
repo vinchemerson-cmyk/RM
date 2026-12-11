@@ -34,6 +34,20 @@ class usart
 
 		Instance _instance{}; // 当前 USART 逻辑实例的持久运行对象.
 
+		static void _startRx(usart* usart_instance)
+		{
+			auto* handle = usart_instance->_instance.dependency.usart_handle;
+			auto& output = usart_instance->_instance.output;
+			if (output.rx_len == 0U)
+				return;
+			const auto status = HAL_UARTEx_ReceiveToIdle_DMA(handle, output.rx_buffer.data(), output.rx_len);
+			output.rx_start_status = status;
+			if (status == HAL_OK)
+				__HAL_DMA_DISABLE_IT(handle->hdmarx, DMA_IT_HT);
+			else
+				output.rx_start_failures = output.rx_start_failures + 1U;
+		}
+
 		/**
 		* @brief 启动 DMA+Idle 接收, 清标志, 关 DMA 半传输中断.
 		* @param usart_instance 需要启动的串口实例.
@@ -53,15 +67,7 @@ class usart
 			//刷新硬件FIFO
 			__HAL_UART_SEND_REQ(usart_handle, UART_RXDATA_FLUSH_REQUEST);
 
-			//存入rx_buffer
-			HAL_UARTEx_ReceiveToIdle_DMA(usart_handle,
-										 usart_instance->_instance.output.rx_buffer.data(),
-										 usart_instance->_instance.output.rx_len);
-
-			// 关闭 dma half transfer 中断防止两次进入 HAL_UARTEx_RxEventCallback().
-			// 这是 HAL 库的一个设计失误, 发生 DMA 传输完成, 半完成以及串口 IDLE 中断都会触发 HAL_UARTEx_RxEventCallback().
-			// 我们只希望处理第一种和第三种情况, 因此直接关闭 DMA 半传输中断.
-			__HAL_DMA_DISABLE_IT(usart_handle->hdmarx, DMA_IT_HT);
+			_startRx(usart_instance);
 		}
 
 	public:
@@ -195,27 +201,16 @@ class usart
 		*/
 		void restartRx()
 		{
-			// 先中止当前 UART 收发状态, 确保后续 DMA 接收可以重新启动.
-			HAL_UART_Abort(_instance.dependency.usart_handle);
-
-			// 清除可能导致接收链路无法恢复的 UART 状态标志.
-			__HAL_UART_CLEAR_FLAG(_instance.dependency.usart_handle,
-								  UART_CLEAR_IDLEF |
-								  UART_CLEAR_OREF |
-								  UART_CLEAR_NEF |
-								  UART_CLEAR_FEF |
-								  UART_CLEAR_PEF);
-
-			// 清空接收数据寄存器中的残留字节.
-			__HAL_UART_SEND_REQ(_instance.dependency.usart_handle, UART_RXDATA_FLUSH_REQUEST);
-
-			// 使用实例长期持有的接收缓冲区和注册长度重启 DMA+Idle 接收.
-			HAL_UARTEx_ReceiveToIdle_DMA(_instance.dependency.usart_handle,
-										 _instance.output.rx_buffer.data(),
-										 _instance.output.rx_len);
-
-			// 禁用 DMA 半传输中断, 保持正常接收回调的触发语义.
-			__HAL_DMA_DISABLE_IT(_instance.dependency.usart_handle->hdmarx, DMA_IT_HT);
+			if (_instance.output.rx_len == 0U)
+				return;
+			const auto status = HAL_UART_AbortReceive(_instance.dependency.usart_handle);
+			if (status == HAL_OK)
+				_enable(this);
+			else
+			{
+				_instance.output.rx_start_status = status;
+				_instance.output.rx_start_failures = _instance.output.rx_start_failures + 1U;
+			}
 		}
 
 		/**
@@ -254,12 +249,7 @@ class usart
 
 				// 保持原有顺序: 更新数据并执行回调后, 重新提交 DMA+Idle 接收.
 				// size 为 0 时也需要重新提交接收, 防止接收链路停止.
-				HAL_UARTEx_ReceiveToIdle_DMA(usart_instance->_instance.dependency.usart_handle,
-											 usart_instance->_instance.output.rx_buffer.data(),
-											 usart_instance->_instance.output.rx_len);
-
-				// 禁用 DMA 半传输中断, 避免半传输事件重复触发接收回调.
-				__HAL_DMA_DISABLE_IT(usart_instance->_instance.dependency.usart_handle->hdmarx, DMA_IT_HT);
+				_startRx(usart_instance);
 
 				// 当前 UART 句柄已处理完成, 不再继续遍历注册表.
 				return;
@@ -281,25 +271,8 @@ class usart
 				if (huart != usart_instance->_instance.dependency.usart_handle)
 					continue;
 
-				// 清除 IDLE、溢出、噪声、帧和奇偶校验错误标志.
-				// 防止残留错误状态影响下一次 DMA 接收启动.
-				__HAL_UART_CLEAR_FLAG(huart,
-									  UART_CLEAR_IDLEF |
-									  UART_CLEAR_OREF |
-									  UART_CLEAR_NEF |
-									  UART_CLEAR_FEF |
-									  UART_CLEAR_PEF);
-
-				// 清空 UART 接收数据寄存器中的残留数据.
-				__HAL_UART_SEND_REQ(huart, UART_RXDATA_FLUSH_REQUEST);
-
-				// 使用该实例的长期接收缓冲区和注册长度重新启动 DMA+Idle 接收.
-				HAL_UARTEx_ReceiveToIdle_DMA(usart_instance->_instance.dependency.usart_handle,
-											 usart_instance->_instance.output.rx_buffer.data(),
-											 usart_instance->_instance.output.rx_len);
-
-				// 禁用 DMA 半传输中断, 保持与正常接收回调一致的触发语义.
-				__HAL_DMA_DISABLE_IT(usart_instance->_instance.dependency.usart_handle->hdmarx, DMA_IT_HT);
+				if (usart_instance->_instance.output.rx_len != 0U)
+					_enable(usart_instance);
 
 				// 一个 UART 句柄只处理一次, 恢复完成后退出遍历.
 				return;
