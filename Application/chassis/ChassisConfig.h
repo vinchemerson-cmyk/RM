@@ -50,6 +50,11 @@ struct ChassisWheelHardware
     PID_Init_Config_s speed_pi{};                  // 转子速度 °/s 输入，输出为电调电流指令码。
 };
 
+inline constexpr float kChassisMotorSpeedLimitRpm = 7882.35F; // 由原轮轴 500 rpm 上限换算的转子限速。
+inline constexpr float kChassisDriveReduction = 268.0F / 17.0F;
+inline constexpr float kChassisWheelRadiusM = 0.0765F;
+inline constexpr float kChassisWheelSpeedLimitDps = 6.0F * kChassisMotorSpeedLimitRpm / kChassisDriveReduction;
+
 // FL、FR、BL、BR；同总线同指令帧必须由本任务独占发送
 // 四个条目都必须填实物数据；当前空条目会值初始化为NONE/0/false/0，不是自动分配电调ID。
 inline constexpr std::array<ChassisWheelHardware, chassis::kWheelCount>
@@ -61,7 +66,7 @@ kChassisWheels{
             .type        = DJI::M3508,
             .feedback_id = 0x201,
             .reverse     = true,
-            .gear_ratio  = 268.0F / 17.0F,
+            .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
                 .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -8000.0F, .output_max = 8000.0F,
@@ -73,7 +78,7 @@ kChassisWheels{
             .type        = DJI::M3508,
             .feedback_id = 0x204,
             .reverse     = false,
-            .gear_ratio  = 268.0F / 17.0F,
+            .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
                 .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -6000.0F, .output_max = 6000.0F,
@@ -85,7 +90,7 @@ kChassisWheels{
             .type        = DJI::M3508,
             .feedback_id = 0x202,
             .reverse     = true,
-            .gear_ratio  = 268.0F / 17.0F,
+            .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
                 .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -6000.0F, .output_max = 6000.0F,
@@ -97,7 +102,7 @@ kChassisWheels{
             .type        = DJI::M3508,
             .feedback_id = 0x203,
             .reverse     = false,
-            .gear_ratio  = 268.0F / 17.0F,
+            .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
                 .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
                 .output_min = -6000.0F, .output_max = 6000.0F,
@@ -110,7 +115,6 @@ kChassisWheels{
 
 // 车体右手坐标系：x前、y左，俯视逆时针为正。下面每个坐标单位均为m。
 // 目前±0.174表示轮心相对原点的位置；正负由轮位决定，尺寸数值仍须与实物核对。
-// kFL/FR/BL/BRDirectionDeg、kWheelRadiusM、kWheelMaxSpeedDps须有对应定义，不能仅凭变量名推断数值。
 inline constexpr std::array<chassis::WheelGeometry, chassis::kWheelCount>
 kChassisGeometry{
     {
@@ -118,47 +122,46 @@ kChassisGeometry{
             .x_m                  = +0.174F,
             .y_m                  = +0.174F,
             .drive_direction_deg  = -45,
-            .radius_m             = 0.0765F,
-            .max_output_speed_dps = 3000,
+            .radius_m             = kChassisWheelRadiusM,
+            .max_output_speed_dps = kChassisWheelSpeedLimitDps,
         },
         { // 右前 FR
             .x_m                  = +0.174F,
             .y_m                  = -0.174F,
             .drive_direction_deg  = 45,
-            .radius_m             = 0.0765F,
-            .max_output_speed_dps = 3000,
+            .radius_m             = kChassisWheelRadiusM,
+            .max_output_speed_dps = kChassisWheelSpeedLimitDps,
         },
         { // 左后 BL
             .x_m                  = -0.174F,
             .y_m                  = +0.174F,
             .drive_direction_deg  = 45,
-            .radius_m             = 0.0765F,
-            .max_output_speed_dps = 3000,
+            .radius_m             = kChassisWheelRadiusM,
+            .max_output_speed_dps = kChassisWheelSpeedLimitDps,
         },
         { // 右后 BR
             .x_m                  = -0.174F,
             .y_m                  = -0.174F,
             .drive_direction_deg  = -45,
-            .radius_m             = 0.0765F,
-            .max_output_speed_dps = 3000,
+            .radius_m             = kChassisWheelRadiusM,
+            .max_output_speed_dps = kChassisWheelSpeedLimitDps,
         },
     }
 };
 // 这是整车的速度/加速度能力，不是某个电调的电流上限；空配置各项为0，不能用于有效规划。
 inline constexpr chassis::MotionLimits
 kChassisMotionLimits{
-    //todo:电机的限制
-    .max_translation_mps           = 50,
+    // 轮缘线速度作为各方向共用的平移合速度上限。
+    .max_translation_mps           = kChassisWheelRadiusM * kChassisWheelSpeedLimitDps * angleMath::kDegToRad,
     .max_yaw_dps                   = 720,
     .translation_acceleration_mps2 = 30,
     .yaw_acceleration_dps2         = 720
 };
 
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
-// 当前几何/轮速上限（50°/s 输出轴）下，纯 yaw 约 10.8°/s 就会触发四轮统一缩放；
-// 6+3=9°/s 保持在范围内，提高幅值前必须先核对轮速/电流能力。
+// 自旋和平移合成后，运动规划器按轮速上限统一缩放四轮目标。
 inline constexpr float kSpinAmplitudeDps = 50.0F;
-inline constexpr float kSpinBiasDps      = 150.0F;
+inline constexpr float kSpinBiasDps      = 350.0F;
 inline constexpr float kSpinFrequencyHz  = 0.4F;
 
 static_assert(kSpinAmplitudeDps >= 0.0F, "Spin amplitude must be non-negative");
