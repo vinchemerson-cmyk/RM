@@ -9,6 +9,7 @@
 #include "imu/ExamenProtocol.hpp"
 #include "imu/ImuConfig.hpp"
 #include "algorithm/LQI/lqi_controller.h"
+#include "algorithm/PID/pid.h"
 #include "chassis/chassis_control.h"
 #include "chassis/chassis_follow.h"
 #include "gimbal/yaw_control.h"
@@ -502,6 +503,23 @@ namespace
             }
     }
 
+    void WheelCurrentFeedforward()
+    {
+        PIDInstance speedPi;
+        Check(speedPi.Configure({.kp = 1.0F, .ki = 1.0F, .output_min = -150.0F, .output_max = 150.0F,
+                                .integral_min = -100.0F, .integral_max = 100.0F}), "Configure wheel speed PI");
+        for (const float direction : {-1.0F, 1.0F})
+        {
+            const float feedforward = direction * 131.072F;
+            Near(speedPi.Update(direction, direction, 0.001F, feedforward), feedforward, 0.001F,
+                 "Wheel current includes the signed feedforward at zero speed error");
+            Near(speedPi.Update(direction * 100.0F, 0.0F, 1.0F, feedforward), direction * 150.0F, 0.001F,
+                 "Sum of wheel PI and feedforward respects the configured current limit");
+            Near(speedPi.Update(0.0F, 0.0F, 1.0F), 0.0F, 0.001F,
+                 "Saturation with feedforward prevents integral buildup on stop");
+        }
+    }
+
     void CardinalWheelTest()
     {
         using Wheels = std::array<float, chassis::kWheelCount>;
@@ -709,6 +727,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "remote") == 0) Remote();
     else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
     else if (std::strcmp(argv[1], "cardinal") == 0) CardinalWheelTest();
+    else if (std::strcmp(argv[1], "wheel_feedforward") == 0) WheelCurrentFeedforward();
     else if (std::strcmp(argv[1], "sbus") == 0) Sbus();
     else if (std::strcmp(argv[1], "examen") == 0) Examen();
     else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();

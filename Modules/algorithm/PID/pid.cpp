@@ -47,10 +47,10 @@ void PIDInstance::Disable()
 	Reset();
 }
 
-float PIDInstance::Update(float target, float measurement, float dt_s)
+float PIDInstance::Update(float target, float measurement, float dt_s, float feedforward)
 {
 	if (!configured_ || !std::isfinite(target) || !std::isfinite(measurement) ||
-		!std::isfinite(dt_s) || dt_s <= 0.0F)
+		!std::isfinite(dt_s) || dt_s <= 0.0F || !std::isfinite(feedforward))
 	{
 		Reset();
 		return 0.0F;
@@ -70,7 +70,7 @@ float PIDInstance::Update(float target, float measurement, float dt_s)
 		return 0.0F;
 	}
 
-	const float candidate_output = proportional + candidate_integral + derivative;
+	const float candidate_output = proportional + candidate_integral + derivative + feedforward;
 	if (!std::isfinite(candidate_output))
 	{
 		Reset();
@@ -82,7 +82,7 @@ float PIDInstance::Update(float target, float measurement, float dt_s)
 		  (candidate_output < config_.output_min && error < 0.0F)))
 		integral_ = candidate_integral;
 
-	output_ = Clamp(proportional + integral_ + derivative,
+	output_ = Clamp(proportional + integral_ + derivative + feedforward,
 					config_.output_min, config_.output_max);
 	last_measurement_ = measurement;
 	has_measurement_  = true;

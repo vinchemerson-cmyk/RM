@@ -2,7 +2,7 @@
  * @file pid.h
  * @brief 与 HAL 和具体设备无关的离散 PID 控制器。
  *
- * 算法: u = Kp*e + Ki*∫e*dt + Kd*d(measurement)/dt
+ * 算法: u = Kp*e + Ki*∫e*dt - Kd*d(measurement)/dt + feedforward
  *   - 微分作用于测量值而非误差, 目标值阶跃不会产生微分冲击, 适合电机角度环;
  *   - 积分带独立限幅 (integral_min/integral_max), 并采用条件积分抗饱和:
  *     输出饱和且误差与饱和同向时暂停积分, 退出饱和后自动恢复;
@@ -61,9 +61,10 @@ class PIDInstance
 		 * @param target 目标值，与 measurement 使用相同单位。
 		 * @param measurement 本次反馈值。
 		 * @param dt_s 距离上次调用的时间，单位秒且必须大于零。
+		 * @param feedforward 前馈，与输出使用相同单位，合成后一起限幅。
 		 * @return 执行器输出；配置或输入无效时返回零并清空状态。
 		 */
-		float Update(float target, float measurement, float dt_s);
+		float Update(float target, float measurement, float dt_s, float feedforward = 0.0F);
 
 		/** @brief 返回上一次计算的输出。 */
 		[[nodiscard]] float Output() const { return output_; }

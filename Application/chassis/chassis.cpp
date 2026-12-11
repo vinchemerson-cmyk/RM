@@ -175,7 +175,7 @@ namespace
         setting.motor_reverse_flag = hardware.reverse ? MOTOR_DIRECTION_REVERSE : MOTOR_DIRECTION_NORMAL;
         setting.angle_feedback_source = MOTOR_FEED;
         setting.speed_feedback_source = MOTOR_FEED;
-        setting.feedforward_flag = FEEDFORWARD_NONE; // 当前只用速度误差PI，不叠加外部速度/电流前馈。
+        setting.feedforward_flag = FEEDFORWARD_NONE; // 轮电流前馈由本任务写入 setting.current。
         config.can_init_config.can_handle = kChassisCanHandle;
         config.can_init_config.can_id = hardware.feedback_id; // 接收电机反馈ID；发送分组及槽位由DJI驱动解析。
         return config;
@@ -242,7 +242,7 @@ namespace
                                         ? motor.motor_settings.speed / kChassisWheels[index].gear_ratio
                                         : 0.0F;
         snapshot.actual_speed_dps    = feedback.speed / kChassisWheels[index].gear_ratio;
-        // 这是PI逻辑坐标的电流指令码，不是安培，也不是方向翻转/量化后的最终CAN数据。
+        // 速度 PI 与电流前馈合成后的逻辑指令码，方向翻转与量化由驱动处理。
         snapshot.command_current_raw = motor.enabled ? motor.controller.speed_PID.Output() : 0.0F;
         snapshot.feedback_current_a  = feedback.current; // 已由驱动解码并统一反馈方向，单位A。
         snapshot.output_enabled      = motor.enabled;
@@ -634,7 +634,11 @@ namespace
                     else if (braking)
                         motor.controller.speed_PID.Reset(); // 零速保持时不累计积分，以免停稳后反向回拖。
                     motor.motor_settings.speed   = target[i] * kChassisWheels[i].gear_ratio; // 输出轴°/s转为转子°/s。
-                    motor.motor_settings.current = 0.0F; // 不额外叠加电流偏置，最终指令由速度PI产生。
+                    const bool useCurrentFeedforward = kChassisWheels[i].type == DJI::M3508 &&
+                        std::fabs(target[i]) > kChassisWheelCurrentFeedforwardMinDps;
+                    motor.motor_settings.current = useCurrentFeedforward
+                        ? std::copysign(kChassisWheelCurrentFeedforwardA * kC620CurrentCommandPerAmp, target[i])
+                        : 0.0F;
                 }
             }
             if (feederMotor != nullptr)
