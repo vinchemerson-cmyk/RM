@@ -8,21 +8,38 @@ namespace gimbal
 {
     enum class FoldCommand { Disabled, Neutral, Fold, Unfold };
 
-    class PitchUnfoldHandoff
+    class PitchPresetHandoff
     {
     public:
-        void Update(FoldCommand command, bool aimSettled, bool foldingSettled)
+        void Select(FoldCommand command, bool stickActive)
         {
-            completed_ = command == FoldCommand::Unfold && (completed_ || (aimSettled && foldingSettled));
+            if (command != command_)
+            {
+                command_ = command;
+                phase_ = Phase::Moving;
+            }
+            if (command_ == FoldCommand::Unfold && phase_ == Phase::Ready && stickActive)
+                phase_ = Phase::Manual;
         }
 
-        [[nodiscard]] bool ManualAim(FoldCommand command) const
+        void Update(bool aimSettled, bool foldingSettled)
         {
-            return command == FoldCommand::Unfold && completed_;
+            if ((command_ != FoldCommand::Fold && command_ != FoldCommand::Unfold) ||
+                !aimSettled || !foldingSettled)
+                return;
+            if (phase_ == Phase::Moving)
+                phase_ = Phase::Leveling;
+            else if (phase_ == Phase::Leveling)
+                phase_ = Phase::Ready;
         }
+
+        [[nodiscard]] bool LevelAtEndpoint() const { return phase_ == Phase::Leveling || phase_ == Phase::Ready; }
+        [[nodiscard]] bool ManualAim() const { return phase_ == Phase::Manual; }
 
     private:
-        bool completed_{};
+        enum class Phase { Moving, Leveling, Ready, Manual };
+        FoldCommand command_{FoldCommand::Disabled};
+        Phase phase_{Phase::Moving};
     };
 
     inline constexpr float kPitchCountToDeg = 360.0F / 8192.0F;

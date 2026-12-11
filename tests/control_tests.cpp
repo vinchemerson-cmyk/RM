@@ -109,18 +109,32 @@ namespace
     {
         using gimbal::FoldCommand;
 
-        gimbal::PitchUnfoldHandoff handoff;
-        handoff.Update(FoldCommand::Unfold, true, false);
-        Check(!handoff.ManualAim(FoldCommand::Unfold), "Aim pitch arriving alone does not end the preset");
-        handoff.Update(FoldCommand::Unfold, false, true);
-        Check(!handoff.ManualAim(FoldCommand::Unfold), "Folding pitch arriving alone does not end the preset");
-        handoff.Update(FoldCommand::Unfold, true, true);
-        Check(handoff.ManualAim(FoldCommand::Unfold), "Both axes settled hands aim pitch back to the stick");
-        handoff.Update(FoldCommand::Unfold, false, true);
-        Check(handoff.ManualAim(FoldCommand::Unfold), "Manual movement away from the preset keeps stick control");
-        Check(!handoff.ManualAim(FoldCommand::Fold), "A fold command immediately takes back preset control");
-        handoff.Update(FoldCommand::Fold, true, true);
-        Check(!handoff.ManualAim(FoldCommand::Unfold), "The next unfold must settle both axes again");
+        gimbal::PitchPresetHandoff handoff;
+        handoff.Select(FoldCommand::Unfold, false);
+        handoff.Update(true, false);
+        Check(!handoff.LevelAtEndpoint(), "Aim pitch arriving alone does not start leveling");
+        handoff.Update(false, true);
+        Check(!handoff.LevelAtEndpoint(), "Folding pitch arriving alone does not start leveling");
+        handoff.Update(true, true);
+        Check(handoff.LevelAtEndpoint(), "Both axes at the preset start leveling");
+        handoff.Select(FoldCommand::Unfold, true);
+        Check(!handoff.ManualAim(), "Stick input waits for initial leveling");
+        handoff.Update(true, true);
+        handoff.Select(FoldCommand::Unfold, false);
+        Check(handoff.LevelAtEndpoint(), "Centered stick after unfolding keeps leveling");
+        handoff.Select(FoldCommand::Unfold, true);
+        Check(handoff.ManualAim() && !handoff.LevelAtEndpoint(), "Stick movement takes over after leveling");
+        handoff.Update(false, true);
+        handoff.Select(FoldCommand::Unfold, false);
+        Check(handoff.ManualAim(), "Releasing the stick keeps manual position hold");
+        handoff.Select(FoldCommand::Fold, true);
+        Check(!handoff.ManualAim() && !handoff.LevelAtEndpoint(), "Folding starts a fresh preset");
+        handoff.Update(true, true);
+        handoff.Update(true, true);
+        handoff.Select(FoldCommand::Fold, true);
+        Check(handoff.LevelAtEndpoint() && !handoff.ManualAim(), "Folded pitch stays level with the stick held");
+        handoff.Select(FoldCommand::Unfold, false);
+        Check(!handoff.LevelAtEndpoint(), "The next unfold must settle both axes again");
 
         constexpr uint16_t folded = 2170U;
         constexpr uint16_t unfolded = 3083U;

@@ -88,6 +88,9 @@ inline constexpr float kPlatformPitchKp                 = 1.0F; // 电机角度�
 inline constexpr float kPlatformMaxCorrectionDeg        = 10.0F;// 单次修正量限幅
 inline constexpr float kPlatformPitchToleranceDeg       = 0.5F;//容差
 inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;//
+inline constexpr bool  kAimPitchLevelWithExamen         = InfantryInitialization::ENABLE_EXAMEN_IMU;
+inline constexpr float kAimPitchLevelImuDeg             = 0.0F; // 平台水平时的 EXAMEN 俯仰读数。
+inline constexpr float kAimPitchLevelTrimDeg            = 10.0F; // 相对编码器预设的最大水平微调量。
 inline constexpr int   kPitchUnfoldedToleranceCounts    = 12;//展开的到位容差
 inline constexpr float kPitchSettledSpeedDps            = 2.0F;
 static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1);
