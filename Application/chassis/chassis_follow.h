@@ -13,12 +13,12 @@ namespace chassis
 {
     struct FollowConfig
     {
-        float angle_gain_per_s{5.5F};
+        float angle_gain_per_s{6.5F};
         float rate_feedback_gain{0.2F};
         float deadband_deg{1.0F};
         float alignment_deg{};
         float max_yaw_dps{360.0F};
-        float acceleration_dps2{360.0F};
+        float acceleration_dps2{720.0F};
 
         [[nodiscard]] bool IsValid() const
         {
