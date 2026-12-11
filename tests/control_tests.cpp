@@ -373,7 +373,8 @@ namespace
         encoderOnly.flags = chassis::kYawFollowEncoderValid;
         encoderOnly.imu_age_ms = UINT16_MAX;
         Check(chassis::YawEncoderFeedbackFresh(encoderOnly, 0), "Gimbal-frame translation needs only encoder feedback");
-        Check(!chassis::YawEncoderFeedbackFresh(encoderOnly, 18), "Gimbal-frame translation rejects stale yaw");
+        Check(chassis::YawEncoderFeedbackFresh(encoderOnly, 27), "Yaw encoder age below 40 ms accepted");
+        Check(!chassis::YawEncoderFeedbackFresh(encoderOnly, 28), "Yaw encoder age of exactly 40 ms rejected");
         Check(!chassis::FollowFeedbackFresh(encoderOnly, 0), "Legacy automatic following still needs inertial feedback");
         Check(chassis::FollowFeedbackFresh(state, 17), "Source age plus receipt age below boundary accepted");
         Check(!chassis::FollowFeedbackFresh(state, 18), "Exact age boundary rejected including transport margin");
