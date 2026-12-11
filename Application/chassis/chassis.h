@@ -35,10 +35,10 @@ namespace chassis
     /** @brief 外置 IMU 转换后的车体系运动观测，x 前、y 左、z 上。 */
     struct ExternalMotionSample
     {
-        float yaw_rate_dps{}; // 绕车体 +z 的角速度，俯视逆时针为正。
-        float accel_x_mps2{}, accel_y_mps2{}; // 可选，已扣除重力的平面线加速度。
-        uint32_t sample_tick{}; // 下板本地 RTOS tick，在样本接收时记录。
-        bool planar_accel_valid{};
+        float yaw_rate_dps{};                   // 绕车体 +z 的角速度，俯视逆时针为正。
+        float accel_x_mps2{}, accel_y_mps2{};   // 可选，已扣除重力的平面线加速度。
+        uint32_t sample_tick{};                 // 下板本地 RTOS tick，在样本接收时记录。
+        bool planar_accel_valid{};              //平面加速度有效标志
     };
 
     // 外置 IMU 解码任务发布，通过 BSP 配置物理接口并完成轴向转换。任务上下文调用。

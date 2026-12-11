@@ -34,6 +34,7 @@ namespace imu::examen
         return frame;
     }
 
+    //姿态
     struct EulerFrame
     {
         float roll_deg{};
@@ -41,6 +42,7 @@ namespace imu::examen
         float yaw_deg{};
     };
 
+    //角速度
     struct AngularRateFrame
     {
         std::array<float, 3> body_dps{};

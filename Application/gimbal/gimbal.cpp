@@ -392,6 +392,8 @@ namespace
         // 对地目标速度扣掉车体实测速度，得到电机相对车体的前馈速度。
         const float motorRateRefDps = std::clamp(yawControlTargetSpeedDps - bodyRateDps,
                                                  -kYawTargetRateDps, kYawTargetRateDps);
+
+        //YAW的前馈力矩
         const float headingTorque = yawLqi.Update(yawPositionTarget.Target(), angle, speed, dtS,
                                                   kYawTargetSpeedFeedforwardNmPerDps * motorRateRefDps);
         const float motorTorque = headingTorque * motorToHeadingSign;
@@ -697,6 +699,8 @@ namespace
             }
 
             const uint16_t rawTarget = command == gimbal::FoldCommand::Fold ? kAimPitchFoldedRaw : kAimPitchUnfoldedRaw;
+
+            //预设编码器位置
             const float preset = gimbal::PitchArcTargetDeg(arcMidpoint, rawTarget, *presetReferenceDeg, countToDeg);
             const float previousTarget = aim_pitchTarget.Target();
             float destination = preset;
@@ -891,7 +895,7 @@ namespace
             (status == PlatformPitchStatus::Tracking && platformPitchTarget.FoldingAllowed());
         bool foldingSettled = false;
         if (!outputAllowed || !pitchReady)
-            UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);
+            UpdateFoldingPitchPreset(std::nullopt, outputAllowed, dt_s);//TODO：这里的分支和后面的冗余了
         else if (command == gimbal::FoldCommand::Fold)
             foldingSettled = FoldFoldingPitchMotor(outputAllowed, dt_s);
         else if (command == gimbal::FoldCommand::Unfold)

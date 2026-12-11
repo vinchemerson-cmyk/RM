@@ -35,7 +35,25 @@ namespace imu::examen
 
     // 上板只订阅 A3，下板另外订阅 A2。
     void CreateTask(bool subscribeAngularRate = false);
+
+    /**
+     * @brief 最新的加速度数据
+     * @param sample
+     * @return
+     */
     bool LatestAngularRate(AngularRateSample& sample);
+
+    /**
+     * @brief 最新的欧拉角/姿态
+     * @param sample
+     * @return
+     */
     bool LatestEuler(EulerSample& sample);
+
+    /**
+     * @brief 最新的PITCH轴角度
+     * @param sample
+     * @return
+     */
     bool LatestPitch(PitchSample& sample);
 }

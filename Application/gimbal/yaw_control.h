@@ -18,13 +18,13 @@ namespace gimbal
 
     struct WorldYaw
     {
-        float heading_deg{};
-        float rate_dps{};
+        float heading_deg{};//世界系航向角
+        float rate_dps{};//世界系航向角速度
     };
 
     inline WorldYaw ComposeWorldYaw(float bodyDeg, float bodyRateDps, float relativeDeg, float relativeRateDps)
     {
-        return {angleMath::Wrap180(bodyDeg + relativeDeg), bodyRateDps + relativeRateDps};
+        return {.heading_deg = angleMath::Wrap180(bodyDeg + relativeDeg), .rate_dps = bodyRateDps + relativeRateDps};
     }
 
     class InertialYawTarget

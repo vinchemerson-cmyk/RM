@@ -31,6 +31,7 @@ namespace imu::examen
         std::uint32_t lastReceiveTick{};
         std::uint32_t lastEulerTick{};
 
+        //IMU串口接收回调
         void Receive(usart* instance)
         {
             const auto& rx = instance->Receive();
@@ -66,7 +67,7 @@ namespace imu::examen
             lastEulerTick = now;
 
             const auto heading = headingTracker.Update(frame.yaw_deg, dt_s, reanchor);
-            EulerSample sample{};
+            EulerSample sample;
             sample.roll_deg = frame.roll_deg;
             sample.pitch_deg = frame.pitch_deg;
             sample.yaw_deg = frame.yaw_deg;
@@ -97,7 +98,7 @@ namespace imu::examen
                     uart->restartRx();
 
                 EulerSample sample{};
-                AngularRateSample angularRate{};
+                AngularRateSample angularRate{};//样本角速度
                 const bool healthy = LatestEuler(sample) && (!streamAngularRate || LatestAngularRate(angularRate));
                 // UART 订阅在 EXAMEN 重启后丢失，收不到有效帧时重新订阅。
                 if (!healthy && uart->Receive().rx_start_status == HAL_OK && Send(kStop))
