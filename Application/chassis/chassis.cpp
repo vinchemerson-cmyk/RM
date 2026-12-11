@@ -331,8 +331,9 @@ namespace
         }
     }
 
-    /** @brief 采集各轮角度，返回本周期可继续闭环的轮位。 */
-    chassis::WheelMask ReadWheelAngles(uint32_t tick, std::array<float, chassis::kWheelCount>& wheelAngles)
+    /** @brief 同时采集轮轴角度和速度，返回本周期可继续闭环的轮位。 */
+    chassis::WheelMask ReadWheelFeedback(uint32_t tick, std::array<float, chassis::kWheelCount>& wheelAngles,
+                                        std::array<float, chassis::kWheelCount>& wheelRates)
     {
         chassis::WheelMask onlineWheels{};
         taskENTER_CRITICAL();
@@ -348,6 +349,7 @@ namespace
                 !Fresh(tick, feedback.last_update_tick, kChassisFeedbackTimeoutMs))
                 continue;
             wheelAngles[i] = feedback.total_angle / kChassisWheels[i].gear_ratio;
+            wheelRates[i] = feedback.speed / kChassisWheels[i].gear_ratio;
             onlineWheels |= 1U << i;
         }
         taskEXIT_CRITICAL();
@@ -506,8 +508,8 @@ namespace
                 spin.active  = false;
                 previousMode = commandMode;
             }
-            std::array<float, chassis::kWheelCount> wheelAngles{};
-            const chassis::WheelMask onlineWheels = ReadWheelAngles(feedbackNow, wheelAngles);
+            std::array<float, chassis::kWheelCount> wheelAngles{}, wheelRates{};
+            const chassis::WheelMask onlineWheels = ReadWheelFeedback(feedbackNow, wheelAngles, wheelRates);
             bool allowed = timingValid && commandFresh && safetyAllows && !txFault && onlineWheels != 0U;
             if constexpr (kChassisWheelTestEnabled)
                 allowed = allowed && (commandMode == chassis::Mode::GimbalFrame || commandMode == chassis::Mode::WorldFrame);
@@ -563,7 +565,10 @@ namespace
                         chassis::HeadingTargetMatchesOdometry(lastFollow, yawOdometryEpoch))
                     {
                         const float targetDeg = static_cast<float>(lastFollow.target_world_yaw_cdeg) / 100.0F;
-                        yaw = chassis::HeadingFollowRate(kChassisFollowConfig, targetDeg, worldHeadingDeg);
+                        float measuredYawRateDps{};
+                        planner.EstimateYawRate(wheelRates, measuredYawRateDps, onlineWheels);
+                        yaw = chassis::HeadingFollowRate(kChassisFollowConfig, targetDeg, worldHeadingDeg,
+                                                         measuredYawRateDps);
                     }
                 }
 

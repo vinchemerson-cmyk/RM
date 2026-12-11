@@ -361,11 +361,20 @@ namespace
             Near(halfway.rate_dps, 0, 0, "Opposite yaw rates cancel");
             Check(worldTarget.Update(halfway.heading_deg, 1, 0, 360, 30, 0.01F), "Hold through body rotation");
             Near(worldTarget.Target(), targetHeading, 0.001F, "Compensation preserves the chassis target");
-            Near(chassis::HeadingFollowRate(config, worldTarget.Target(), bodyHeading),
+            Near(chassis::HeadingFollowRate(config, worldTarget.Target(), bodyHeading, 0.0F),
                  sign * std::min(config.max_yaw_dps, 15.0F * config.angle_gain_per_s), 0.001F,
                  "The base continues turning after the gimbal starts compensating");
-            Near(chassis::HeadingFollowRate(config, worldTarget.Target(), targetHeading), 0, 0,
+            Near(chassis::HeadingFollowRate(config, worldTarget.Target(), targetHeading, sign * 0.5F), 0, 0,
                  "The base stops when both headings match");
+            Near(chassis::HeadingFollowRate(config, sign * 20.0F, 0.0F, sign * 40.0F),
+                 sign * (20.0F * config.angle_gain_per_s - 40.0F * config.rate_feedback_gain), 0.001F,
+                 "Measured yaw damping slows rotation toward the target");
+            Near(chassis::HeadingFollowRate(config, sign * 20.0F, 0.0F, -sign * 40.0F),
+                 sign * (20.0F * config.angle_gain_per_s + 40.0F * config.rate_feedback_gain), 0.001F,
+                 "Measured yaw damping opposes rotation away from the target");
+            Near(chassis::HeadingFollowRate(config, targetHeading, targetHeading, sign * 40.0F),
+                 -sign * 40.0F * config.rate_feedback_gain, 0.001F,
+                 "Heading alignment still damps residual chassis rotation");
         }
 
         chassis::YawOdometry odometry{.heading_cdeg = -18000, .epoch = 3, .version = chassis::kYawOdometryVersion};
@@ -604,12 +613,12 @@ namespace
         Check(stationaryFollow.Update(0.0F, 0.0F, 0.0F, dt, followWheels),
               "A missing heading target is a zero yaw request");
         float yawRate{};
-        Check(stationaryFollow.EstimateYawDelta(followWheels, yawRate),
+        Check(stationaryFollow.EstimateYawRate(followWheels, yawRate),
               "Estimate yaw rate after the missing target");
         Near(yawRate, requestedYaw - followLimits.yaw_acceleration_dps2 * dt, 0.001F,
              "One missing target must not immediately stop rotation");
         Check(stationaryFollow.Update(0.0F, 0.0F, requestedYaw, dt, followWheels) &&
-              stationaryFollow.EstimateYawDelta(followWheels, yawRate), "Resume from the current yaw rate");
+              stationaryFollow.EstimateYawRate(followWheels, yawRate), "Resume from the current yaw rate");
         Near(yawRate, requestedYaw, 0.001F, "A fresh target resumes without starting from zero");
         Check(stationaryFollow.Update(0.0F, 0.0F, 0.0F, 0.25F, followWheels) &&
               followWheels == std::array<float, chassis::kWheelCount>{},

@@ -151,6 +151,13 @@ namespace chassis
                 return true;
             }
 
+            /** @brief 同一线性投影也可将轮轴速度换算为车体偏航速度，输入输出均为度每秒。 */
+            bool EstimateYawRate(const std::array<float, kWheelCount>& wheelRateDps, float& yawRateDps,
+                                 WheelMask mask = kAllWheelsMask) const
+            {
+                return EstimateYawDelta(wheelRateDps, yawRateDps, mask);
+            }
+
             void ResetTranslation() { vx_ = vy_ = 0.0F; }
 
             /** @brief 清零斜坡目标，使下次从静止起步；保留已验证的几何配置，不直接停硬件。 */
