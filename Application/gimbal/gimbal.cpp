@@ -650,7 +650,8 @@ namespace
                                    osKernelGetTickCount() - feedback.last_update_tick <= motor.feedback_timeout_ms;
         const bool motorHealthy = feedback.state == DM_STATE_DISABLE || feedback.state == DM_STATE_ENABLE;
         const auto& limits = kAimPitchAngleLimits;
-        const bool  pitchOuterValid = imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
+        const bool  pitchOuterValid = kGimbalUseExamenFeedback && imu::examen::LatestPitch(sample) &&
+                                      std::fabs(sample.pitch_deg) < 85.0F;
         if (!outputAllowed || !aim_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
             !std::isfinite(feedback.total_angle_deg) || !std::isfinite(feedback.speed_dps) ||
             (!pitchOuterValid && kRequireExamenAttitude))

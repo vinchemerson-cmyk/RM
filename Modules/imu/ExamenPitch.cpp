@@ -123,7 +123,7 @@ namespace imu::examen
             return;
         streamAngularRate = subscribeAngularRate;
         uart = usart::Register({
-            .usart_handle = &huart1,
+            .usart_handle = &huart10,
             .tx_mode = usartConfig::TRANSFER_BLOCKING,
             .rx_data_len = usartConfig::RX_BUF_SIZE,
             .usart_callback_func = Receive,
