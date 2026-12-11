@@ -246,9 +246,9 @@ namespace
 			case SPEED_AND_CURRENT_LOOP:
 				{
 					controller.pid_ref = setting.speed;
-					output             = controller.speed_PID.Update(setting.speed + speed_feedforward,
-																	 speed_feedback, dt_s) +
-										 current_feedforward + setting.current;
+					const float speedCurrent = controller.speed_PID.Update(
+						setting.speed + speed_feedforward, speed_feedback, dt_s, setting.current);
+					output = speedCurrent + current_feedforward;
 					break;
 				}
 

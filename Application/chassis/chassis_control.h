@@ -11,7 +11,7 @@
 
 namespace chassis
 {
-    // 明确采用右手系：x前、y左、z上，逆时针yaw为正；与参考代码y右约定不同。
+    // 明确采用右手系：x前、y左、z上，逆时针yaw为正
     // 下列模式/坐标系枚举是应用层接口定义；WheelVelocityPlanner 不负责模式切换，
     // 也不会自动执行云台跟随或坐标旋转，调用方须先生成底盘坐标系中的 vx/vy/yaw。
 
@@ -149,6 +149,13 @@ namespace chassis
                     return false;
                 yawDeltaDeg = delta;
                 return true;
+            }
+
+            /** @brief 同一线性投影也可将轮轴速度换算为车体偏航速度，输入输出均为度每秒。 */
+            bool EstimateYawRate(const std::array<float, kWheelCount>& wheelRateDps, float& yawRateDps,
+                                 WheelMask mask = kAllWheelsMask) const
+            {
+                return EstimateYawDelta(wheelRateDps, yawRateDps, mask);
             }
 
             void ResetTranslation() { vx_ = vy_ = 0.0F; }

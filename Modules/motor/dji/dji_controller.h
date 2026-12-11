@@ -5,7 +5,7 @@
 
 /**
  * @brief 通用控制环路、反馈方向、前馈选择以及上层写入的期望值。
- * @note angle 单位为度, speed 单位为度每秒, current 为直接叠加到输出上的电流指令。
+ * @note angle 单位为度，speed 单位为度每秒。current 为电流指令码，速度电流串环内与 PI 一起限幅。
  * @note 期望值由上层每个控制周期写入, 控制函数据此和 feedback 计算输出。
  */
 struct DJ_Motor_Control_Setting_s

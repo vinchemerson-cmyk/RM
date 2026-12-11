@@ -54,6 +54,9 @@ inline constexpr float kChassisMotorSpeedLimitRpm = 7882.35F; // 由原轮轴 50
 inline constexpr float kChassisDriveReduction = 268.0F / 17.0F;
 inline constexpr float kChassisWheelRadiusM = 0.0765F;
 inline constexpr float kChassisWheelSpeedLimitDps = 6.0F * kChassisMotorSpeedLimitRpm / kChassisDriveReduction;
+inline constexpr float kChassisWheelCurrentFeedforwardA = 0.16F;
+inline constexpr float kChassisWheelCurrentFeedforwardMinDps = 1.0F;
+inline constexpr float kC620CurrentCommandPerAmp = 16384.0F / 20.0F;
 
 // FL、FR、BL、BR；同总线同指令帧必须由本任务独占发送
 // 四个条目都必须填实物数据；当前空条目会值初始化为NONE/0/false/0，不是自动分配电调ID。

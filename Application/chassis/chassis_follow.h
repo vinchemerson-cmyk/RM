@@ -13,12 +13,12 @@ namespace chassis
 {
     struct FollowConfig
     {
-        float angle_gain_per_s{5.5F};
+        float angle_gain_per_s{6.5F};
         float rate_feedback_gain{0.2F};
         float deadband_deg{1.0F};
         float alignment_deg{};
         float max_yaw_dps{360.0F};
-        float acceleration_dps2{360.0F};
+        float acceleration_dps2{720.0F};
 
         [[nodiscard]] bool IsValid() const
         {
@@ -72,12 +72,19 @@ namespace chassis
                state.target_world_yaw_cdeg >= -18000 && state.target_world_yaw_cdeg <= 18000;
     }
 
-    inline float HeadingFollowRate(const FollowConfig& config, float targetDeg, float headingDeg)
+    // TODO: 根据剩余航向误差和实测偏航速度估算制动距离，接近目标时提前减速。
+    // 原地实测 30° 和 90° 转向，记录超调量与稳定时间。
+    inline float HeadingFollowRate(const FollowConfig& config, float targetDeg, float headingDeg,
+                                   float measuredYawRateDps)
     {
         const float error = angleMath::Wrap180(targetDeg - headingDeg);
-        if (std::fabs(error) <= config.deadband_deg)
-            return 0.0F;
-        return std::clamp(config.angle_gain_per_s * error, -config.max_yaw_dps, config.max_yaw_dps);
+        const float positionRate = std::fabs(error) > config.deadband_deg ? config.angle_gain_per_s * error : 0.0F;
+        // 进入航向死区后仍抑制残余转速，静止附近忽略轮速估算的微小抖动。
+        constexpr float kYawRateDeadbandDps = 1.0F;
+        const float dampingRate = std::fabs(measuredYawRateDps) > kYawRateDeadbandDps
+                                      ? config.rate_feedback_gain * measuredYawRateDps
+                                      : 0.0F;
+        return std::clamp(positionRate - dampingRate, -config.max_yaw_dps, config.max_yaw_dps);
     }
 
     class YawFollower

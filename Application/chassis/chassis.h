@@ -26,7 +26,7 @@ namespace chassis
         uint32_t control_tick{}, control_sequence{};             // 控制周期tick / 快照递增编号；二者都不是持续累加的秒数。
         float    control_dt_s{};                                 // 本次控制实际间隔，单位s，可用于观察调度延迟。
         float    target_speed_dps{}, actual_speed_dps{};         // 输出轴目标/实际角速度，°/s，已从转子单位换算。
-        float    command_current_raw{};                          // PI逻辑坐标指令码，非A；未包含最终安装方向翻转和CAN量化。
+        float    command_current_raw{};                          // PI与前馈合计的逻辑电流码，方向翻转和CAN量化前。
         float    feedback_current_a{};                           // 驱动解码的反馈电流，A，正方向已随电机逻辑坐标统一。
         bool     output_enabled{}, feedback_seen{};              // 软件输出使能 / 是否曾收过首帧；seen为真不代表当前未超时。
         uint32_t feedback_tick{},  tx_attempts{}, tx_failures{}; // 最近反馈tick / 累计发送入队尝试 / 累计入队失败。
