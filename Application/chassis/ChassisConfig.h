@@ -15,9 +15,13 @@
 
 // 底盘电机所在的物理CAN控制器，不是某个电调的ID；总线中若存在同指令分组的其他电机，
 // 必须统一发送，不能让多个任务分别打包同一帧并互相覆盖其他电机的槽位。
-inline FDCAN_HandleTypeDef* const  kChassisCanHandle = &hfdcan1; // 下板 CAN1：四轮 M3508。
-inline FDCAN_HandleTypeDef* const  kFeederCanHandle  = &hfdcan3; // 下板 CAN3：拨弹盘 M2006，与四轮物理隔离。
-inline constexpr uint32_t          kFeederFeedbackId = 0x205U;
+inline constexpr FDCAN_HandleTypeDef* const kChassisCanHandle = &hfdcan1; // 下板 CAN1：四轮 M3508。
+inline constexpr FDCAN_HandleTypeDef* const kFeederCanHandle  = &hfdcan3; // 下板 CAN3：拨弹盘 M2006，与四轮物理隔离。
+// C610 协议（说明书第 7-8 页）：反馈帧 = 0x200 + 电调ID；控制帧按 ID 分两组，
+// ID 1..4 走标识符 0x200 的 DATA[0..7]，ID 5..8 走 0x1FF 的 DATA[0..7]。
+// 0x203 = 电调ID 3 → 反馈帧 0x203，控制帧 0x200 的 DATA[4:5]（高字节在前）。
+// 若要改为 0x1FF 帧，把此值换成 0x205..0x208，并把电调 ID 设为对应的 5..8。
+inline constexpr uint32_t          kFeederFeedbackId = 0x203U;
 inline constexpr bool              kFeederReverse    = false;
 inline constexpr feeder::Config    kFeederControlConfig{};
 inline constexpr PID_Init_Config_s kFeederSpeedPid{
@@ -114,6 +118,22 @@ kChassisWheels{
         }
     },
 };
+
+// 拨弹与四轮若落在同一条总线，重复 ID 会被 DJI_Motor_Init 拒绝注册，
+// 并连带 chassis::Init() 返回 false 使 ChassisTask 不创建——整车底盘静默失能（仅 RTT 一行日志）。
+// 当前两者分属 CAN3 / CAN1，ID 相同是允许的；断言只在二者共用一条总线时生效，
+// 用于拦住"把总线改回同一条"这类改动。
+inline constexpr bool FeederIdConflictsWithWheel()
+{
+    for (const auto& wheel : kChassisWheels)
+        if (wheel.feedback_id == kFeederFeedbackId)
+            return true;
+    return false;
+}
+static_assert(kFeederFeedbackId >= 0x201U && kFeederFeedbackId <= 0x208U,
+              "C610 feedback id must be 0x201..0x208, otherwise DjiResolveCommand fails and the motor is not registered");
+static_assert(kFeederCanHandle != kChassisCanHandle || !FeederIdConflictsWithWheel(),
+              "Feeder shares a CAN bus with a wheel and reuses its id; DJI_Motor_Init would reject it and ChassisTask would never start");
 
 
 // 车体右手坐标系：x前、y左，俯视逆时针为正。下面每个坐标单位均为m。
