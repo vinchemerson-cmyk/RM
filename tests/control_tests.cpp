@@ -109,6 +109,26 @@ namespace
     void PlatformPitch()
     {
         using gimbal::FoldCommand;
+        using gimbal::PitchGravityNm;
+        const float horizontal = PitchGravityNm(-0.33F, 0, true, 0);
+        Near(horizontal, -0.33F, 0.0001F, "Signed horizontal holding torque");
+        for (float angle : {-60.0F, 60.0F})
+            Near(PitchGravityNm(-0.33F, 2, true, angle + 2), -0.165F, 0.0001F, "Gravity with level offset");
+        Near(PitchGravityNm(-0.33F, 0, false, 0), 0, 0, "Stale IMU disables gravity only");
+        Near(PitchGravityNm(-0.33F, 0, true, 85), 0, 0, "Reject extreme tilt");
+        Near(PitchGravityNm(-0.33F, 0, true, NAN), 0, 0, "Reject invalid tilt");
+        Near(PitchGravityNm(0, 0, true, 0), 0, 0, "Gravity can be disabled");
+        LQI_Init_Config_s cfg{};
+        cfg.k_angle = 1;
+        cfg.sample_period_s = 0.001F;
+        cfg.output_min_a = -3;
+        cfg.output_max_a = 3;
+        LQIController pitch;
+        Check(pitch.Configure(cfg), "Configure pitch LQI");
+        Near(pitch.Update(0, 0, 0, 0.001F, horizontal), horizontal, 0.0001F, "Hold with gravity");
+        Near(pitch.Update(-3, 0, 0, 0.001F, horizontal), -3, 0.0001F, "Limit combined torque");
+        Near(pitch.Update(1, 0, 0, 0.001F, PitchGravityNm(-0.33F, 0, false, 0)), 1, 0.0001F,
+             "Encoder control remains active without IMU");
 
         gimbal::PitchPresetHandoff handoff;
         handoff.Select(FoldCommand::Unfold, false);

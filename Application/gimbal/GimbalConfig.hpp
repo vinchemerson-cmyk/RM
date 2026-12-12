@@ -219,6 +219,10 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 /** @brief 云台控制周期及 LQI 转矩限幅；DM 增益必须重新整定后才能实车运动。 */
 inline constexpr float kGimbalControlPeriodS = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm  = 3.0F; //额定3.5
+// 过障平台小 Pitch 的临时水平保持转矩（逻辑方向），设为 0 关闭重力补偿。
+inline constexpr float kAimPitchHorizontalTorqueNm = -0.33F;
+static_assert(kAimPitchHorizontalTorqueNm > -kGimbalTorqueLimitNm &&
+              kAimPitchHorizontalTorqueNm < kGimbalTorqueLimitNm);
 
 /** @brief 单次控制周期允许的最大 dt, 超过则认为调度异常并跳过本次输出。 */
 inline constexpr float kGimbalMaxDtS = 0.05F;

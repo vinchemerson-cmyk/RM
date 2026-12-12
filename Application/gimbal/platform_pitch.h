@@ -8,6 +8,16 @@ namespace gimbal
 {
     enum class FoldCommand { Disabled, Neutral, Fold, Unfold };
 
+    // 假设平台水平时质心与转轴的连线水平。姿态无效时仅保留原位置环。
+    inline float PitchGravityNm(float horizontalNm, float levelDeg, bool fresh, float pitchDeg)
+    {
+        const float relativeDeg = pitchDeg - levelDeg;
+        if (!fresh || horizontalNm == 0.0F || !std::isfinite(horizontalNm) ||
+            !std::isfinite(relativeDeg) || std::fabs(relativeDeg) >= 85.0F)
+            return 0.0F;
+        return horizontalNm * std::cos(relativeDeg * 0.01745329252F);
+    }
+
     class PitchPresetHandoff
     {
     public:

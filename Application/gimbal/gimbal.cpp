@@ -421,7 +421,8 @@ namespace
     */
     void UpdateAxis(DMMotorInstance* motor, MotorAngleTarget&               target, LQIController& lqi,
                     bool             outputAllowed, const MotorAngleLimits& limits, float          stick,
-                    float            targetRateDps, float                   dt_s, bool             positionMode = true)
+                    float            targetRateDps, float                   dt_s, bool             positionMode = true,
+                    float            pitchGravityNm = 0.0F)
     {
         if (motor == nullptr)
             return;
@@ -542,7 +543,7 @@ namespace
             yawControlTargetSpeedDps = std::fmax(-1.0F, std::fmin(1.0F, stick)) * targetRateDps;
         const float feedforwardNm = motor == yawMotor
                                         ? kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps
-                                        : 0.0F;
+                                        : (motor == aimpitchMotor ? pitchGravityNm : 0.0F);
         const float torqueNm = lqi.Update(targetAngleDeg, feedback.total_angle_deg,
                                           feedback.speed_dps, dt_s, feedforwardNm);
         DMMotorSetMITTorque(motor, torqueNm); //设置扭矩
@@ -661,8 +662,13 @@ namespace
         const bool motorHealthy = feedback.state == DM_STATE_DISABLE || feedback.state == DM_STATE_ENABLE;
         const auto& limits = kAimPitchAngleLimits;
         const bool levelRequested = kAimPitchLevelWithExamen && levelAtEndpoint;
-        const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested) &&
+        // 编码器手动模式也可读取姿态做负载补偿，不改变位置反馈源。
+        constexpr bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU &&
+                                        kAimPitchHorizontalTorqueNm != 0.0F;
+        const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled) &&
                                      imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
+        const float gravityNm = gimbal::PitchGravityNm(kAimPitchHorizontalTorqueNm, kAimPitchLevelImuDeg,
+                                                       gravityEnabled && havePitchSample, sample.pitch_deg);
         const bool pitchOuterValid = kGimbalUseExamenFeedback && havePitchSample;
         if (!outputAllowed || !aim_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
             !std::isfinite(feedback.total_angle_deg) || !std::isfinite(feedback.speed_dps) ||
@@ -733,7 +739,8 @@ namespace
             const float step = std::clamp(destination - previousTarget, -maxStep, maxStep);
             const float target = aim_pitchTarget.Step(limits, step / maxStep, kAimPitchPresetRateDps, dt_s);
             aimControlTargetSpeedDps = (target - previousTarget) / dt_s;
-            DMMotorSetMITTorque(&motor, aim_pitchLqi.Update(target, feedback.total_angle_deg, feedback.speed_dps, dt_s));
+            DMMotorSetMITTorque(&motor, aim_pitchLqi.Update(target, feedback.total_angle_deg,
+                                                           feedback.speed_dps, dt_s, gravityNm));
             const float toleranceDeg = kPitchUnfoldedToleranceCounts * gimbal::kPitchCountToDeg;
             if (levelSettled && std::fabs(feedback.total_angle_deg - destination) <= toleranceDeg &&
                 std::fabs(feedback.speed_dps) <= kPitchSettledSpeedDps)
@@ -784,7 +791,7 @@ namespace
                 if (command == gimbal::FoldCommand::Neutral)
                     platformPitchTarget.Invalidate(command);
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
-                           stick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode);
+                           stick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode, gravityNm);
                 if (!aim_pitchTarget.Ready())
                     return PlatformPitchStatus::Limited;
                 if (!OutputRequested(motor) || motor.enable_pending || aimControlFeedback.state != DM_STATE_ENABLE)
@@ -839,7 +846,8 @@ namespace
         const float targetAngle = aim_pitchTarget.Step(limits, step / (kAimPitchTargetRateDps * dt_s),
                                                        kAimPitchTargetRateDps, dt_s);
         aimControlTargetSpeedDps = (targetAngle - previousTarget) / dt_s;
-        const float torque = aim_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps, dt_s);
+        const float torque = aim_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps,
+                                                dt_s, gravityNm);
         DMMotorSetMITTorque(&motor, torque);
 
         if (std::fabs(pitchError) > kPlatformPitchToleranceDeg && !aim_pitchTarget.Contains(limits, desiredAngle))
