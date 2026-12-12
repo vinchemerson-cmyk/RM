@@ -67,9 +67,6 @@ namespace
     uint32_t           feederPulseStartTick = 0U;
     constexpr uint32_t kFeederSinglePulseMs = 50U;
 
-    //fixme: VRB检测零位状态
-    bool feederContinueActive = false;//连发许可
-
 
 
     /** @brief 与底盘原有摇杆映射一致的连续死区。 */
@@ -1072,14 +1069,10 @@ namespace
             // 注意：摩擦轮未达工作转速时拨弹会推送无初速弹丸，联调时须拆下枪管或朝下。
             const bool feederAllowed = outputAllowed && rollerActive;
 
-            // VRB 偏移零位将触发连发模式,
-            const bool VRB_isZero = rc::Normalize(remote.channels[5]) == 0.0F;
-            if (!feederAllowed)
-                feederContinueActive = false;
-            else if (!VRB_isZero)
-            {
-                feederContinueActive = true;
-            }
+            // VRB 偏离零位即请求连发；回中位立即停止，不做锁存。
+            // 锁存会让 CH6 推离后无法用 CH6 自身停火，且单发脉冲会被随后的连发覆盖。
+            const bool VRB_isZero            = rc::Normalize(remote.channels[5]) == 0.0F;
+            const bool feederContinueActive  = feederAllowed && !VRB_isZero;
 
             // SWA 任意档位变化触发一次单发；50ms 脉冲可容忍一帧板间消息丢失。
             const auto swa        = remote.CH7_SWA_e;
