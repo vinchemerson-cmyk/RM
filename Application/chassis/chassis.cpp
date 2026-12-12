@@ -380,6 +380,8 @@ namespace
         for (unsigned i = 0; i < chassis::kWheelCount; ++i)
             motors[i] = wheels[i].motor;
         motors[chassis::kWheelCount] = feederMotor;
+        // 拨弹注册失败时 feederMotor 为空，数组仍保留槽位但不得参与遍历与发送。
+        const unsigned motorCount = chassis::kWheelCount + (feederMotor != nullptr ? 1U : 0U);
 
         chassis::Command        lastCommand{};
         chassis::SafetyState    lastSafety{};
@@ -675,21 +677,36 @@ namespace
             {
                 // 比较本轮发送前后的累计计数，判断是否有控制帧入队失败。
                 uint32_t failures[chassis::kWheelCount + 1U]{};
-                for (unsigned i = 0; i < std::size(motors); ++i)
+                for (unsigned i = 0; i < motorCount; ++i)
                     failures[i] = motors[i]->tx_enqueue_failures;
 
-                DJI_Motor_Control(motors, chassis::kWheelCount + 1U, timingValid ? dt : kChassisControlPeriodS);
-                bool enqueueFailed = false;
-                for (unsigned i = 0; i < std::size(motors); ++i)
-                    enqueueFailed |= motors[i]->tx_enqueue_failures != failures[i];
+                DJI_Motor_Control(motors, motorCount, timingValid ? dt : kChassisControlPeriodS);
+                // 四轮与拨弹分属不同物理总线，故障必须隔离：CAN3 上的拨弹发送失败不应让四轮停机。
+                bool wheelEnqueueFailed = false;
+                for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                    wheelEnqueueFailed |= motors[i]->tx_enqueue_failures != failures[i];
+                const bool feederEnqueueFailed = feederMotor != nullptr &&
+                                                 feederMotor->tx_enqueue_failures != failures[chassis::kWheelCount];
 
-                if (enqueueFailed)
+                if (wheelEnqueueFailed)
                 {
                     txFault = true;
                     StopWheels();
                     StopFeeder();
                     // 入队失败时最多补发一次零指令。
-                    DJI_Motor_Control(motors, chassis::kWheelCount + 1U, kChassisControlPeriodS);
+                    DJI_Motor_Control(motors, motorCount, kChassisControlPeriodS);
+                }
+                else if (feederEnqueueFailed)
+                {
+                    // 拨弹单点故障：只停拨弹，四轮输出保持不变。限频打印，避免 1 kHz 刷屏。
+                    static bool feederFaultReported = false;
+                    if (!feederFaultReported)
+                    {
+                        feederFaultReported = true;
+                        LOGERROR("[chassis] feeder can tx enqueue failed (bus CAN3, can_id=%#lx); feeder stopped, chassis unaffected",
+                                 static_cast<unsigned long>(kFeederFeedbackId));
+                    }
+                    StopFeeder();
                 }
             }
             // 放在PI与发送之后，快照才能包含本周期输出和入队计数；四轮共享本周期时间标记。
@@ -841,11 +858,12 @@ bool chassis::Init()
     feederMotor = DJI_Motor_Init(MakeFeederMotorConfig());
     if (feederMotor == nullptr)
     {
-        StopWheels();
-        LOGERROR("[chassis] feeder motor registration failed; task not created");
-        return false;
+        // 拨弹盘故障不应连带四轮：底盘仍有行进能力，降级为"无拨弹"继续创建任务。
+        // 注册失败的常见原因：CAN3 上该 ID 已被占用、控制器非 CLASSIC、或总线未就绪。
+        LOGERROR("[chassis] feeder motor registration failed (can_id=%#lx); chassis continues without feeder",
+                 static_cast<unsigned long>(kFeederFeedbackId));
     }
-    taskHandle = osThreadNew(Task, nullptr, &taskAttrs); // 四轮均注册成功后，才创建拥有它们的控制任务。
+    taskHandle = osThreadNew(Task, nullptr, &taskAttrs); // 四轮全部注册成功后，才创建拥有它们的控制任务。
     if (taskHandle == nullptr)
     {
         StopWheels();
