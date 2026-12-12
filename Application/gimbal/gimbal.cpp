@@ -1067,7 +1067,10 @@ namespace
         {
             // CH5 高于低位阈值作为射击系统总激活；摩擦轮起转和拨弹许可共用该条件。
             const bool rollerActive  = rc::AboveLowPosition(remote.channels[4]);//使能拨弹盘摩擦轮许可
-            const bool feederAllowed = outputAllowed && rollerActive && shoot::WheelsReady();
+            // 拨弹已与摩擦轮转速解耦：不再要求 shoot::WheelsReady()，只要求射击系统被命令激活。
+            // 恢复耦合只需在此处加回 && shoot::WheelsReady()。
+            // 注意：摩擦轮未达工作转速时拨弹会推送无初速弹丸，联调时须拆下枪管或朝下。
+            const bool feederAllowed = outputAllowed && rollerActive;
 
             // VRB 偏移零位将触发连发模式,
             const bool VRB_isZero = rc::Normalize(remote.channels[5]) == 0.0F;
