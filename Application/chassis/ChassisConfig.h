@@ -15,8 +15,8 @@
 
 // 底盘电机所在的物理CAN控制器，不是某个电调的ID；总线中若存在同指令分组的其他电机，
 // 必须统一发送，不能让多个任务分别打包同一帧并互相覆盖其他电机的槽位。
-inline FDCAN_HandleTypeDef* const  kChassisCanHandle = &hfdcan1;
-inline FDCAN_HandleTypeDef* const  kFeederCanHandle  = &hfdcan1;
+inline FDCAN_HandleTypeDef* const  kChassisCanHandle = &hfdcan1; // 下板 CAN1：四轮 M3508。
+inline FDCAN_HandleTypeDef* const  kFeederCanHandle  = &hfdcan3; // 下板 CAN3：拨弹盘 M2006，与四轮物理隔离。
 inline constexpr uint32_t          kFeederFeedbackId = 0x205U;
 inline constexpr bool              kFeederReverse    = false;
 inline constexpr feeder::Config    kFeederControlConfig{};
