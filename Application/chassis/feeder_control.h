@@ -31,7 +31,7 @@ namespace feeder
     {
         // 转速统一使用转子 RPM; 角度使用转子度。控制器内部把 RPM 乘 kRpmToDegPerSec 后与反馈比较。
         // 括号内为对应的拨盘槽速/槽数, 仅供机械复核, 不参与计算。
-        float         speed_rpm{1167.4F};                    // 连发转速 (约 1.75 槽/秒)
+        float         speed_rpm{6670.9F};                    // 连发转速: 6670.9 RPM ≈ 10 槽/秒 (667 RPM ≈ 1 槽/秒)
         float         shot_angle_deg{1.0F * kRotorDegPerSlot}; // 单发推进角 (1 槽)
         float         done_tolerance_deg{50.0F};             // 到位角度容差 (约 0.0125 槽)
         float         done_speed_rpm{33.4F};                 // 到位速度容差 (约 0.05 槽/秒)
