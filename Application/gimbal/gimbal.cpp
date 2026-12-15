@@ -167,21 +167,13 @@ namespace
 
     constexpr auto kRadToDeg = 57.29577951308232F;
 
-    /** @brief 复制 DM 反馈，再转换为 LQI 使用的度、度/秒和 N·m。 */
-    AxisFeedback FeedbackSnapshot(const DMMotorInstance& motor)
+    /** @brief 由原子复制的 DM 原始反馈转换为 LQI 使用的度、度/秒和 N·m。 */
+    AxisFeedback MakeAxisFeedback(const DM_Motor_Measure_s& measure, int rx_init_flag, bool reverse)
     {
-        //关中断,保障操作原子性
-        taskENTER_CRITICAL();
-        const DM_Motor_Measure_s measure      = motor.measure;
-        const int                rx_init_flag = motor.rx_init_flag;
-        taskEXIT_CRITICAL();
-
         AxisFeedback feedback;
         // MIT 位置量程的 25 rad 跨界不是 2π 整数圈，先由驱动还原连续位置再求单圈角。
         // raw_angle 还原到电机物理方向；连续角和速度已在 DM 驱动中完成方向处理。
-        const float  physical_position = motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE
-                                             ? -measure.total_position
-                                             : measure.total_position;
+        const float physical_position = reverse ? -measure.total_position : measure.total_position;
         feedback.raw_angle         = MotorRawAngleFromRadians(physical_position);
         feedback.total_angle_deg   = measure.total_position * kRadToDeg;
         feedback.speed_dps         = measure.velocity * kRadToDeg;
@@ -191,6 +183,18 @@ namespace
         feedback.angle_initialized = rx_init_flag != 0;
         feedback.state             = measure.state;
         return feedback;
+    }
+
+    /** @brief 复制 DM 反馈，再转换为 LQI 使用的度、度/秒和 N·m。 */
+    AxisFeedback FeedbackSnapshot(const DMMotorInstance& motor)
+    {
+        //关中断,保障操作原子性
+        taskENTER_CRITICAL();
+        const DM_Motor_Measure_s measure      = motor.measure;
+        const int                rx_init_flag = motor.rx_init_flag;
+        taskEXIT_CRITICAL();
+
+        return MakeAxisFeedback(measure, rx_init_flag, motor.motor_reverse_flag == MOTOR_DIRECTION_REVERSE);
     }
 
     bool OutputRequested(const DMMotorInstance& motor)
@@ -1299,6 +1303,78 @@ namespace
                 osDelay(periodTicks);
         }
     }
+    struct RawEncoderAxisState
+    {
+        bool               present{};
+        DM_Motor_Measure_s measure{};
+        int                rx_init_flag{};
+        bool               reverse{};
+        bool               enabled{};
+        float              command_torque_nm{};
+        float              position_loop_torque_nm{};
+        float              speed_loop_torque_nm{};
+        uint32_t           tx_attempts{};
+        uint32_t           tx_failures{};
+        bool               target_ready{};
+        uint32_t           target_epoch{};
+        float              target_deg{};
+    };
+
+    /** @brief 仅在临界区内拷贝原始状态，不做角度换算或浮点运算。 */
+    RawEncoderAxisState CaptureRawEncoderAxisState(const DMMotorInstance* motor, const LQIController& lqi,
+                                                   const MotorAngleTarget& target)
+    {
+        RawEncoderAxisState raw{};
+        if (motor == nullptr)
+            return raw;
+
+        raw.present                 = true;
+        raw.measure                 = motor->measure;
+        raw.rx_init_flag            = motor->rx_init_flag;
+        raw.reverse                 = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
+        raw.enabled                 = OutputRequested(*motor);
+        raw.command_torque_nm       = raw.enabled ? motor->MIT_controller.ref_torque : 0.0F;
+        raw.position_loop_torque_nm = raw.enabled ? lqi.PositionCurrent() : 0.0F;
+        raw.speed_loop_torque_nm    = raw.enabled ? lqi.SpeedCurrent() : 0.0F;
+        raw.tx_attempts             = motor->tx_enqueue_attempts;
+        raw.tx_failures             = motor->tx_enqueue_failures;
+        raw.target_ready            = raw.enabled && target.Ready();
+        raw.target_epoch            = target.Epoch();
+        raw.target_deg              = target.Target();
+        return raw;
+    }
+
+    /** @brief 在临界区外还原单圈角度和目标位置，减少关中断时间。 */
+    serialTasks::AxisSnapshot BuildEncoderAxisSnapshot(const RawEncoderAxisState& raw, uint16_t zeroRaw)
+    {
+        serialTasks::AxisSnapshot axis{};
+        if (!raw.present)
+            return axis;
+
+        const AxisFeedback feedback = MakeAxisFeedback(raw.measure, raw.rx_init_flag, raw.reverse);
+        axis.encoder                = {
+            .raw              = feedback.raw_angle,
+            .seen             = feedback.angle_initialized,
+            .last_update_tick = feedback.last_update_tick
+        };
+        axis.feedback_torque_nm      = feedback.torque_nm;
+        axis.speed_actual_dps        = feedback.speed_dps;
+        axis.output_enabled          = raw.enabled;
+        axis.command_torque_nm       = raw.command_torque_nm;
+        axis.position_loop_torque_nm = raw.position_loop_torque_nm;
+        axis.speed_loop_torque_nm    = raw.speed_loop_torque_nm;
+        axis.tx_attempts             = raw.tx_attempts;
+        axis.tx_failures             = raw.tx_failures;
+        if (feedback.angle_initialized)
+        {
+            const float positionDeg = static_cast<float>(MotorEncoderDelta(zeroRaw, feedback.raw_angle)) *
+                                      (360.0F / 8192.0F) * (raw.reverse ? -1.0F : 1.0F);
+            axis.position_actual_deg = positionDeg;
+            if (raw.target_ready && raw.target_epoch == feedback.angle_epoch)
+                axis.position_target_deg = raw.target_deg - feedback.total_angle_deg + positionDeg;
+        }
+        return axis;
+    }
 } // namespace
 
 void gimbal::Update()
@@ -1309,75 +1385,18 @@ void gimbal::Update()
 serialTasks::GimbalControlSnapshot gimbal::GetEncoderSnapshot()
 {
     serialTasks::GimbalControlSnapshot snapshot{};
-    taskENTER_CRITICAL();//fixme:这段临界区太复杂了
     snapshot.control_tick = osKernelGetTickCount();
 
-    if (aimpitchMotor != nullptr)
-    {
-        auto&              axis     = snapshot.aim_pitch;
-        const AxisFeedback feedback = FeedbackSnapshot(*aimpitchMotor);
-        const bool         enabled  = OutputRequested(*aimpitchMotor);
-        axis.encoder                = {
-            .raw              = feedback.raw_angle,
-            .seen             = feedback.angle_initialized,
-            .last_update_tick = feedback.last_update_tick
-        };
-        axis.feedback_torque_nm      = feedback.torque_nm;
-        axis.speed_actual_dps        = feedback.speed_dps;
-        axis.output_enabled          = enabled;
-        axis.command_torque_nm       = enabled ? aimpitchMotor->MIT_controller.ref_torque : 0.0F;
-        axis.position_loop_torque_nm = enabled ? aim_pitchLqi.PositionCurrent() : 0.0F;
-        axis.speed_loop_torque_nm    = enabled ? aim_pitchLqi.SpeedCurrent() : 0.0F;
-        axis.tx_attempts             = aimpitchMotor->tx_enqueue_attempts;
-        axis.tx_failures             = aimpitchMotor->tx_enqueue_failures;
-        if (feedback.angle_initialized)
-        {
-            const bool  reverse     = aimpitchMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
-            const float positionDeg = static_cast<float>(MotorEncoderDelta(kAimPitchZeroRaw,
-                                                                           feedback.raw_angle)) *
-                                      (360.0F / 8192.0F) * (reverse ? -1.0F : 1.0F);
-            axis.position_actual_deg = positionDeg;
-            if (enabled && aim_pitchTarget.Ready() &&
-                aim_pitchTarget.Epoch() == feedback.angle_epoch)
-                axis.position_target_deg = aim_pitchTarget.Target() -
-                                           feedback.total_angle_deg + positionDeg;
-        }
-    }
-
-    if (foldingpitchMotor != nullptr)
-    {
-        auto&              axis     = snapshot.folding_pitch;
-        const AxisFeedback feedback = FeedbackSnapshot(*foldingpitchMotor);
-        const bool         enabled  = OutputRequested(*foldingpitchMotor);
-        axis.encoder                = {
-            .raw              = feedback.raw_angle,
-            .seen             = feedback.angle_initialized,
-            .last_update_tick = feedback.last_update_tick
-        };
-        axis.feedback_torque_nm      = feedback.torque_nm;
-        axis.speed_actual_dps        = feedback.speed_dps;
-        axis.output_enabled          = enabled;
-        axis.command_torque_nm       = enabled ? foldingpitchMotor->MIT_controller.ref_torque : 0.0F;
-        axis.position_loop_torque_nm = enabled ? folding_pitchLqi.PositionCurrent() : 0.0F;
-        axis.speed_loop_torque_nm    = enabled ? folding_pitchLqi.SpeedCurrent() : 0.0F;
-        axis.tx_attempts             = foldingpitchMotor->tx_enqueue_attempts;
-        axis.tx_failures             = foldingpitchMotor->tx_enqueue_failures;
-        if (feedback.angle_initialized)
-        {
-            const bool  reverse     = foldingpitchMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
-            const float positionDeg = static_cast<float>(MotorEncoderDelta(kFoldingPitchZeroRaw,
-                                                                           feedback.raw_angle)) *
-                                      (360.0F / 8192.0F) * (reverse ? -1.0F : 1.0F);
-            axis.position_actual_deg = positionDeg;
-            if (enabled && folding_pitchTarget.Ready() &&
-                folding_pitchTarget.Epoch() == feedback.angle_epoch)
-                axis.position_target_deg = folding_pitchTarget.Target() -
-                                           feedback.total_angle_deg + positionDeg;
-        }
-    }
-
+    taskENTER_CRITICAL();
+    const RawEncoderAxisState aimRaw =
+        CaptureRawEncoderAxisState(aimpitchMotor, aim_pitchLqi, aim_pitchTarget);
+    const RawEncoderAxisState foldingRaw =
+        CaptureRawEncoderAxisState(foldingpitchMotor, folding_pitchLqi, folding_pitchTarget);
     snapshot.yaw = yawControlSnapshot;
     taskEXIT_CRITICAL();
+
+    snapshot.aim_pitch     = BuildEncoderAxisSnapshot(aimRaw, kAimPitchZeroRaw);
+    snapshot.folding_pitch = BuildEncoderAxisSnapshot(foldingRaw, kFoldingPitchZeroRaw);
     return snapshot;
 }
 
