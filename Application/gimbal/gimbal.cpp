@@ -167,14 +167,17 @@ namespace
 
     constexpr auto kRadToDeg = 57.29577951308232F;
 
+    // MIT 量程跨界不是整圈，按驱动解包后的连续位置还原物理方向的单圈编码值。
+    uint16_t PhysicalEncoderRaw(float totalPositionRad, bool reverse)
+    {
+        return MotorRawAngleFromRadians(reverse ? -totalPositionRad : totalPositionRad);
+    }
+
     /** @brief 由原子复制的 DM 原始反馈转换为 LQI 使用的度、度/秒和 N·m。 */
     AxisFeedback MakeAxisFeedback(const DM_Motor_Measure_s& measure, int rx_init_flag, bool reverse)
     {
         AxisFeedback feedback;
-        // MIT 位置量程的 25 rad 跨界不是 2π 整数圈，先由驱动还原连续位置再求单圈角。
-        // raw_angle 还原到电机物理方向；连续角和速度已在 DM 驱动中完成方向处理。
-        const float physical_position = reverse ? -measure.total_position : measure.total_position;
-        feedback.raw_angle         = MotorRawAngleFromRadians(physical_position);
+        feedback.raw_angle         = PhysicalEncoderRaw(measure.total_position, reverse);
         feedback.total_angle_deg   = measure.total_position * kRadToDeg;
         feedback.speed_dps         = measure.velocity * kRadToDeg;
         feedback.torque_nm         = measure.torque;
@@ -1303,22 +1306,25 @@ namespace
                 osDelay(periodTicks);
         }
     }
+    // 仅保存编码器遥测使用的原始字段，四个布尔标志共用末尾的 4 字节。
     struct RawEncoderAxisState
     {
-        bool               present{};
-        DM_Motor_Measure_s measure{};
-        int                rx_init_flag{};
-        bool               reverse{};
-        bool               enabled{};
-        float              command_torque_nm{};
-        float              position_loop_torque_nm{};
-        float              speed_loop_torque_nm{};
-        uint32_t           tx_attempts{};
-        uint32_t           tx_failures{};
-        bool               target_ready{};
-        uint32_t           target_epoch{};
-        float              target_deg{};
+        float    total_position_rad{};
+        float    velocity_rad_s{};
+        float    feedback_torque_nm{};
+        float    command_torque_nm{};
+        float    position_loop_torque_nm{};
+        float    speed_loop_torque_nm{};
+        float    target_deg{};
+        uint32_t last_update_tick{};
+        uint32_t tx_attempts{};
+        uint32_t tx_failures{};
+        bool     reverse{};
+        bool     enabled{};
+        bool     angle_initialized{};
+        bool     target_valid{};
     };
+    static_assert(sizeof(RawEncoderAxisState) == 44U);
 
     /** @brief 仅在临界区内拷贝原始状态，不做角度换算或浮点运算。 */
     RawEncoderAxisState CaptureRawEncoderAxisState(const DMMotorInstance* motor, const LQIController& lqi,
@@ -1328,9 +1334,12 @@ namespace
         if (motor == nullptr)
             return raw;
 
-        raw.present                 = true;
-        raw.measure                 = motor->measure;
-        raw.rx_init_flag            = motor->rx_init_flag;
+        const int epoch             = motor->rx_init_flag;
+        raw.total_position_rad      = motor->measure.total_position;
+        raw.velocity_rad_s          = motor->measure.velocity;
+        raw.feedback_torque_nm      = motor->measure.torque;
+        raw.last_update_tick        = motor->measure.last_update_tick;
+        raw.angle_initialized       = epoch != 0;
         raw.reverse                 = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
         raw.enabled                 = OutputRequested(*motor);
         raw.command_torque_nm       = raw.enabled ? motor->MIT_controller.ref_torque : 0.0F;
@@ -1338,8 +1347,7 @@ namespace
         raw.speed_loop_torque_nm    = raw.enabled ? lqi.SpeedCurrent() : 0.0F;
         raw.tx_attempts             = motor->tx_enqueue_attempts;
         raw.tx_failures             = motor->tx_enqueue_failures;
-        raw.target_ready            = raw.enabled && target.Ready();
-        raw.target_epoch            = target.Epoch();
+        raw.target_valid            = raw.enabled && target.Ready() && target.Epoch() == static_cast<uint32_t>(epoch);
         raw.target_deg              = target.Target();
         return raw;
     }
@@ -1348,30 +1356,26 @@ namespace
     serialTasks::AxisSnapshot BuildEncoderAxisSnapshot(const RawEncoderAxisState& raw, uint16_t zeroRaw)
     {
         serialTasks::AxisSnapshot axis{};
-        if (!raw.present)
-            return axis;
-
-        const AxisFeedback feedback = MakeAxisFeedback(raw.measure, raw.rx_init_flag, raw.reverse);
         axis.encoder                = {
-            .raw              = feedback.raw_angle,
-            .seen             = feedback.angle_initialized,
-            .last_update_tick = feedback.last_update_tick
+            .raw              = PhysicalEncoderRaw(raw.total_position_rad, raw.reverse),
+            .seen             = raw.angle_initialized,
+            .last_update_tick = raw.last_update_tick
         };
-        axis.feedback_torque_nm      = feedback.torque_nm;
-        axis.speed_actual_dps        = feedback.speed_dps;
+        axis.feedback_torque_nm      = raw.feedback_torque_nm;
+        axis.speed_actual_dps        = raw.velocity_rad_s * kRadToDeg;
         axis.output_enabled          = raw.enabled;
         axis.command_torque_nm       = raw.command_torque_nm;
         axis.position_loop_torque_nm = raw.position_loop_torque_nm;
         axis.speed_loop_torque_nm    = raw.speed_loop_torque_nm;
         axis.tx_attempts             = raw.tx_attempts;
         axis.tx_failures             = raw.tx_failures;
-        if (feedback.angle_initialized)
+        if (raw.angle_initialized)
         {
-            const float positionDeg = static_cast<float>(MotorEncoderDelta(zeroRaw, feedback.raw_angle)) *
+            const float positionDeg = static_cast<float>(MotorEncoderDelta(zeroRaw, axis.encoder.raw)) *
                                       (360.0F / 8192.0F) * (raw.reverse ? -1.0F : 1.0F);
             axis.position_actual_deg = positionDeg;
-            if (raw.target_ready && raw.target_epoch == feedback.angle_epoch)
-                axis.position_target_deg = raw.target_deg - feedback.total_angle_deg + positionDeg;
+            if (raw.target_valid)
+                axis.position_target_deg = raw.target_deg - raw.total_position_rad * kRadToDeg + positionDeg;
         }
         return axis;
     }
