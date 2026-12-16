@@ -61,6 +61,7 @@ void LADRCInstance::Reset()
 {
 	z1_ = z2_ = z3_ = 0.0F;
 	u_previous_ = output_ = observer_error_ = 0.0F;
+	position_output_ = speed_output_ = 0.0F;
 	initialized_ = false;
 }
 
@@ -70,9 +71,10 @@ void LADRCInstance::Disable()
 	Reset();
 }
 
-float LADRCInstance::Update(float target, float measurement, float dt_s)
+float LADRCInstance::Update(float target, float measurement, float dt_s, float feedforward, float gravity)
 {
 	const bool inputsValid = configured_ && Finite(target) && Finite(measurement) &&
+							 Finite(feedforward) && Finite(gravity) &&
 							 Finite(dt_s) && dt_s > 0.0F &&
 							 dt_s <= config_.sample_period_s * kMaxDtRatio &&
 							 config_.omega_o_rad_s * dt_s <= kMaxObserverBandwidthProduct;
@@ -108,16 +110,18 @@ float LADRCInstance::Update(float target, float measurement, float dt_s)
 	}
 
 	const float u0 = kp_ * (target - z1_) - kd_ * z2_;
-	float       u  = (u0 - z3_) / config_.b0;
-	if (!Finite(u))
+	position_output_ = kp_ * (target - z1_) / config_.b0;
+	speed_output_    = -kd_ * z2_ / config_.b0;
+	float       u  = (u0 - z3_) / config_.b0 + feedforward + gravity;
+	if (!Finite(u) || !Finite(position_output_) || !Finite(speed_output_))
 	{
 		Reset();
 		return 0.0F;
 	}
 	u = Clamp(u, config_.output_min, config_.output_max);
 
-	// 饱和后必须把"真正施加的输出"回灌给观测器，否则限幅期间 z2 会持续失配。
-	u_previous_     = u;
+	// 饱和后必须把"真正施加的净控制输出"回灌给观测器，并扣除已建模重力项，避免 z3 重复补偿。
+	u_previous_     = u - gravity;
 	output_         = u;
 	observer_error_ = error;
 	return u;

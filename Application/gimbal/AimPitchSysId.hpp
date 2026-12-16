@@ -1,0 +1,434 @@
+/**
+ * @file AimPitchSysId.hpp
+ * @brief Aim Pitch 轴在线物理辨识与 LADRC 参数调优状态机；无 HAL/RTOS 依赖，可在宿主机测试。
+ */
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+#include "algorithm/LADRC/ladrc.h"
+#include "algorithm/LQI/lqi_controller.h"
+#include "platform_pitch.h"
+
+namespace gimbal::sysid
+{
+    inline constexpr std::uint32_t kTraceCapacity = 3100U;
+    inline constexpr float         kTwoPi         = 6.28318530717958647692F;
+
+    enum class Mode : std::uint32_t
+    {
+        Off         = 0U,
+        GravityHold = 1U,
+        MultiSine   = 2U,
+        StepTest    = 3U,
+    };
+
+    enum class Phase : std::uint32_t
+    {
+        Idle    = 0U,
+        Running = 1U,
+        Done    = 2U,
+        Aborted = 3U,
+    };
+
+    enum class AbortReason : std::uint32_t
+    {
+        None      = 0U,
+        Safety    = 1U,
+        Stick     = 2U,
+        Feedback  = 3U,
+        Travel    = 4U,
+        Overspeed = 5U,
+        Config    = 6U,
+        Attitude  = 7U,
+    };
+
+    struct Sample
+    {
+        std::uint32_t time_ms{};
+        float         target_deg{};
+        float         angle_deg{};
+        float         speed_dps{};
+        float         torque_cmd_nm{};
+        float         torque_fb_nm{};
+        float         imu_pitch_deg{};
+        float         z1_deg{};
+        float         z2_dps{};
+        float         z3_dps2{};
+    };
+
+    /**
+     * @brief 上位机通过 EmberProbe 在线改写的配置与触发指令。
+     */
+    struct Config
+    {
+        std::uint32_t request_seq{0U};         ///< 递增该值以当前 mode 启动一次新实验。
+        std::uint32_t mode{0U};                ///< 0=正常控制, 1=静态重力阶梯, 2=多正弦扫频激励, 3=阶跃对照。
+        std::uint32_t use_ladrc{0U};           ///< 0=LQI, 1=LADRC（同时作用于正常手控与 StepTest）。
+        std::uint32_t apply_ladrc_config{0U};  ///< 递增该值以热更新 LADRC 带宽与 b0。
+
+        float omega_c_rad_s{18.0F};
+        float omega_o_rad_s{54.0F};
+        float b0{1600.0F};
+        float disturbance_limit{3000.0F};
+
+        float gravity_horizontal_nm{-0.33F};
+        float gravity_level_deg{0.0F};
+
+        float max_travel_deg{14.0F};
+        float max_speed_dps{260.0F};
+
+        float         exc_amplitude_nm{0.45F};
+        std::uint32_t exc_duration_ms{2500U};
+        float         exc_stab_kp{0.12F};
+        float         exc_stab_kd{0.004F};
+
+        float         step_deg{4.0F};
+        std::uint32_t step_hold_ms{1000U};
+    };
+
+    struct Status
+    {
+        std::uint32_t active_seq{};
+        std::uint32_t active_mode{};
+        std::uint32_t phase{};
+        std::uint32_t abort_reason{};
+        std::uint32_t sample_count{};
+        float         origin_deg{};
+        float         origin_imu_pitch_deg{};
+        float         max_abs_travel_deg{};
+        float         max_abs_speed_dps{};
+        std::uint32_t ladrc_configured{};
+    };
+
+    struct StepResult
+    {
+        bool  active{};
+        bool  just_finished{};
+        float target_deg{};
+        float torque_nm{};
+    };
+
+    inline float MultiSineWaveform(float elapsed_s, float duration_s)
+    {
+        if (elapsed_s < 0.0F || duration_s <= 0.0F || elapsed_s >= duration_s)
+            return 0.0F;
+
+        static constexpr std::array<float, 7> kFreqsHz{1.3F, 2.3F, 3.7F, 5.9F, 8.9F, 13.7F, 19.3F};
+        constexpr float                       kM        = 7.0F;
+        constexpr float                       kPi       = 3.14159265358979323846F;
+        constexpr float                       kNorm     = 4.5F;
+        constexpr float                       kFadeSec  = 0.05F;
+
+        float sum = 0.0F;
+        for (std::size_t i = 0; i < kFreqsHz.size(); ++i)
+        {
+            const float m     = static_cast<float>(i);
+            const float phase = -kPi * m * (m - 1.0F) / kM;
+            sum += std::sin(kTwoPi * kFreqsHz[i] * elapsed_s + phase);
+        }
+
+        float window = 1.0F;
+        if (elapsed_s < kFadeSec)
+            window = 0.5F * (1.0F - std::cos(kPi * elapsed_s / kFadeSec));
+        else if (duration_s - elapsed_s < kFadeSec)
+            window = 0.5F * (1.0F - std::cos(kPi * (duration_s - elapsed_s) / kFadeSec));
+
+        return std::clamp(sum / kNorm, -1.0F, 1.0F) * window;
+    }
+
+    class Harness
+    {
+        public:
+            bool SyncLadrcConfig(const Config& cfg, float sample_period_s, float torque_limit_nm, LADRCInstance& ladrc)
+            {
+                if (!ladrc_initialized_ || cfg.apply_ladrc_config != last_ladrc_seq_)
+                {
+                    ladrc_initialized_ = true;
+                    last_ladrc_seq_    = cfg.apply_ladrc_config;
+                    const LADRC_Init_Config_s init{
+                        .omega_o_rad_s     = cfg.omega_o_rad_s,
+                        .omega_c_rad_s     = cfg.omega_c_rad_s,
+                        .b0                = cfg.b0,
+                        .sample_period_s   = sample_period_s,
+                        .output_min        = -torque_limit_nm,
+                        .output_max        = torque_limit_nm,
+                        .disturbance_limit = cfg.disturbance_limit,
+                    };
+                    (void)ladrc.Configure(init);
+                    status_.ladrc_configured = ladrc.IsConfigured() ? 1U : 0U;
+                }
+                return ladrc.IsConfigured();
+            }
+
+            StepResult Step(const Config&  cfg,
+                            bool           allowed,
+                            bool           feedback_valid,
+                            float          stick,
+                            float          angle_deg,
+                            float          speed_dps,
+                            float          torque_fb_nm,
+                            bool           imu_fresh,
+                            float          imu_pitch_deg,
+                            std::uint32_t  now_ms,
+                            float          dt_s,
+                            float          torque_limit_nm,
+                            LQIController& lqi,
+                            LADRCInstance& ladrc,
+                            Sample*        trace_buf,
+                            std::uint32_t  trace_capacity)
+            {
+                StepResult result{};
+                (void)SyncLadrcConfig(cfg, dt_s > 0.0F ? dt_s : 0.001F, torque_limit_nm, ladrc);
+
+                // 新请求边沿触发，不在同一 seq 上重复启动。
+                if (cfg.request_seq != last_request_seq_)
+                {
+                    last_request_seq_ = cfg.request_seq;
+                    if (cfg.mode == static_cast<std::uint32_t>(Mode::GravityHold) ||
+                        cfg.mode == static_cast<std::uint32_t>(Mode::MultiSine) ||
+                        cfg.mode == static_cast<std::uint32_t>(Mode::StepTest))
+                    {
+                        BeginRun(cfg, allowed, feedback_valid, stick, angle_deg, speed_dps,
+                                 imu_fresh, imu_pitch_deg, now_ms, torque_limit_nm, lqi, ladrc);
+                    }
+                    else
+                    {
+                        status_.phase        = static_cast<std::uint32_t>(Phase::Idle);
+                        status_.abort_reason = static_cast<std::uint32_t>(AbortReason::None);
+                    }
+                }
+
+                if (status_.phase != static_cast<std::uint32_t>(Phase::Running))
+                    return result;
+
+                if (!allowed)
+                    return Abort(AbortReason::Safety, lqi, ladrc);
+                if (std::fabs(stick) > 0.0F)
+                    return Abort(AbortReason::Stick, lqi, ladrc);
+                if (!feedback_valid || !std::isfinite(angle_deg) || !std::isfinite(speed_dps))
+                    return Abort(AbortReason::Feedback, lqi, ladrc);
+
+                const float travel = std::fabs(angle_deg - status_.origin_deg);
+                const float absSpd = std::fabs(speed_dps);
+                status_.max_abs_travel_deg = std::max(status_.max_abs_travel_deg, travel);
+                status_.max_abs_speed_dps  = std::max(status_.max_abs_speed_dps, absSpd);
+
+                const float maxTravel = std::clamp(cfg.max_travel_deg, 1.0F, 18.0F);
+                const float maxSpeed  = std::clamp(cfg.max_speed_dps, 20.0F, 400.0F);
+                if (travel > maxTravel)
+                    return Abort(AbortReason::Travel, lqi, ladrc);
+                if (absSpd > maxSpeed)
+                    return Abort(AbortReason::Overspeed, lqi, ladrc);
+
+                const std::uint32_t elapsed_ms = now_ms - start_ms_;
+                const float         gravityNm  = gimbal::PitchGravityNm(
+                    cfg.gravity_horizontal_nm, cfg.gravity_level_deg, imu_fresh, imu_pitch_deg);
+
+                float targetDeg = status_.origin_deg;
+                float torqueNm  = 0.0F;
+                bool  finished  = false;
+
+                if (active_mode_ == Mode::GravityHold)
+                {
+                    constexpr std::uint32_t kSegMs      = 500U;
+                    constexpr std::uint32_t kTotalMs    = 3000U;
+                    constexpr float         kRampDps    = 60.0F;
+                    const float             step        = std::clamp(cfg.step_deg, -8.0F, 8.0F);
+                    const std::array<float, 6> offsets{
+                        -2.0F * step, -step, 0.0F, step, 2.0F * step, 0.0F};
+
+                    if (elapsed_ms >= kTotalMs)
+                    {
+                        finished = true;
+                    }
+                    else
+                    {
+                        const std::size_t idx = std::min<std::size_t>(elapsed_ms / kSegMs, offsets.size() - 1U);
+                        const float       desired = status_.origin_deg + offsets[idx];
+                        const float       maxStep = kRampDps * dt_s;
+                        ramp_target_deg_ += std::clamp(desired - ramp_target_deg_, -maxStep, maxStep);
+                        targetDeg = ramp_target_deg_;
+                        if (!lqi.IsConfigured())
+                            return Abort(AbortReason::Config, lqi, ladrc);
+                        torqueNm = lqi.Update(targetDeg, angle_deg, speed_dps, dt_s, gravityNm);
+                    }
+                }
+                else if (active_mode_ == Mode::MultiSine)
+                {
+                    constexpr std::uint32_t kBaseMs = 200U;
+                    const std::uint32_t     durMs   = std::clamp<std::uint32_t>(cfg.exc_duration_ms, 500U, kTraceCapacity);
+                    if (elapsed_ms >= durMs)
+                    {
+                        finished = true;
+                    }
+                    else
+                    {
+                        targetDeg       = status_.origin_deg;
+                        const float kp  = std::clamp(cfg.exc_stab_kp, 0.02F, 0.5F);
+                        const float kd  = std::clamp(cfg.exc_stab_kd, 0.0005F, 0.02F);
+                        const float amp = std::clamp(cfg.exc_amplitude_nm, 0.0F, 1.0F);
+                        float       exc = 0.0F;
+                        if (elapsed_ms >= kBaseMs)
+                        {
+                            const float excElapsedS = static_cast<float>(elapsed_ms - kBaseMs) * 0.001F;
+                            const float excTotalS   = static_cast<float>(durMs - kBaseMs) * 0.001F;
+                            exc = amp * MultiSineWaveform(excElapsedS, excTotalS);
+                        }
+                        torqueNm = kp * (targetDeg - angle_deg) - kd * speed_dps + gravityNm + exc;
+                        torqueNm = std::clamp(torqueNm, -torque_limit_nm, torque_limit_nm);
+                    }
+                }
+                else if (active_mode_ == Mode::StepTest)
+                {
+                    constexpr std::uint32_t kBaseMs = 300U;
+                    const std::uint32_t     holdMs  = std::clamp<std::uint32_t>(cfg.step_hold_ms, 200U, 1350U);
+                    const std::uint32_t     totalMs = std::min(kBaseMs + 2U * holdMs, kTraceCapacity);
+                    const float             step    = std::clamp(cfg.step_deg, -8.0F, 8.0F);
+
+                    if (elapsed_ms >= totalMs)
+                    {
+                        finished = true;
+                    }
+                    else
+                    {
+                        targetDeg = status_.origin_deg +
+                                    ((elapsed_ms >= kBaseMs && elapsed_ms < kBaseMs + holdMs) ? step : 0.0F);
+                        if (cfg.use_ladrc != 0U)
+                        {
+                            if (!ladrc.IsConfigured())
+                                return Abort(AbortReason::Config, lqi, ladrc);
+                            torqueNm = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm);
+                        }
+                        else
+                        {
+                            if (!lqi.IsConfigured())
+                                return Abort(AbortReason::Config, lqi, ladrc);
+                            torqueNm = lqi.Update(targetDeg, angle_deg, speed_dps, dt_s, gravityNm);
+                        }
+                    }
+                }
+
+                if (finished)
+                {
+                    status_.phase        = static_cast<std::uint32_t>(Phase::Done);
+                    status_.abort_reason = static_cast<std::uint32_t>(AbortReason::None);
+                    result.active        = false;
+                    result.just_finished = true;
+                    result.target_deg    = angle_deg;
+                    result.torque_nm     = 0.0F;
+                    return result;
+                }
+
+                if (!std::isfinite(torqueNm))
+                    return Abort(AbortReason::Config, lqi, ladrc);
+
+                if (trace_buf != nullptr && status_.sample_count < trace_capacity)
+                {
+                    trace_buf[status_.sample_count] = Sample{
+                        .time_ms       = elapsed_ms,
+                        .target_deg    = targetDeg - status_.origin_deg,
+                        .angle_deg     = angle_deg - status_.origin_deg,
+                        .speed_dps     = speed_dps,
+                        .torque_cmd_nm = torqueNm,
+                        .torque_fb_nm  = torque_fb_nm,
+                        .imu_pitch_deg = imu_fresh ? imu_pitch_deg : 0.0F,
+                        .z1_deg        = (active_mode_ == Mode::StepTest && cfg.use_ladrc != 0U && ladrc.HasEstimate())
+                                             ? (ladrc.EstimatedPosition() - status_.origin_deg)
+                                             : 0.0F,
+                        .z2_dps        = (active_mode_ == Mode::StepTest && cfg.use_ladrc != 0U && ladrc.HasEstimate())
+                                             ? ladrc.EstimatedVelocity()
+                                             : 0.0F,
+                        .z3_dps2       = (active_mode_ == Mode::StepTest && cfg.use_ladrc != 0U && ladrc.HasEstimate())
+                                             ? ladrc.EstimatedDisturbance()
+                                             : 0.0F,
+                    };
+                    ++status_.sample_count;
+                }
+
+                result.active     = true;
+                result.target_deg = targetDeg;
+                result.torque_nm  = torqueNm;
+                return result;
+            }
+
+            [[nodiscard]] const Status& CurrentStatus() const { return status_; }
+
+        private:
+            void BeginRun(const Config&  cfg,
+                          bool           allowed,
+                          bool           feedback_valid,
+                          float          stick,
+                          float          angle_deg,
+                          float          speed_dps,
+                          bool           imu_fresh,
+                          float          imu_pitch_deg,
+                          std::uint32_t  now_ms,
+                          float          torque_limit_nm,
+                          LQIController& lqi,
+                          LADRCInstance& ladrc)
+            {
+                active_mode_               = static_cast<Mode>(cfg.mode);
+                status_                    = {};
+                status_.active_seq         = cfg.request_seq;
+                status_.active_mode        = cfg.mode;
+                status_.origin_deg         = angle_deg;
+                status_.origin_imu_pitch_deg = imu_fresh ? imu_pitch_deg : 0.0F;
+                status_.ladrc_configured   = ladrc.IsConfigured() ? 1U : 0U;
+                ramp_target_deg_           = angle_deg;
+                start_ms_                  = now_ms;
+
+                if (!allowed)
+                {
+                    (void)Abort(AbortReason::Safety, lqi, ladrc);
+                    return;
+                }
+                if (std::fabs(stick) > 0.0F)
+                {
+                    (void)Abort(AbortReason::Stick, lqi, ladrc);
+                    return;
+                }
+                if (!feedback_valid || !std::isfinite(angle_deg) || !std::isfinite(speed_dps))
+                {
+                    (void)Abort(AbortReason::Feedback, lqi, ladrc);
+                    return;
+                }
+                if (torque_limit_nm <= 0.0F)
+                {
+                    (void)Abort(AbortReason::Config, lqi, ladrc);
+                    return;
+                }
+                if ((active_mode_ == Mode::StepTest && cfg.use_ladrc != 0U && !ladrc.IsConfigured()) ||
+                    ((active_mode_ == Mode::GravityHold || (active_mode_ == Mode::StepTest && cfg.use_ladrc == 0U)) &&
+                     !lqi.IsConfigured()))
+                {
+                    (void)Abort(AbortReason::Config, lqi, ladrc);
+                    return;
+                }
+
+                lqi.Reset();
+                ladrc.Reset();
+                status_.phase = static_cast<std::uint32_t>(Phase::Running);
+            }
+
+            StepResult Abort(AbortReason reason, LQIController& lqi, LADRCInstance& ladrc)
+            {
+                lqi.Reset();
+                ladrc.Reset();
+                status_.phase        = static_cast<std::uint32_t>(Phase::Aborted);
+                status_.abort_reason = static_cast<std::uint32_t>(reason);
+                return StepResult{.active = false, .just_finished = true, .target_deg = 0.0F, .torque_nm = 0.0F};
+            }
+
+            Mode          active_mode_{Mode::Off};
+            Status        status_{};
+            std::uint32_t last_request_seq_{0U};
+            std::uint32_t last_ladrc_seq_{0U};
+            bool          ladrc_initialized_{false};
+            std::uint32_t start_ms_{0U};
+            float         ramp_target_deg_{0.0F};
+    };
+} // namespace gimbal::sysid

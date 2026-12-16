@@ -77,9 +77,20 @@ class LADRCInstance
 		 * @param target 目标值，与 measurement 使用相同单位。
 		 * @param measurement 本次反馈值。
 		 * @param dt_s 距离上次调用的实际时间，单位秒且必须大于零。
+		 * @param feedforward 在限幅前叠加的已知前馈项，观测器使用合成后的限幅输出。
+		 * @param gravity 已建模的重力/负载补偿项，从回灌观测器的控制量中扣除，避免 z3 重复补偿。
 		 * @return 限幅后的执行器输出；配置或输入无效时返回零并清空状态。
 		 */
-		float Update(float target, float measurement, float dt_s);
+		float Update(float target, float measurement, float dt_s, float feedforward = 0.0F, float gravity = 0.0F);
+
+		/** @brief 返回上一次计算的位置项等价输出（限幅前，含 1/b0 折算）。 */
+		[[nodiscard]] float PositionOutput() const { return position_output_; }
+
+		/** @brief 返回上一次计算的速度阻尼项等价输出（限幅前，含 1/b0 折算）。 */
+		[[nodiscard]] float SpeedOutput() const { return speed_output_; }
+
+		/** @brief 查询观测器是否已用首帧反馈完成锚定。 */
+		[[nodiscard]] bool HasEstimate() const { return initialized_; }
 
 		/** @brief 返回上一次计算的输出 (异常返回零后也为零)。 */
 		[[nodiscard]] float Output() const { return output_; }
@@ -106,6 +117,7 @@ class LADRCInstance
 		float               z1_{},    z2_{}, z3_{};       ///< 位置 / 速度 / 总扰动估计。
 		float               u_previous_{};                ///< 上一周期实际施加的 (已限幅) 输出。
 		float               output_{};                    ///< 本周期输出。
+		float               position_output_{}, speed_output_{};
 		float               observer_error_{};            ///< 上一周期观测误差。
 		bool                configured_{};                ///<是否配置过
 		bool                initialized_{};               ///< 是否已用首帧反馈锚定观测器。

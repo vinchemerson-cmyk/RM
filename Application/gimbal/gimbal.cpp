@@ -33,6 +33,7 @@
 #include "remote_command.h"
 #include "RobotCommand.hpp"
 #include "RobotConfig.hpp"
+#include "AimPitchSysId.hpp"
 #include "platform_pitch.h"
 #include "yaw_control.h"
 #include "algorithm/LADRC/ladrc.h"
@@ -43,6 +44,11 @@
 #include "motor/target.h"
 #include "motor/dm/dmmotor.h"
 #include "shoot/shoot.h"
+
+gimbal::sysid::Config aimSysIdConfig{};
+gimbal::sysid::Status aimSysIdStatus{};
+__attribute__((section(".axi_bss"), aligned(32)))
+gimbal::sysid::Sample aimSysIdTrace[gimbal::sysid::kTraceCapacity]{};
 
 namespace
 {
@@ -123,8 +129,37 @@ namespace
     LQIController folding_pitchLqi{}; //foldingpitch的lqi
 
     [[maybe_unused]] LADRCInstance yawLadrc{};           //yaw的ladrc
-    [[maybe_unused]] LADRCInstance aim_pitchLadrc{};     //小pitch的ladrc
+    LADRCInstance                  aim_pitchLadrc{};     //小pitch的ladrc
     [[maybe_unused]] LADRCInstance folding_pitchLadrc{}; //todo:暂缓
+    gimbal::sysid::Harness         aimSysIdHarness{};
+    bool                           aimSysIdActive{};
+    bool                           aimSysIdUseLadrc{};
+    float                          aimSysIdTargetDeg{};
+
+    gimbal::sysid::Config ReadSysIdConfig()
+    {
+        const volatile auto& src = aimSysIdConfig;
+        gimbal::sysid::Config dst{};
+        dst.request_seq          = src.request_seq;
+        dst.mode                 = src.mode;
+        dst.use_ladrc            = src.use_ladrc;
+        dst.apply_ladrc_config   = src.apply_ladrc_config;
+        dst.omega_c_rad_s        = src.omega_c_rad_s;
+        dst.omega_o_rad_s        = src.omega_o_rad_s;
+        dst.b0                   = src.b0;
+        dst.disturbance_limit    = src.disturbance_limit;
+        dst.gravity_horizontal_nm = src.gravity_horizontal_nm;
+        dst.gravity_level_deg    = src.gravity_level_deg;
+        dst.max_travel_deg       = src.max_travel_deg;
+        dst.max_speed_dps        = src.max_speed_dps;
+        dst.exc_amplitude_nm     = src.exc_amplitude_nm;
+        dst.exc_duration_ms      = src.exc_duration_ms;
+        dst.exc_stab_kp          = src.exc_stab_kp;
+        dst.exc_stab_kd          = src.exc_stab_kd;
+        dst.step_deg             = src.step_deg;
+        dst.step_hold_ms         = src.step_hold_ms;
+        return dst;
+    }
 
     AxisFeedback              yawControlFeedback{};       //yaw的控制反馈
     AxisFeedback              aimControlFeedback{};       //aimpitch的控制反馈
@@ -551,8 +586,11 @@ namespace
         const float feedforwardNm = motor == yawMotor
                                         ? kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps
                                         : (motor == aimpitchMotor ? pitchGravityNm : 0.0F);
-        const float torqueNm = lqi.Update(targetAngleDeg, feedback.total_angle_deg,
-                                          feedback.speed_dps, dt_s, feedforwardNm);
+        const float torqueNm = (motor == aimpitchMotor && aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured())
+                                   ? aim_pitchLadrc.Update(targetAngleDeg, feedback.total_angle_deg,
+                                                           dt_s, 0.0F, pitchGravityNm)
+                                   : lqi.Update(targetAngleDeg, feedback.total_angle_deg,
+                                                feedback.speed_dps, dt_s, feedforwardNm);
         DMMotorSetMITTorque(motor, torqueNm); //设置扭矩
         EnableAxis(motor);
     }
@@ -669,14 +707,44 @@ namespace
         const bool motorHealthy = feedback.state == DM_STATE_DISABLE || feedback.state == DM_STATE_ENABLE;
         const auto& limits = kAimPitchAngleLimits;
         const bool levelRequested = kAimPitchLevelWithExamen && levelAtEndpoint;
+        const auto sysIdCfg = ReadSysIdConfig();
+        aimSysIdUseLadrc = sysIdCfg.use_ladrc != 0U;
+        const float horizGravityNm = aimSysIdUseLadrc ? sysIdCfg.gravity_horizontal_nm : kAimPitchHorizontalTorqueNm;
+        const float levelGravityDeg = aimSysIdUseLadrc ? sysIdCfg.gravity_level_deg : kAimPitchLevelImuDeg;
+
         // 编码器手动模式也可读取姿态做负载补偿，不改变位置反馈源。
-        constexpr bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU &&
-                                        kAimPitchHorizontalTorqueNm != 0.0F;
+        const bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU && horizGravityNm != 0.0F;
         const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled) &&
                                      imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
-        const float gravityNm = gimbal::PitchGravityNm(kAimPitchHorizontalTorqueNm, kAimPitchLevelImuDeg,
+        const float gravityNm = gimbal::PitchGravityNm(horizGravityNm, levelGravityDeg,
                                                        gravityEnabled && havePitchSample, sample.pitch_deg);
         const bool pitchOuterValid = kGimbalUseExamenFeedback && havePitchSample;
+        const bool sysIdAllowed = outputAllowed && aim_pitchLqi.IsConfigured() && feedbackFresh && motorHealthy &&
+                                  OutputRequested(motor) && !motor.enable_pending && feedback.state == DM_STATE_ENABLE &&
+                                  std::isfinite(feedback.total_angle_deg) && std::fabs(feedback.total_angle_deg) < 1e6F;
+        const auto sysIdRes = aimSysIdHarness.Step(
+            sysIdCfg, sysIdAllowed, feedbackFresh && motorHealthy, stick,
+            feedback.total_angle_deg, feedback.speed_dps, feedback.torque_nm,
+            havePitchSample, sample.pitch_deg, osKernelGetTickCount(), dt_s, kGimbalTorqueLimitNm,
+            aim_pitchLqi, aim_pitchLadrc, aimSysIdTrace, gimbal::sysid::kTraceCapacity);
+        aimSysIdStatus = aimSysIdHarness.CurrentStatus();
+        if (sysIdRes.just_finished && feedbackFresh && motorHealthy)
+        {
+            (void)aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                                       feedback.angle_epoch, reverse);
+            aim_pitchLqi.Reset();
+            aim_pitchLadrc.Reset();
+        }
+        if (sysIdRes.active)
+        {
+            aimSysIdActive = true;
+            aimSysIdTargetDeg = sysIdRes.target_deg;
+            DMMotorSetMITTorque(&motor, sysIdRes.torque_nm);
+            EnableAxis(&motor);
+            return PlatformPitchStatus::EncoderOnly;
+        }
+        aimSysIdActive = false;
+
         if (!outputAllowed || !aim_pitchLqi.IsConfigured() || !feedbackFresh || !motorHealthy ||
             !std::isfinite(feedback.total_angle_deg) || !std::isfinite(feedback.speed_dps) ||
             (!pitchOuterValid && kRequireExamenAttitude))
@@ -981,16 +1049,23 @@ namespace
         };
         const bool outputRequested   = OutputRequested(*aimpitchMotor);
         snapshot.position_actual_deg = aimControlFeedback.total_angle_deg;
-        snapshot.position_target_deg = aim_pitchTarget.Ready()
-                                           ? aim_pitchTarget.Target()
-                                           : aimControlFeedback.total_angle_deg;
+        snapshot.position_target_deg = aimSysIdActive
+                                           ? aimSysIdTargetDeg
+                                           : (aim_pitchTarget.Ready()
+                                                  ? aim_pitchTarget.Target()
+                                                  : aimControlFeedback.total_angle_deg);
         snapshot.speed_actual_dps        = aimControlFeedback.speed_dps;
         snapshot.speed_target_dps        = outputRequested ? aimControlTargetSpeedDps : 0.0F;
         snapshot.feedback_torque_nm      = aimControlFeedback.torque_nm;
         snapshot.output_enabled          = outputRequested;
         snapshot.command_torque_nm       = outputRequested ? aimpitchMotor->MIT_controller.ref_torque : 0.0F;
-        snapshot.position_loop_torque_nm = outputRequested ? aim_pitchLqi.PositionCurrent() : 0.0F;
-        snapshot.speed_loop_torque_nm    = outputRequested ? aim_pitchLqi.SpeedCurrent() : 0.0F;
+        const bool usingLadrc            = aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
+        snapshot.position_loop_torque_nm = outputRequested
+                                               ? (usingLadrc ? aim_pitchLadrc.PositionOutput() : aim_pitchLqi.PositionCurrent())
+                                               : 0.0F;
+        snapshot.speed_loop_torque_nm    = outputRequested
+                                               ? (usingLadrc ? aim_pitchLadrc.SpeedOutput() : aim_pitchLqi.SpeedCurrent())
+                                               : 0.0F;
         snapshot.tx_attempts             = aimpitchMotor->tx_enqueue_attempts;
         snapshot.tx_failures             = aimpitchMotor->tx_enqueue_failures;
         taskENTER_CRITICAL();
@@ -1460,7 +1535,11 @@ void gimbal::Init()
     if constexpr (kEnableYaw)
         InitializeLqi("yaw", kYawLqiModel, kYawLqiConfig, yawLqi, kYawLqiGainSource);
     if constexpr (kEnableAimPitch)
+    {
         InitializeLqi("aimpitch", kAimPitchLqiModel, kAimPitchLqiConfig, aim_pitchLqi, kAimPitchLqiGainSource);
+        (void)aimSysIdHarness.SyncLadrcConfig(ReadSysIdConfig(), kGimbalControlPeriodS, kGimbalTorqueLimitNm, aim_pitchLadrc);
+        aimSysIdStatus = aimSysIdHarness.CurrentStatus();
+    }
     if constexpr (kEnableFoldingPitch)
         InitializeLqi("foldingpitch", kFoldingPitchLqiModel, kFoldingPitchLqiConfig, folding_pitchLqi,
                       kFoldingPitchLqiGainSource);

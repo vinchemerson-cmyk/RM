@@ -14,6 +14,7 @@
 #include "chassis/chassis_follow.h"
 #include "gimbal/yaw_control.h"
 #include "gimbal/platform_pitch.h"
+#include "gimbal/AimPitchSysId.hpp"
 #include "motor/target.h"
 #include "remote_command.h"
 #include "communication/encoder_telemetry.h"
@@ -735,6 +736,109 @@ namespace
                       "Chassis aligns with actual gun within configured deadband");
             }
     }
+
+    void AimPitchSysId()
+    {
+        using namespace gimbal::sysid;
+        LQIController lqi;
+        LADRCInstance ladrc;
+        const LQI_Init_Config_s lqiCfg{
+            .k_angle = 0.4F, .k_speed = 0.015F, .k_integral = 0.1F,
+            .sample_period_s = 0.001F, .output_min_a = -3.0F, .output_max_a = 3.0F,
+            .integral_min_deg_s = -10.0F, .integral_max_deg_s = 10.0F};
+        Check(lqi.Configure(lqiCfg), "Configure aim pitch LQI");
+
+        // MultiSine waveform stays bounded in [-1, 1] and nearly zero-mean.
+        double waveSum = 0.0;
+        for (int ms = 0; ms < 2300; ++ms)
+        {
+            const float v = MultiSineWaveform(static_cast<float>(ms) * 0.001F, 2.3F);
+            Check(std::isfinite(v) && std::fabs(v) <= 1.0F, "MultiSine stays within [-1, 1]");
+            waveSum += v;
+        }
+        Check(std::fabs(waveSum / 2300.0) < 0.05, "MultiSine excitation has near-zero DC bias");
+
+        // Synthetic second-order plant with gravity + viscous drag: run MultiSine then LADRC StepTest.
+        std::array<Sample, kTraceCapacity> trace{};
+        Harness harness;
+        Config  cfg{};
+        cfg.request_seq           = 1U;
+        cfg.mode                  = static_cast<std::uint32_t>(Mode::MultiSine);
+        cfg.gravity_horizontal_nm = -0.45F;
+        cfg.exc_amplitude_nm      = 0.6F;
+        cfg.exc_duration_ms       = 2500U;
+        cfg.omega_c_rad_s         = 22.0F;
+        cfg.omega_o_rad_s         = 88.0F;
+        cfg.b0                    = 1500.0F;
+        cfg.disturbance_limit     = 4000.0F;
+
+        constexpr float kPlantB0      = 1500.0F;
+        constexpr float kPlantDamping = 4.0F;
+        float angle = -937.0F, speed = 0.0F;
+        StepResult res{};
+        for (std::uint32_t t = 0U; t <= 2600U; ++t)
+        {
+            const float imuPitch = 3.0F + (angle + 937.0F);
+            res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuPitch,
+                               t, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float gravity = -0.45F * std::cos(imuPitch * angleMath::kDegToRad);
+                speed += (kPlantB0 * (res.torque_nm - gravity) - kPlantDamping * speed) * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done), "MultiSine finishes cleanly");
+        Check(harness.CurrentStatus().sample_count == 2500U, "MultiSine captures all 2500 samples");
+        Check(harness.CurrentStatus().max_abs_travel_deg < 10.0F, "MultiSine keeps travel bounded");
+
+        // Verify LADRC StepTest settles accurately under unmodeled residual disturbance.
+        cfg.request_seq           = 2U;
+        cfg.mode                  = static_cast<std::uint32_t>(Mode::StepTest);
+        cfg.use_ladrc             = 1U;
+        cfg.step_deg              = 4.0F;
+        cfg.step_hold_ms          = 1000U;
+        cfg.gravity_horizontal_nm = -0.35F; // Intentional 0.1 Nm mismatch for ESO to reject.
+        angle = 0.0F;
+        speed = 0.0F;
+        for (std::uint32_t t = 3000U; t <= 5500U; ++t)
+        {
+            const float imuPitch = 3.0F + angle;
+            res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuPitch,
+                               t, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float trueGravity = -0.45F * std::cos(imuPitch * angleMath::kDegToRad);
+                speed += (kPlantB0 * (res.torque_nm - trueGravity) - kPlantDamping * speed) * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done), "StepTest finishes cleanly");
+        Near(trace[1299U].angle_deg, 4.0F, 0.15F, "LADRC tracks +4 deg step despite gravity mismatch");
+        Near(trace[2299U].angle_deg, 0.0F, 0.15F, "LADRC returns to origin");
+
+        // Verify stick / travel / safety abort guards.
+        cfg.request_seq = 3U;
+        res = harness.Step(cfg, true, true, 0.0F, 0.0F, 0.0F, 0.0F, true, 3.0F,
+                           6000U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        Check(res.active, "StepTest starts when stationary");
+        res = harness.Step(cfg, true, true, 0.1F, 0.0F, 0.0F, 0.0F, true, 3.0F,
+                           6001U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        Check(!res.active && res.just_finished &&
+              harness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(AbortReason::Stick),
+              "Stick movement aborts SysId immediately");
+
+        cfg.request_seq = 4U;
+        (void)harness.Step(cfg, true, true, 0.0F, 0.0F, 0.0F, 0.0F, true, 3.0F,
+                           7000U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        res = harness.Step(cfg, true, true, 0.0F, 20.0F, 0.0F, 0.0F, true, 3.0F,
+                           7001U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        Check(!res.active &&
+              harness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(AbortReason::Travel),
+              "Excess travel aborts SysId immediately");
+    }
 }
 
 int main(int argc, char** argv)
@@ -752,6 +856,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "examen") == 0) Examen();
     else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();
     else if (std::strcmp(argv[1], "encoder_telemetry") == 0) EncoderTelemetry();
+    else if (std::strcmp(argv[1], "aim_pitch_sysid") == 0) AimPitchSysId();
     else Check(false, "Unknown test suite");
     std::printf("%s passed\n", argv[1]);
 }
