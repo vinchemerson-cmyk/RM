@@ -64,12 +64,50 @@ namespace gimbal
         bool  enabled{};
         float min_deg{-30.0F};
         float max_deg{30.0F};
-        float hard_margin_deg{5.0F};
     };
 
     /**
-     * @brief 展开态到位后锁存 0° 基准，并在展开手控期间提供 ±30° 软限位与保护区限位。
-     * @note 预设折叠/展开需跨越约 320° 单圈行程，因此仅在 Unfold 到位后启用展开限位。
+     * @brief 根据 EXAMEN IMU 真实俯仰角对展开态摇杆指令做软限位，防止超出 [min_deg, max_deg]。
+     * @note 仅阻断继续向外超限的方向；若因惯性或底盘俯仰短暂越界，平滑施加向内回拉速率而不断电。
+     */
+    inline float ClampStickForImuPitchLimit(bool limitActive, bool imuValid, float imuPitchDeg,
+                                            float levelImuDeg, const UnfoldedAngleLimitConfig& cfg,
+                                            int motorToPitchSign, float stick, float targetRateDps,
+                                            float recoveryGainMotorDpsPerDeg = 15.0F,
+                                            float maxRecoveryMotorDps = 90.0F)
+    {
+        if (!limitActive || !cfg.enabled || !imuValid || motorToPitchSign == 0 ||
+            !std::isfinite(imuPitchDeg) || !std::isfinite(levelImuDeg) ||
+            !std::isfinite(stick) || !std::isfinite(targetRateDps) || targetRateDps <= 0.0F)
+            return stick;
+
+        const float clampedStick = std::clamp(stick, -1.0F, 1.0F);
+        const float sign = motorToPitchSign > 0 ? 1.0F : -1.0F;
+        const float pitch = imuPitchDeg - levelImuDeg;
+        const float directedStick = clampedStick * sign;
+
+        if (pitch >= cfg.max_deg)
+        {
+            if (directedStick < 0.0F)
+                return clampedStick;
+            const float excess = pitch - cfg.max_deg;
+            const float recoveryDps = std::clamp(excess * recoveryGainMotorDpsPerDeg, 0.0F, maxRecoveryMotorDps);
+            return -sign * std::clamp(recoveryDps / targetRateDps, 0.0F, 1.0F);
+        }
+        if (pitch <= cfg.min_deg)
+        {
+            if (directedStick > 0.0F)
+                return clampedStick;
+            const float excess = cfg.min_deg - pitch;
+            const float recoveryDps = std::clamp(excess * recoveryGainMotorDpsPerDeg, 0.0F, maxRecoveryMotorDps);
+            return sign * std::clamp(recoveryDps / targetRateDps, 0.0F, 1.0F);
+        }
+        return clampedStick;
+    }
+
+    /**
+     * @brief 展开态到位后锁存 0° 编码器与连续角基准，供零点遥测与展开会话跟踪使用。
+     * @note 预设折叠/展开需跨越约 320° 单圈行程，只在 Unfold 到位后才锁存展开零点。
      */
     class UnfoldedPitchReference
     {
@@ -123,35 +161,6 @@ namespace gimbal
         [[nodiscard]] uint16_t ZeroRaw() const { return zero_raw_; }
         [[nodiscard]] float    ZeroTotalDeg() const { return zero_total_deg_; }
 
-        [[nodiscard]] MotorAngleLimits TargetLimits(const MotorAngleLimits& fallback,
-                                                      const UnfoldedAngleLimitConfig& cfg) const
-        {
-            if (!active_ || !cfg.enabled)
-                return fallback;
-            return MotorAngleLimits{
-                .calibrated = true,
-                .continuous = false,
-                .zero_raw   = zero_raw_,
-                .min_deg    = cfg.min_deg,
-                .max_deg    = cfg.max_deg,
-            };
-        }
-
-        [[nodiscard]] MotorAngleLimits GuardLimits(const MotorAngleLimits& fallback,
-                                                     const UnfoldedAngleLimitConfig& cfg) const
-        {
-            if (!active_ || !cfg.enabled)
-                return fallback;
-            const float margin = std::max(0.0F, cfg.hard_margin_deg);
-            return MotorAngleLimits{
-                .calibrated = true,
-                .continuous = false,
-                .zero_raw   = zero_raw_,
-                .min_deg    = cfg.min_deg - margin,
-                .max_deg    = cfg.max_deg + margin,
-            };
-        }
-
     private:
         bool     active_{};
         bool     frozen_{};
@@ -191,7 +200,8 @@ namespace gimbal
     class PlatformPitchTarget
     {
     public:
-        void Update(FoldCommand command, float pitchDeg, float stick, float rateDps, float dtS)
+        void Update(FoldCommand command, float pitchDeg, float stick, float rateDps, float dtS,
+                    float minTargetDeg = -85.0F, float maxTargetDeg = 85.0F)
         {
             if (command == FoldCommand::Neutral && blocked_)
             {
@@ -219,6 +229,8 @@ namespace gimbal
             const float next = targetDeg_ + stick * rateDps * dtS;
             targetDeg_ = std::clamp(next, std::min(targetDeg_, pitchDeg - maxManualLeadDeg),
                                     std::max(targetDeg_, pitchDeg + maxManualLeadDeg));
+            if (minTargetDeg < maxTargetDeg)
+                targetDeg_ = std::clamp(targetDeg_, minTargetDeg, maxTargetDeg);
         }
 
         void UnfoldCompleted()

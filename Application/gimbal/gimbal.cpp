@@ -133,10 +133,9 @@ namespace
     gimbal::PlatformPitchTarget    platformPitchTarget{};
     gimbal::UnfoldedPitchReference aimUnfoldedReference{};
     inline constexpr gimbal::UnfoldedAngleLimitConfig kAimPitchUnfoldedLimitCfg{
-        .enabled         = kAimPitchUnfoldedLimitsEnabled,
-        .min_deg         = kAimPitchUnfoldedMinDeg,
-        .max_deg         = kAimPitchUnfoldedMaxDeg,
-        .hard_margin_deg = kAimPitchUnfoldedHardMarginDeg,
+        .enabled = kAimPitchUnfoldedLimitsEnabled,
+        .min_deg = kAimPitchUnfoldedMinDeg,
+        .max_deg = kAimPitchUnfoldedMaxDeg,
     };
 
     LQIController yawLqi{};           //yaw的lqi
@@ -479,8 +478,7 @@ namespace
     void UpdateAxis(DMMotorInstance* motor, MotorAngleTarget&               target, LQIController& lqi,
                     bool             outputAllowed, const MotorAngleLimits& limits, float          stick,
                     float            targetRateDps, float                   dt_s, bool             positionMode = true,
-                    float            pitchGravityNm = 0.0F,
-                    const MotorAngleLimits* stepLimitsOverride = nullptr)
+                    float            pitchGravityNm = 0.0F)
     {
         if (motor == nullptr)
             return;
@@ -591,8 +589,7 @@ namespace
             return;
         }
 
-        const float targetAngleDeg = target.Step(stepLimitsOverride != nullptr ? *stepLimitsOverride : limits,
-                                               stick, targetRateDps, dt_s);
+        const float targetAngleDeg = target.Step(limits, stick, targetRateDps, dt_s);
         if (motor == aimpitchMotor)
             aimControlTargetSpeedDps = stick * targetRateDps;
         if (motor == foldingpitchMotor)
@@ -734,21 +731,18 @@ namespace
                                     resumeAimAfterUnfold, feedbackFresh && motorHealthy,
                                     feedback.raw_angle, feedback.angle_epoch, feedback.total_angle_deg);
         taskEXIT_CRITICAL();
-        const MotorAngleLimits limits = resumeAimAfterUnfold
-                                            ? aimUnfoldedReference.GuardLimits(kAimPitchAngleLimits, kAimPitchUnfoldedLimitCfg)
-                                            : kAimPitchAngleLimits;
-        const MotorAngleLimits stepLimits = resumeAimAfterUnfold
-                                                ? aimUnfoldedReference.TargetLimits(kAimPitchAngleLimits, kAimPitchUnfoldedLimitCfg)
-                                                : kAimPitchAngleLimits;
+        const auto& limits = kAimPitchAngleLimits;
         const bool levelRequested = kAimPitchLevelWithExamen && levelAtEndpoint;
+        const bool unfoldedImuLimitActive = resumeAimAfterUnfold && aimUnfoldedReference.Active() &&
+                                            kAimPitchUnfoldedLimitsEnabled && InfantryInitialization::ENABLE_EXAMEN_IMU;
         const auto sysIdCfg = ReadSysIdConfig();
         aimSysIdUseLadrc = sysIdCfg.use_ladrc != 0U;
         const float horizGravityNm = aimSysIdUseLadrc ? sysIdCfg.gravity_horizontal_nm : kAimPitchHorizontalTorqueNm;
         const float levelGravityDeg = aimSysIdUseLadrc ? sysIdCfg.gravity_level_deg : kAimPitchLevelImuDeg;
 
-        // 编码器手动模式也可读取姿态做负载补偿，不改变位置反馈源。
+        // 编码器手动模式也可读取姿态做负载补偿与展开态 ±30° 俯仰限位，不改变位置反馈源。
         const bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU && horizGravityNm != 0.0F;
-        const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled) &&
+        const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled || unfoldedImuLimitActive) &&
                                      imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
         const float gravityNm = gimbal::PitchGravityNm(horizGravityNm, levelGravityDeg,
                                                        gravityEnabled && havePitchSample, sample.pitch_deg);
@@ -878,8 +872,12 @@ namespace
             platformPitchTarget.Invalidate(command);
         }
 
-        const bool stickReleased = manualStickActive && stick == 0.0F;
-        manualStickActive = stick != 0.0F;
+        const float limitedStick = gimbal::ClampStickForImuPitchLimit(
+            unfoldedImuLimitActive, havePitchSample, sample.pitch_deg, levelGravityDeg,
+            kAimPitchUnfoldedLimitCfg, kPlatformMotorToPitchSign, stick, kAimPitchTargetRateDps);
+
+        const bool stickReleased = manualStickActive && limitedStick == 0.0F;
+        manualStickActive = limitedStick != 0.0F;
         if constexpr (!kRequireExamenAttitude)
         {
             const bool encoderFallback = !pitchOuterValid;
@@ -905,7 +903,7 @@ namespace
                 if (command == gimbal::FoldCommand::Neutral)
                     platformPitchTarget.Invalidate(command);
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
-                           stick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode, gravityNm, &stepLimits);
+                           limitedStick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode, gravityNm);
                 if (!aim_pitchTarget.Ready())
                     return PlatformPitchStatus::Limited;
                 if (!OutputRequested(motor) || motor.enable_pending || aimControlFeedback.state != DM_STATE_ENABLE)
@@ -920,7 +918,7 @@ namespace
             platformPitchTarget.Invalidate(command);
             if (command == gimbal::FoldCommand::Neutral)
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
-                           stick, kAimPitchTargetRateDps, dt_s, true, gravityNm, &stepLimits);
+                           limitedStick, kAimPitchTargetRateDps, dt_s, true, gravityNm);
             else if (OutputRequested(motor) || aim_pitchTarget.Ready())
                 stop();
             return PlatformPitchStatus::Limited;
@@ -945,7 +943,10 @@ namespace
             return PlatformPitchStatus::Limited;
         }
 
-        platformPitchTarget.Update(command, sample.pitch_deg, stick, kAimPitchTargetRateDps, dt_s);
+        const float minImuTarget = unfoldedImuLimitActive ? levelGravityDeg + kAimPitchUnfoldedMinDeg : -85.0F;
+        const float maxImuTarget = unfoldedImuLimitActive ? levelGravityDeg + kAimPitchUnfoldedMaxDeg : 85.0F;
+        platformPitchTarget.Update(command, sample.pitch_deg, stick, kAimPitchTargetRateDps, dt_s,
+                                   minImuTarget, maxImuTarget);
         EnableAxis(&motor);
         if (!OutputRequested(motor) || motor.enable_pending || feedback.state != DM_STATE_ENABLE)
             return PlatformPitchStatus::Enabling;
@@ -957,14 +958,14 @@ namespace
         const float previousTarget = aim_pitchTarget.Target();
         const float step = std::clamp(desiredAngle - previousTarget,
                                       -kAimPitchTargetRateDps * dt_s, kAimPitchTargetRateDps * dt_s);
-        const float targetAngle = aim_pitchTarget.Step(stepLimits, step / (kAimPitchTargetRateDps * dt_s),
+        const float targetAngle = aim_pitchTarget.Step(limits, step / (kAimPitchTargetRateDps * dt_s),
                                                        kAimPitchTargetRateDps, dt_s);
         aimControlTargetSpeedDps = (targetAngle - previousTarget) / dt_s;
         const float torque = aim_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps,
                                                 dt_s, gravityNm);
         DMMotorSetMITTorque(&motor, torque);
 
-        if (std::fabs(pitchError) > kPlatformPitchToleranceDeg && !aim_pitchTarget.Contains(stepLimits, desiredAngle))
+        if (std::fabs(pitchError) > kPlatformPitchToleranceDeg && !aim_pitchTarget.Contains(limits, desiredAngle))
             return PlatformPitchStatus::Limited;
         return std::fabs(pitchError) <= kPlatformMaxFoldingPitchErrorDeg
                    ? PlatformPitchStatus::Tracking : PlatformPitchStatus::Lagging;

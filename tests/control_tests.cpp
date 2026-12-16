@@ -203,13 +203,11 @@ namespace
         Near(update(FoldCommand::Neutral, 16.0F, -1.0F), -1.0F, 0.001F,
              "After saturation neutral restores manual pitch from current angle");
 
-        // Unfolded aim pitch latches 0 deg at Ready and clamps manual targets to ±30 deg.
-        const MotorAngleLimits fallback{true, true, 893U, -30.0F, 30.0F};
-        const gimbal::UnfoldedAngleLimitConfig unfoldedCfg{true, -30.0F, 30.0F, 5.0F};
+        // Unfolded aim pitch latches 0 deg at Ready and enforces ±30 deg limits using true IMU pitch.
+        const gimbal::UnfoldedAngleLimitConfig unfoldedCfg{true, -30.0F, 30.0F};
         gimbal::UnfoldedPitchReference unfoldedRef;
         unfoldedRef.Update(true, false, false, true, 2170U, 1U, 95.36F);
-        Check(!unfoldedRef.Active() && unfoldedRef.TargetLimits(fallback, unfoldedCfg).continuous,
-              "Fold/Unfold travel remains continuous before endpoint settles");
+        Check(!unfoldedRef.Active(), "Fold/Unfold remains unlatched before endpoint settles");
         unfoldedRef.Update(true, true, false, true, 8180U, 1U, 485.0F);
         Check(unfoldedRef.Active() && unfoldedRef.ZeroRaw() == 8180U && unfoldedRef.ZeroTotalDeg() == 485.0F,
               "Settled unfold latches current pose as 0 deg origin");
@@ -217,30 +215,34 @@ namespace
         Check(unfoldedRef.ZeroRaw() == 8180U && unfoldedRef.ZeroTotalDeg() == 485.0F,
               "Manual aiming freezes the unfolded 0 deg origin");
 
-        const MotorAngleLimits stepLimits = unfoldedRef.TargetLimits(fallback, unfoldedCfg);
-        const MotorAngleLimits guardLimits = unfoldedRef.GuardLimits(fallback, unfoldedCfg);
-        Check(!stepLimits.continuous && stepLimits.min_deg == -30.0F && stepLimits.max_deg == 30.0F &&
-              guardLimits.min_deg == -35.0F && guardLimits.max_deg == 35.0F,
-              "Unfolded limits enforce ±30 deg target clamp with ±35 deg hard guard");
-
-        for (bool reverse : {false, true})
+        for (int sign : {+1, -1})
         {
-            MotorAngleTarget aimTarget;
-            Check(aimTarget.Sync(guardLimits, 485.0F, 8180U, 1U, reverse),
-                  "Sync anchors unfolded initial angle to 0 deg");
-            Near(aimTarget.Target() - unfoldedRef.ZeroTotalDeg(), 0.0F, 0.001F,
-                 "Initial target relative to unfolded zero is 0 deg");
-            const float upper = aimTarget.Step(stepLimits, 1.0F, 100.0F, 1.0F);
-            Near(upper - unfoldedRef.ZeroTotalDeg(), 30.0F, 0.001F,
-                 "Positive manual stick saturates at +30 deg");
-            const float lower = aimTarget.Step(stepLimits, -1.0F, 100.0F, 1.0F);
-            Near(lower - unfoldedRef.ZeroTotalDeg(), -30.0F, 0.001F,
-                 "Negative manual stick saturates at -30 deg");
-            const uint16_t slightOvershootRaw =
-                static_cast<uint16_t>((8180 + (reverse ? -1 : 1) * 705 + 8192) % 8192);
-            Check(guardLimits.AllowsSpeed(slightOvershootRaw, reverse, 1.0F),
-                  "Slight overshoot past 30 deg across wrap does not drop motor output");
+            const float fSign = static_cast<float>(sign);
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 29.0F, 0.0F, unfoldedCfg, sign, 0.8F, 540.0F),
+                 0.8F, 0.001F, "Inside ±30 deg IMU pitch, stick passes through unchanged");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 30.0F, 0.0F, unfoldedCfg, sign, fSign, 540.0F),
+                 0.0F, 0.001F, "At +30 deg IMU pitch, outward stick is blocked");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 30.0F, 0.0F, unfoldedCfg, sign, -fSign * 0.5F, 540.0F),
+                 -fSign * 0.5F, 0.001F, "At +30 deg IMU pitch, inward recovery stick remains allowed");
+            Check(gimbal::ClampStickForImuPitchLimit(true, true, 32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F) * fSign < 0.0F,
+                  "Above +30 deg IMU pitch, soft recovery pulls gently inward");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, -30.0F, 0.0F, unfoldedCfg, sign, -fSign, 540.0F),
+                 0.0F, 0.001F, "At -30 deg IMU pitch, outward downward stick is blocked");
+            Check(gimbal::ClampStickForImuPitchLimit(true, true, -32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F) * fSign > 0.0F,
+                  "Below -30 deg IMU pitch, soft recovery pulls gently back into range");
         }
+
+        target.Invalidate(FoldCommand::Neutral);
+        target.Update(FoldCommand::Unfold, 29.5F, 0.0F, 100.0F, 0.01F);
+        target.UnfoldCompleted();
+        target.Update(FoldCommand::Unfold, 29.5F, 1.0F, 100.0F, 0.1F, -30.0F, 30.0F);
+        Near(target.Error(29.5F), 0.5F, 0.001F, "PlatformPitchTarget clamps IMU target at +30 deg");
+        target.Invalidate(FoldCommand::Neutral);
+        target.Update(FoldCommand::Unfold, -29.5F, 0.0F, 100.0F, 0.01F);
+        target.UnfoldCompleted();
+        target.Update(FoldCommand::Unfold, -29.5F, -1.0F, 100.0F, 0.1F, -30.0F, 30.0F);
+        Near(target.Error(-29.5F), -0.5F, 0.001F, "PlatformPitchTarget clamps IMU target at -30 deg");
+
         unfoldedRef.Update(false, false, false, true, 2170U, 1U, 95.36F);
         Check(!unfoldedRef.Active(), "Leaving unfold resets the unfolded zero latch");
     }
