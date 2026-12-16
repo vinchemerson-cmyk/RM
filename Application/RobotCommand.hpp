@@ -51,7 +51,7 @@ namespace chassis
     inline constexpr std::uint16_t kSafetyOutputEnabled = 1U << 0U; // 云台板 safety::ShouldOutput()
     inline constexpr std::uint16_t kSafetyRcOnline      = 1U << 1U; // 云台板 RC 在线
     inline constexpr std::uint16_t kSafetyEStopped      = 1U << 2U; // 云台板急停
-    inline constexpr std::uint16_t kSafetySwitchDown      = 1U << 3U; // SWD==DOWN
+    inline constexpr std::uint16_t kSafetySwitchDown    = 1U << 3U; // SWD==DOWN
     inline constexpr std::uint16_t kSafetyRunRequested  = 1U << 4U; // 底盘运行拨杆请求
 
     struct SafetyState

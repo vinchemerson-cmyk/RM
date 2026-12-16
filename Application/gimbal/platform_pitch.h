@@ -6,7 +6,13 @@
 
 namespace gimbal
 {
-    enum class FoldCommand { Disabled, Neutral, Fold, Unfold };
+    enum class FoldCommand
+    {
+        Disabled,
+        Neutral,//基准位
+        Fold,
+        Unfold
+    };
 
     // 假设平台水平时质心与转轴的连线水平。姿态无效时仅保留原位置环。
     inline float PitchGravityNm(float horizontalNm, float levelDeg, bool fresh, float pitchDeg)
