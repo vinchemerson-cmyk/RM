@@ -14,14 +14,17 @@ namespace gimbal
         Unfold
     };
 
-    // 假设平台水平时质心与转轴的连线水平。姿态无效时仅保留原位置环。
-    inline float PitchGravityNm(float horizontalNm, float levelDeg, bool fresh, float pitchDeg)
+    // 支持质心水平偏移与高度偏移（cos + sin 项）。姿态无效时仅保留原位置环。
+    inline float PitchGravityNm(float horizontalNm, float levelDeg, bool fresh, float pitchDeg,
+                                float sineNm = 0.0F)
     {
         const float relativeDeg = pitchDeg - levelDeg;
-        if (!fresh || horizontalNm == 0.0F || !std::isfinite(horizontalNm) ||
+        if (!fresh || (horizontalNm == 0.0F && sineNm == 0.0F) ||
+            !std::isfinite(horizontalNm) || !std::isfinite(sineNm) ||
             !std::isfinite(relativeDeg) || std::fabs(relativeDeg) >= 85.0F)
             return 0.0F;
-        return horizontalNm * std::cos(relativeDeg * 0.01745329252F);
+        const float rad = relativeDeg * 0.01745329252F;
+        return horizontalNm * std::cos(rad) + sineNm * std::sin(rad);
     }
 
     class PitchPresetHandoff

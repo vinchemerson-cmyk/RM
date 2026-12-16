@@ -119,6 +119,8 @@ namespace
         Near(PitchGravityNm(-0.33F, 0, true, 85), 0, 0, "Reject extreme tilt");
         Near(PitchGravityNm(-0.33F, 0, true, NAN), 0, 0, "Reject invalid tilt");
         Near(PitchGravityNm(0, 0, true, 0), 0, 0, "Gravity can be disabled");
+        Near(PitchGravityNm(-0.60F, 0.0F, true, 30.0F, 0.36F), -0.60F * std::cos(0.5235987756F) + 0.18F,
+             0.001F, "Two-term gravity model adds shifted COM sine term");
         LQI_Init_Config_s cfg{};
         cfg.k_angle = 1;
         cfg.sample_period_s = 0.001F;
@@ -881,6 +883,32 @@ namespace
         Check(!res.active &&
               harness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(AbortReason::Travel),
               "Excess travel aborts SysId immediately");
+
+        // Verify full-range IMU-bounded GravityHold sweep logs 200 Hz samples cleanly across ±28 deg IMU pitch.
+        cfg.request_seq           = 5U;
+        cfg.mode                  = static_cast<std::uint32_t>(Mode::GravityHold);
+        cfg.use_ladrc             = 1U;
+        cfg.max_travel_deg        = 145.0F;
+        cfg.gravity_horizontal_nm = -0.62F;
+        cfg.gravity_level_deg     = 0.0F;
+        angle = 0.0F;
+        speed = 0.0F;
+        for (std::uint32_t t = 8000U; t <= 20500U; ++t)
+        {
+            const float imuPitch = angle / 3.7F;
+            res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuPitch,
+                               t, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float trueGravity = -0.62F * std::cos(imuPitch * angleMath::kDegToRad);
+                speed += (kPlantB0 * (res.torque_nm - trueGravity) - kPlantDamping * speed) * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done) &&
+              harness.CurrentStatus().sample_count == 2400U,
+              "Full-range GravityHold completes 12 s IMU sweep at 200 Hz");
     }
 }
 

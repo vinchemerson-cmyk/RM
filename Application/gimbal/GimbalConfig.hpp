@@ -226,16 +226,19 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 /** @brief 云台控制周期及 LQI 转矩限幅；DM 增益必须重新整定后才能实车运动。 */
 inline constexpr float kGimbalControlPeriodS = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm  = 3.0F; //额定3.5
-// 过障平台小 Pitch 的水平保持转矩（逻辑方向，实测均值约 -0.615 N·m），设为 0 关闭重力补偿。
-inline constexpr float kAimPitchHorizontalTorqueNm = -0.62F;
+// 过障平台小 Pitch 的两项重力补偿（±28° IMU 全行程实测拟合：-0.60*cos + 0.36*sin N·m），均设为 0 关闭补偿。
+inline constexpr float kAimPitchHorizontalTorqueNm  = -0.60F;
+inline constexpr float kAimPitchGravitySineTorqueNm = 0.36F;
 static_assert(kAimPitchHorizontalTorqueNm > -kGimbalTorqueLimitNm &&
-              kAimPitchHorizontalTorqueNm < kGimbalTorqueLimitNm);
+              kAimPitchHorizontalTorqueNm < kGimbalTorqueLimitNm &&
+              kAimPitchGravitySineTorqueNm > -kGimbalTorqueLimitNm &&
+              kAimPitchGravitySineTorqueNm < kGimbalTorqueLimitNm);
 
-/** @brief 小 Pitch LADRC 默认参数（经实机多正弦辨识与 +4° 阶跃对比验证）。 */
+/** @brief 小 Pitch LADRC 默认参数（经 ±8°/+4° 阶跃抑振整定验证：抑制 45 Hz 瞬态振铃且保持 <2% 超调）。 */
 inline constexpr bool  kAimPitchUseLadrcByDefault     = true;
 inline constexpr float kAimPitchLadrcOmegaCRadS       = 22.0F;
-inline constexpr float kAimPitchLadrcOmegaORadS       = 72.0F;
-inline constexpr float kAimPitchLadrcB0               = 1650.0F;
+inline constexpr float kAimPitchLadrcOmegaORadS       = 54.0F;
+inline constexpr float kAimPitchLadrcB0               = 2400.0F;
 inline constexpr float kAimPitchLadrcDisturbanceLimit = 3000.0F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&

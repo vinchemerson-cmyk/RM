@@ -53,6 +53,7 @@ gimbal::sysid::Config aimSysIdConfig{
     .disturbance_limit     = kAimPitchLadrcDisturbanceLimit,
     .gravity_horizontal_nm = kAimPitchHorizontalTorqueNm,
     .gravity_level_deg     = kAimPitchLevelImuDeg,
+    .gravity_sine_nm       = kAimPitchGravitySineTorqueNm,
 };
 gimbal::sysid::Status aimSysIdStatus{};
 __attribute__((section(".axi_bss"), aligned(32)))
@@ -164,6 +165,7 @@ namespace
         dst.disturbance_limit    = src.disturbance_limit;
         dst.gravity_horizontal_nm = src.gravity_horizontal_nm;
         dst.gravity_level_deg    = src.gravity_level_deg;
+        dst.gravity_sine_nm      = src.gravity_sine_nm;
         dst.max_travel_deg       = src.max_travel_deg;
         dst.max_speed_dps        = src.max_speed_dps;
         dst.exc_amplitude_nm     = src.exc_amplitude_nm;
@@ -739,13 +741,17 @@ namespace
         aimSysIdUseLadrc = sysIdCfg.use_ladrc != 0U;
         const float horizGravityNm = aimSysIdUseLadrc ? sysIdCfg.gravity_horizontal_nm : kAimPitchHorizontalTorqueNm;
         const float levelGravityDeg = aimSysIdUseLadrc ? sysIdCfg.gravity_level_deg : kAimPitchLevelImuDeg;
+        const float sineGravityNm = aimSysIdUseLadrc ? sysIdCfg.gravity_sine_nm : kAimPitchGravitySineTorqueNm;
 
         // 编码器手动模式也可读取姿态做负载补偿与展开态 ±30° 俯仰限位，不改变位置反馈源。
-        const bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU && horizGravityNm != 0.0F;
-        const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled || unfoldedImuLimitActive) &&
+        const bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU &&
+                                    (horizGravityNm != 0.0F || sineGravityNm != 0.0F);
+        const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled ||
+                                      unfoldedImuLimitActive || sysIdCfg.mode != 0U) &&
                                      imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
         const float gravityNm = gimbal::PitchGravityNm(horizGravityNm, levelGravityDeg,
-                                                       gravityEnabled && havePitchSample, sample.pitch_deg);
+                                                       gravityEnabled && havePitchSample, sample.pitch_deg,
+                                                       sineGravityNm);
         const bool pitchOuterValid = kGimbalUseExamenFeedback && havePitchSample;
         const bool sysIdAllowed = outputAllowed && aim_pitchLqi.IsConfigured() && feedbackFresh && motorHealthy &&
                                   OutputRequested(motor) && !motor.enable_pending && feedback.state == DM_STATE_ENABLE &&
