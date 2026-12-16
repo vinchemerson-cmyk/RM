@@ -45,7 +45,15 @@
 #include "motor/dm/dmmotor.h"
 #include "shoot/shoot.h"
 
-gimbal::sysid::Config aimSysIdConfig{};
+gimbal::sysid::Config aimSysIdConfig{
+    .use_ladrc             = kAimPitchUseLadrcByDefault ? 1U : 0U,
+    .omega_c_rad_s         = kAimPitchLadrcOmegaCRadS,
+    .omega_o_rad_s         = kAimPitchLadrcOmegaORadS,
+    .b0                    = kAimPitchLadrcB0,
+    .disturbance_limit     = kAimPitchLadrcDisturbanceLimit,
+    .gravity_horizontal_nm = kAimPitchHorizontalTorqueNm,
+    .gravity_level_deg     = kAimPitchLevelImuDeg,
+};
 gimbal::sysid::Status aimSysIdStatus{};
 __attribute__((section(".axi_bss"), aligned(32)))
 gimbal::sysid::Sample aimSysIdTrace[gimbal::sysid::kTraceCapacity]{};
