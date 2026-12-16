@@ -50,12 +50,114 @@ namespace gimbal
         }
 
         [[nodiscard]] bool LevelAtEndpoint() const { return phase_ == Phase::Leveling || phase_ == Phase::Ready; }
+        [[nodiscard]] bool Ready() const { return phase_ == Phase::Ready; }
         [[nodiscard]] bool ManualAim() const { return phase_ == Phase::Manual; }
 
     private:
         enum class Phase { Moving, Leveling, Ready, Manual };
         FoldCommand command_{FoldCommand::Disabled};
         Phase phase_{Phase::Moving};
+    };
+
+    struct UnfoldedAngleLimitConfig
+    {
+        bool  enabled{};
+        float min_deg{-30.0F};
+        float max_deg{30.0F};
+        float hard_margin_deg{5.0F};
+    };
+
+    /**
+     * @brief 展开态到位后锁存 0° 基准，并在展开手控期间提供 ±30° 软限位与保护区限位。
+     * @note 预设折叠/展开需跨越约 320° 单圈行程，因此仅在 Unfold 到位后启用展开限位。
+     */
+    class UnfoldedPitchReference
+    {
+    public:
+        void Reset()
+        {
+            active_         = false;
+            frozen_         = false;
+            zero_raw_       = 0U;
+            zero_epoch_     = 0U;
+            zero_total_deg_ = 0.0F;
+        }
+
+        void Update(bool unfoldedCommand, bool endpointReady, bool manualAim,
+                    bool feedbackValid, uint16_t raw, uint32_t epoch, float totalDeg)
+        {
+            if (!unfoldedCommand)
+            {
+                Reset();
+                return;
+            }
+            if (!feedbackValid || !std::isfinite(totalDeg))
+                return;
+            if (active_ && epoch != zero_epoch_)
+            {
+                Reset();
+                return;
+            }
+            if (manualAim)
+            {
+                if (!active_)
+                {
+                    zero_raw_       = raw;
+                    zero_epoch_     = epoch;
+                    zero_total_deg_ = totalDeg;
+                    active_         = true;
+                }
+                frozen_ = true;
+                return;
+            }
+            if (endpointReady && !frozen_)
+            {
+                zero_raw_       = raw;
+                zero_epoch_     = epoch;
+                zero_total_deg_ = totalDeg;
+                active_         = true;
+            }
+        }
+
+        [[nodiscard]] bool     Active() const { return active_; }
+        [[nodiscard]] uint16_t ZeroRaw() const { return zero_raw_; }
+        [[nodiscard]] float    ZeroTotalDeg() const { return zero_total_deg_; }
+
+        [[nodiscard]] MotorAngleLimits TargetLimits(const MotorAngleLimits& fallback,
+                                                      const UnfoldedAngleLimitConfig& cfg) const
+        {
+            if (!active_ || !cfg.enabled)
+                return fallback;
+            return MotorAngleLimits{
+                .calibrated = true,
+                .continuous = false,
+                .zero_raw   = zero_raw_,
+                .min_deg    = cfg.min_deg,
+                .max_deg    = cfg.max_deg,
+            };
+        }
+
+        [[nodiscard]] MotorAngleLimits GuardLimits(const MotorAngleLimits& fallback,
+                                                     const UnfoldedAngleLimitConfig& cfg) const
+        {
+            if (!active_ || !cfg.enabled)
+                return fallback;
+            const float margin = std::max(0.0F, cfg.hard_margin_deg);
+            return MotorAngleLimits{
+                .calibrated = true,
+                .continuous = false,
+                .zero_raw   = zero_raw_,
+                .min_deg    = cfg.min_deg - margin,
+                .max_deg    = cfg.max_deg + margin,
+            };
+        }
+
+    private:
+        bool     active_{};
+        bool     frozen_{};
+        uint16_t zero_raw_{};
+        uint32_t zero_epoch_{};
+        float    zero_total_deg_{};
     };
 
     inline constexpr float kPitchCountToDeg = 360.0F / 8192.0F;

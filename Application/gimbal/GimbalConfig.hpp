@@ -137,6 +137,16 @@ inline constexpr uint16_t kAimPitchUnfoldedRaw = 3083U;
 static_assert(kAimPitchFoldedRaw < 8192U && kAimPitchUnfoldedRaw < 8192U &&
               kAimPitchFoldedRaw != kAimPitchUnfoldedRaw);
 
+/** @brief 展开态下以展开到位角为 0° 基准，手控俯仰目标限位在 ±30°（外留 5° 过冲停机保护余量）。 */
+inline constexpr bool  kAimPitchUnfoldedLimitsEnabled = true;
+inline constexpr float kAimPitchUnfoldedMinDeg        = -30.0F;
+inline constexpr float kAimPitchUnfoldedMaxDeg        = 30.0F;
+inline constexpr float kAimPitchUnfoldedHardMarginDeg = 5.0F;
+static_assert(kAimPitchUnfoldedMinDeg < 0.0F && kAimPitchUnfoldedMaxDeg > 0.0F &&
+              kAimPitchUnfoldedHardMarginDeg >= 0.0F &&
+              kAimPitchUnfoldedMinDeg - kAimPitchUnfoldedHardMarginDeg > -180.0F &&
+              kAimPitchUnfoldedMaxDeg + kAimPitchUnfoldedHardMarginDeg < 180.0F);
+
 // 折叠轴的两个目标使用遥测的单圈编码器值（0..8191）。
 inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
 inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 5757U;
