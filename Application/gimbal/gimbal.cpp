@@ -1316,7 +1316,7 @@ namespace
 
         bool Poll(uint32_t retryTicks)
         {
-            if (motor == nullptr || ready)
+            if (motor == nullptr)
                 return true;
 
             bool enqueueFailed = false;
@@ -1324,14 +1324,27 @@ namespace
             const bool isYaw = motor == yawMotor;
             auto& lastTx = isYaw ? lastYawEnableAttempt : lastAttempt;
             const uint32_t now = osKernelGetTickCount();
+            const bool fresh = motor->rx_init_flag != 0 &&
+                               now - motor->measure.last_update_tick <= motor->feedback_timeout_ms;
+            if (ready && !fresh)
+            {
+                ready = false;
+                enableQueued = false;
+                DMMotorStop(motor);
+            }
+            if (ready)
+            {
+                taskEXIT_CRITICAL();
+                return true;
+            }
             const bool retryDue = !lastTx || now - *lastTx >= retryTicks;
             const uint32_t sequence = motor->feedback_sequence;
-            if (enableQueued && sequence != feedbackBeforeEnable)
+            if (enableQueued && fresh && sequence != feedbackBeforeEnable)
                 ready = true;
             else if (retryDue)
             {
                 lastTx = now;
-                // 只接受首次使能帧成功入队后解码的反馈。
+                // 只接受使能帧成功入队后解码的新鲜反馈。
                 if (!enableQueued)
                     feedbackBeforeEnable = sequence;
                 if (isYaw)
@@ -1409,17 +1422,22 @@ namespace
                 if constexpr (kYawPositionMode)
                     UpdateYawPosition(yawOutputAllowed, chassisMode, yawStick, dt_s);
             }
-            else if (yawMotor != nullptr)
+            else
             {
-                yawControlFeedback = FeedbackSnapshot(*yawMotor);
+                yawStabilizing = false;
+                yawControlRequested = false;
+                yawControlTargetSpeedDps = 0.0F;
+                if (yawMotor != nullptr)
+                    yawControlFeedback = FeedbackSnapshot(*yawMotor);
             }
 
-            const bool aimReady = aimStartup.Poll(frequency);
-            const bool foldingReady = aimReady && foldingStartup.Poll(frequency);
-            if (aimReady && foldingReady)
+            const bool aimReady = aimStartup.Poll(yawStartupRetryTicks);
+            const bool foldingReady = foldingStartup.Poll(yawStartupRetryTicks);
+            if (aimReady || foldingReady)
                 UpdatePitchAxes(remote, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
             else
             {
+                aimSysIdActive = false;
                 if (aimpitchMotor != nullptr)
                     aimControlFeedback = FeedbackSnapshot(*aimpitchMotor);
                 if (foldingpitchMotor != nullptr)
@@ -1584,14 +1602,16 @@ void gimbal::Init()
         kYawMotorReverse);
     yawConfig.control_period_ticks = kYawCanPeriodTicks;
     yawConfig.wait_for_initial_feedback = true;
-    const MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
+    MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
         kPitchCanHandle, dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
         kAimPitchMotorReverse);
-    const MIT_Init_Config_s foldingpitchConfig = MakeMotorConfig(
+    aimpitchConfig.wait_for_initial_feedback = true;
+    MIT_Init_Config_s foldingpitchConfig = MakeMotorConfig(
         kPitchCanHandle, dm4340, kFoldingPitchMotorMasterId,
         kFoldingPitchMotorFeedbackId,
         kFoldingPitchMotorReverse
         );
+    foldingpitchConfig.wait_for_initial_feedback = true;
 
     if constexpr (kEnableYaw || kReadYawEncoder)
         yawMotor = MITMotorInit(&yawConfig);

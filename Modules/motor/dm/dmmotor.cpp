@@ -50,6 +50,12 @@ namespace
 		return Send(motor, input); // 只填报文，不memset CAN实例。
 	}
 
+	bool FeedbackFreshLocked(const DMMotorInstance& motor, uint32_t now)
+	{
+		return motor.rx_init_flag != 0 &&
+			   now - motor.measure.last_update_tick <= motor.feedback_timeout_ms;
+	}
+
 	/**
 	 * @brief 发送控制帧
 	 * @param motor 控制对象
@@ -61,9 +67,10 @@ namespace
 		if (motor.wait_for_initial_feedback)
 		{
 			taskENTER_CRITICAL();
-			const bool feedbackReceived = motor.rx_init_flag != 0;
+			const uint32_t now           = osKernelGetTickCount();
+			const bool     feedbackFresh = FeedbackFreshLocked(motor, now);
 			taskEXIT_CRITICAL();
-			if (!feedbackReceived)
+			if (!feedbackFresh)
 				return true;
 		}
 		if (motor.control_period_ticks != 0U)
@@ -325,13 +332,13 @@ void DMMotorTask()
 	{
 		return;
 	}
-	const uint32_t now = osKernelGetTickCount();
 	for (uint8_t i = 0U; i < motorcount; ++i)
 	{
 		auto& motor = motors[i];
 		if (motor.feedback_only)
 			continue;
 		taskENTER_CRITICAL();
+		const uint32_t now               = osKernelGetTickCount();
 		const auto     feedback          = motor.measure;
 		const bool     seen              = motor.rx_init_flag != 0;
 		const uint32_t feedback_sequence = motor.feedback_sequence;
