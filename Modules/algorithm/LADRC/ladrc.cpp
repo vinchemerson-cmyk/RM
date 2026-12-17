@@ -23,12 +23,37 @@ namespace
 		return Finite(config.omega_o_rad_s) && Finite(config.omega_c_rad_s) &&
 			   Finite(config.b0) && Finite(config.sample_period_s) &&
 			   Finite(config.output_min) && Finite(config.output_max) &&
-			   Finite(config.disturbance_limit);
+			   Finite(config.disturbance_limit) &&
+			   Finite(config.td_max_speed) && Finite(config.td_max_accel);
 	}
 
 	float Clamp(float value, float min, float max)
 	{
 		return std::fmax(min, std::fmin(max, value));
+	}
+
+	/**
+	 * @brief 离散二阶最速跟踪微分器一步推进：输出受最大速度与最大加速度约束的无超调平滑轨线。
+	 */
+	float StepTrackingDifferentiator(float target, float maxSpeed, float maxAccel, float dt,
+									 float& r1, float& r2)
+	{
+		const float h0     = std::fmax(4.0F * dt, 0.012F);
+		const float d      = maxAccel * h0 * h0;
+		const float x1     = r1 - target;
+		const float a0     = h0 * r2;
+		const float y      = x1 + a0;
+		const float a1     = std::sqrt(d * (d + 8.0F * std::fabs(y)));
+		const float signY  = (y > 0.0F) ? 1.0F : ((y < 0.0F) ? -1.0F : 0.0F);
+		const float a2     = a0 + signY * 0.5F * (a1 - d);
+		const float a      = (std::fabs(y) <= d) ? (a0 + y) : a2;
+		const float signA  = (a > 0.0F) ? 1.0F : ((a < 0.0F) ? -1.0F : 0.0F);
+		const float fh     = (std::fabs(a) <= d) ? (-maxAccel * (a / d)) : (-maxAccel * signA);
+		const float nextR2 = Clamp(r2 + dt * fh, -maxSpeed, maxSpeed);
+		const float effAcc = (nextR2 - r2) / dt;
+		r1 += 0.5F * (r2 + nextR2) * dt;
+		r2 = nextR2;
+		return effAcc;
 	}
 }
 
@@ -40,6 +65,7 @@ bool LADRCInstance::Configure(const LADRC_Init_Config_s& config)
 	if (!AllFinite(config) || config.omega_o_rad_s <= 0.0F ||
 		config.omega_c_rad_s <= 0.0F || config.b0 == 0.0F ||
 		config.sample_period_s <= 0.0F || config.disturbance_limit < 0.0F ||
+		config.td_max_speed < 0.0F || config.td_max_accel < 0.0F ||
 		config.output_min >= config.output_max ||
 		config.output_min > 0.0F || config.output_max < 0.0F)
 		return false;
@@ -60,6 +86,7 @@ bool LADRCInstance::Configure(const LADRC_Init_Config_s& config)
 void LADRCInstance::Reset()
 {
 	z1_ = z2_ = z3_ = 0.0F;
+	td_r1_ = td_r2_ = 0.0F;
 	u_previous_ = output_ = observer_error_ = 0.0F;
 	position_output_ = speed_output_ = 0.0F;
 	initialized_ = false;
@@ -85,11 +112,26 @@ float LADRCInstance::Update(float target, float measurement, float dt_s, float f
 	}
 
 	// 首帧把观测器锚定在实测位置，避免 z1 从 0 起步产生虚假的大误差与扰动估计。
+	const bool useTd = config_.td_max_speed > 0.0F && config_.td_max_accel > 0.0F;
 	if (!initialized_)
 	{
 		z1_ = measurement;
+		td_r1_ = useTd ? measurement : target;
+		td_r2_ = 0.0F;
 		z2_ = z3_ = u_previous_ = observer_error_ = 0.0F;
 		initialized_ = true;
+	}
+
+	float tdAccel = 0.0F;
+	if (useTd)
+	{
+		tdAccel = StepTrackingDifferentiator(
+			target, config_.td_max_speed, config_.td_max_accel, dt_s, td_r1_, td_r2_);
+	}
+	else
+	{
+		td_r1_ = target;
+		td_r2_ = 0.0F;
 	}
 
 	const float error = z1_ - measurement;
@@ -109,9 +151,9 @@ float LADRCInstance::Update(float target, float measurement, float dt_s, float f
 		return 0.0F;
 	}
 
-	const float u0 = kp_ * (target - z1_) - kd_ * z2_;
-	position_output_ = kp_ * (target - z1_) / config_.b0;
-	speed_output_    = -kd_ * z2_ / config_.b0;
+	const float u0 = kp_ * (td_r1_ - z1_) + kd_ * (td_r2_ - z2_) + tdAccel;
+	position_output_ = kp_ * (td_r1_ - z1_) / config_.b0;
+	speed_output_    = kd_ * (td_r2_ - z2_) / config_.b0;
 	float       u  = (u0 - z3_) / config_.b0 + feedforward + gravity;
 	if (!Finite(u) || !Finite(position_output_) || !Finite(speed_output_))
 	{

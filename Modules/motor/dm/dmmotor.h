@@ -153,5 +153,6 @@ void DMMotorCaliEncoder(DMMotorInstance* motor);
 void DMMotorSetMITAngle(DMMotorInstance* motor, float angle_rad);
 void DMMotorSetMITSpeed(DMMotorInstance* motor, float speed_rad_s);
 void DMMotorSetMITTorque(DMMotorInstance* motor, float torque_nm);
+void DMMotorSetMITDamping(DMMotorInstance* motor, float kd);
 /** 上层1ms周期调用；反馈超时/故障锁存停止，须显式Enable；不创建任务。 */
 void DMMotorTask();

@@ -909,6 +909,74 @@ namespace
         Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done) &&
               harness.CurrentStatus().sample_count == 2400U,
               "Full-range GravityHold completes 12 s IMU sweep at 200 Hz");
+
+        // Verify LADRC Tracking Differentiator (TD) bounds speed/accel and removes overshoot on 120 deg step.
+        LADRCInstance tdLadrc;
+        Check(tdLadrc.Configure(LADRC_Init_Config_s{
+                  .omega_o_rad_s     = 54.0F,
+                  .omega_c_rad_s     = 22.0F,
+                  .b0                = 2400.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -3.0F,
+                  .output_max        = 3.0F,
+                  .disturbance_limit = 3000.0F,
+                  .td_max_speed      = 280.0F,
+                  .td_max_accel      = 1600.0F,
+              }),
+              "TD LADRC configure succeeds");
+        float simAngle = 0.0F;
+        float simSpeed = 0.0F;
+        float peakTdVel = 0.0F;
+        float maxAngle = 0.0F;
+        for (int i = 0; i < 1200; ++i)
+        {
+            const float u = tdLadrc.Update(120.0F, simAngle, 0.001F);
+            peakTdVel = std::max(peakTdVel, std::fabs(tdLadrc.TrackingVelocity()));
+            const float accel = 2400.0F * u;
+            simSpeed += accel * 0.001F;
+            simAngle += simSpeed * 0.001F;
+            maxAngle = std::max(maxAngle, simAngle);
+        }
+        Check(peakTdVel <= 280.1F, "TD velocity respects configured td_max_speed");
+        Near(simAngle, 120.0F, 0.25F, "TD LADRC settles cleanly on 120 deg motor step");
+        Check(maxAngle <= 120.5F, "TD LADRC eliminates large-step overshoot");
+
+        // Verify Mode::MultiStep executes -28 -> 0 -> +28 -> +10 -> -10 -> 0 IMU sequence cleanly with TD.
+        cfg.request_seq        = 6U;
+        cfg.mode               = static_cast<std::uint32_t>(Mode::MultiStep);
+        cfg.use_ladrc          = 1U;
+        cfg.apply_ladrc_config = 3U;
+        cfg.omega_c_rad_s      = 22.0F;
+        cfg.omega_o_rad_s      = 54.0F;
+        cfg.b0                 = 2400.0F;
+        cfg.td_max_speed_dps   = 300.0F;
+        cfg.td_max_accel_dps2  = 1800.0F;
+        cfg.max_travel_deg     = 135.0F;
+        cfg.max_speed_dps      = 450.0F;
+        cfg.step_deg           = 28.0F;
+        cfg.step_hold_ms       = 1000U;
+        cfg.multi_step_imu     = 1U;
+
+        angle = 0.0F;
+        speed = 0.0F;
+        for (std::uint32_t t = 9000U; t <= 16000U; ++t)
+        {
+            const float imuDeg = angle / 3.974F;
+            const auto res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuDeg, t, 0.001F, 3.0F,
+                                          lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float grav = gimbal::PitchGravityNm(cfg.gravity_horizontal_nm, cfg.gravity_level_deg, true,
+                                                          imuDeg, cfg.gravity_sine_nm);
+                const float netAccel = 2400.0F * (res.torque_nm - grav) - 3.0F * speed;
+                speed += netAccel * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done) &&
+              harness.CurrentStatus().sample_count == 1500U,
+              "MultiStep executes 6-segment IMU step sequence with TD");
     }
 }
 

@@ -51,6 +51,8 @@ struct LADRC_Init_Config_s
 	float output_min{};      ///< 输出下限，单位由调用方约定 (如 N·m 或电流指令码)。
 	float output_max{};      ///< 输出上限；区间必须包含 0。
 	float disturbance_limit{}; ///< |z3| 限幅，单位与 f 相同；0 表示不限幅。
+	float td_max_speed{};      ///< 跟踪微分器最大速度 (unit/s，0 表示关闭 TD)。
+	float td_max_accel{};      ///< 跟踪微分器最大加速度 (unit/s²，0 表示关闭 TD)。
 };
 
 /**
@@ -110,11 +112,18 @@ class LADRCInstance
 		/** @brief 上一周期的观测误差 e = z1 - y。 */
 		[[nodiscard]] float ObserverError() const { return observer_error_; }
 
+		/** @brief 跟踪微分器当前的平滑参考位置 r1。 */
+		[[nodiscard]] float TrackingTarget() const { return td_r1_; }
+
+		/** @brief 跟踪微分器当前的参考速度 r2。 */
+		[[nodiscard]] float TrackingVelocity() const { return td_r2_; }
+
 	private:
 		LADRC_Init_Config_s config_{};
 		float               beta1_{}, beta2_{}, beta3_{}; ///< LESO 增益。
 		float               kp_{},    kd_{};              ///< 控制律增益。
 		float               z1_{},    z2_{}, z3_{};       ///< 位置 / 速度 / 总扰动估计。
+		float               td_r1_{}, td_r2_{};           ///< 跟踪微分器平滑位置与参考速度。
 		float               u_previous_{};                ///< 上一周期实际施加的 (已限幅) 输出。
 		float               output_{};                    ///< 本周期输出。
 		float               position_output_{}, speed_output_{};

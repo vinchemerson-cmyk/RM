@@ -24,6 +24,7 @@ namespace gimbal::sysid
         GravityHold = 1U,
         MultiSine   = 2U,
         StepTest    = 3U,
+        MultiStep   = 4U,
     };
 
     enum class Phase : std::uint32_t
@@ -74,6 +75,9 @@ namespace gimbal::sysid
         float omega_o_rad_s{54.0F};
         float b0{1600.0F};
         float disturbance_limit{3000.0F};
+        float td_max_speed_dps{0.0F};
+        float td_max_accel_dps2{0.0F};
+        float mit_kd{0.0F};
 
         float gravity_horizontal_nm{-0.33F};
         float gravity_level_deg{0.0F};
@@ -89,6 +93,7 @@ namespace gimbal::sysid
 
         float         step_deg{4.0F};
         std::uint32_t step_hold_ms{1000U};
+        std::uint32_t multi_step_imu{1U};
     };
 
     struct Status
@@ -158,6 +163,8 @@ namespace gimbal::sysid
                         .output_min        = -torque_limit_nm,
                         .output_max        = torque_limit_nm,
                         .disturbance_limit = cfg.disturbance_limit,
+                        .td_max_speed      = cfg.td_max_speed_dps,
+                        .td_max_accel      = cfg.td_max_accel_dps2,
                     };
                     (void)ladrc.Configure(init);
                     status_.ladrc_configured = ladrc.IsConfigured() ? 1U : 0U;
@@ -191,7 +198,8 @@ namespace gimbal::sysid
                     last_request_seq_ = cfg.request_seq;
                     if (cfg.mode == static_cast<std::uint32_t>(Mode::GravityHold) ||
                         cfg.mode == static_cast<std::uint32_t>(Mode::MultiSine) ||
-                        cfg.mode == static_cast<std::uint32_t>(Mode::StepTest))
+                        cfg.mode == static_cast<std::uint32_t>(Mode::StepTest) ||
+                        cfg.mode == static_cast<std::uint32_t>(Mode::MultiStep))
                     {
                         BeginRun(cfg, allowed, feedback_valid, stick, angle_deg, speed_dps,
                                  imu_fresh, imu_pitch_deg, now_ms, torque_limit_nm, lqi, ladrc);
@@ -218,13 +226,18 @@ namespace gimbal::sysid
                 status_.max_abs_travel_deg = std::max(status_.max_abs_travel_deg, travel);
                 status_.max_abs_speed_dps  = std::max(status_.max_abs_speed_dps, absSpd);
 
-                const float maxTravel = std::clamp(
-                    cfg.max_travel_deg, 1.0F, active_mode_ == Mode::GravityHold ? 150.0F : 18.0F);
-                const float maxSpeed  = std::clamp(cfg.max_speed_dps, 20.0F, 400.0F);
+                const float maxTravelLimit =
+                    (active_mode_ == Mode::GravityHold || active_mode_ == Mode::MultiStep) ? 150.0F : 18.0F;
+                const float maxSpeedLimit = (active_mode_ == Mode::MultiStep) ? 650.0F : 400.0F;
+                const float maxTravel = std::clamp(cfg.max_travel_deg, 1.0F, maxTravelLimit);
+                const float maxSpeed  = std::clamp(cfg.max_speed_dps, 20.0F, maxSpeedLimit);
                 if (travel > maxTravel)
                     return Abort(AbortReason::Travel, lqi, ladrc);
                 if (absSpd > maxSpeed)
                     return Abort(AbortReason::Overspeed, lqi, ladrc);
+                if (active_mode_ == Mode::MultiStep && cfg.multi_step_imu != 0U && imu_fresh &&
+                    std::fabs(imu_pitch_deg) > 32.5F)
+                    return Abort(AbortReason::Attitude, lqi, ladrc);
 
                 const std::uint32_t elapsed_ms = now_ms - start_ms_;
                 const float         gravityNm  = gimbal::PitchGravityNm(
@@ -277,6 +290,56 @@ namespace gimbal::sysid
                             ramp_target_deg_ += std::clamp(desired - ramp_target_deg_, -maxStep, maxStep);
                         }
                         targetDeg = ramp_target_deg_;
+                        if (cfg.use_ladrc != 0U)
+                        {
+                            if (!ladrc.IsConfigured())
+                                return Abort(AbortReason::Config, lqi, ladrc);
+                            torqueNm = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm);
+                        }
+                        else
+                        {
+                            if (!lqi.IsConfigured())
+                                return Abort(AbortReason::Config, lqi, ladrc);
+                            torqueNm = lqi.Update(targetDeg, angle_deg, speed_dps, dt_s, gravityNm);
+                        }
+                    }
+                }
+                else if (active_mode_ == Mode::MultiStep)
+                {
+                    constexpr std::uint32_t kNumSegments = 6U;
+                    const std::uint32_t     holdMs       = std::clamp<std::uint32_t>(cfg.step_hold_ms, 400U, 2000U);
+                    const std::uint32_t     totalMs      = kNumSegments * holdMs;
+                    const float             peakDeg      = std::clamp(std::fabs(cfg.step_deg), 5.0F, 30.0F);
+                    const float             midDeg       = (peakDeg >= 15.0F) ? 10.0F : (peakDeg / 3.0F);
+                    const float             seq[kNumSegments] = {-peakDeg, 0.0F, peakDeg, midDeg, -midDeg, 0.0F};
+
+                    if (elapsed_ms >= totalMs)
+                    {
+                        finished = true;
+                    }
+                    else
+                    {
+                        const std::uint32_t segIdx = std::min(elapsed_ms / holdMs, kNumSegments - 1U);
+                        if (segIdx != active_segment_)
+                        {
+                            active_segment_ = segIdx;
+                            const float desiredSegDeg = seq[segIdx];
+                            if (cfg.multi_step_imu != 0U)
+                            {
+                                if (!imu_fresh)
+                                    return Abort(AbortReason::Feedback, lqi, ladrc);
+                                // 按展开态标定连杆比 (3.974:1) 在分段切换沿一次性映射到电机目标。
+                                constexpr float kMotorPerImuDeg = 3.974F;
+                                step_target_deg_ = angle_deg + (desiredSegDeg - imu_pitch_deg) * kMotorPerImuDeg;
+                            }
+                            else
+                            {
+                                step_target_deg_ = status_.origin_deg + desiredSegDeg;
+                            }
+                            step_target_deg_ = std::clamp(
+                                step_target_deg_, status_.origin_deg - maxTravel, status_.origin_deg + maxTravel);
+                        }
+                        targetDeg = step_target_deg_;
                         if (cfg.use_ladrc != 0U)
                         {
                             if (!ladrc.IsConfigured())
@@ -345,6 +408,56 @@ namespace gimbal::sysid
                         }
                     }
                 }
+                else if (active_mode_ == Mode::MultiStep)
+                {
+                    constexpr std::uint32_t kNumSegments = 6U;
+                    const std::uint32_t     holdMs       = std::clamp<std::uint32_t>(cfg.step_hold_ms, 400U, 2000U);
+                    const std::uint32_t     totalMs      = kNumSegments * holdMs;
+                    const float             peakDeg      = std::clamp(std::fabs(cfg.step_deg), 5.0F, 30.0F);
+                    const float             midDeg       = (peakDeg >= 15.0F) ? 10.0F : (peakDeg / 3.0F);
+                    const float             seq[kNumSegments] = {-peakDeg, 0.0F, peakDeg, midDeg, -midDeg, 0.0F};
+
+                    if (elapsed_ms >= totalMs)
+                    {
+                        finished = true;
+                    }
+                    else
+                    {
+                        const std::uint32_t segIdx = std::min(elapsed_ms / holdMs, kNumSegments - 1U);
+                        if (segIdx != active_segment_)
+                        {
+                            active_segment_ = segIdx;
+                            const float desiredSegDeg = seq[segIdx];
+                            if (cfg.multi_step_imu != 0U)
+                            {
+                                if (!imu_fresh)
+                                    return Abort(AbortReason::Feedback, lqi, ladrc);
+                                // 按展开态标定连杆比 (3.974:1) 在分段切换沿一次性映射到电机目标。
+                                constexpr float kMotorPerImuDeg = 3.974F;
+                                step_target_deg_ = angle_deg + (desiredSegDeg - imu_pitch_deg) * kMotorPerImuDeg;
+                            }
+                            else
+                            {
+                                step_target_deg_ = status_.origin_deg + desiredSegDeg;
+                            }
+                            step_target_deg_ = std::clamp(
+                                step_target_deg_, status_.origin_deg - maxTravel, status_.origin_deg + maxTravel);
+                        }
+                        targetDeg = step_target_deg_;
+                        if (cfg.use_ladrc != 0U)
+                        {
+                            if (!ladrc.IsConfigured())
+                                return Abort(AbortReason::Config, lqi, ladrc);
+                            torqueNm = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm);
+                        }
+                        else
+                        {
+                            if (!lqi.IsConfigured())
+                                return Abort(AbortReason::Config, lqi, ladrc);
+                            torqueNm = lqi.Update(targetDeg, angle_deg, speed_dps, dt_s, gravityNm);
+                        }
+                    }
+                }
 
                 if (finished)
                 {
@@ -360,13 +473,16 @@ namespace gimbal::sysid
                 if (!std::isfinite(torqueNm))
                     return Abort(AbortReason::Config, lqi, ladrc);
 
-                const bool logDue = active_mode_ != Mode::GravityHold || elapsed_ms >= next_log_ms_;
+                const std::uint32_t logStepMs =
+                    (active_mode_ == Mode::GravityHold) ? 5U : (active_mode_ == Mode::MultiStep ? 4U : 1U);
+                const bool logDue = logStepMs <= 1U || elapsed_ms >= next_log_ms_;
                 if (trace_buf != nullptr && status_.sample_count < trace_capacity && logDue)
                 {
-                    if (active_mode_ == Mode::GravityHold)
-                        next_log_ms_ = ((elapsed_ms / 5U) + 1U) * 5U;
+                    if (logStepMs > 1U)
+                        next_log_ms_ = ((elapsed_ms / logStepMs) + 1U) * logStepMs;
                     const bool hasLadrcState =
-                        (active_mode_ == Mode::StepTest || active_mode_ == Mode::GravityHold) &&
+                        (active_mode_ == Mode::StepTest || active_mode_ == Mode::GravityHold ||
+                         active_mode_ == Mode::MultiStep) &&
                         cfg.use_ladrc != 0U && ladrc.HasEstimate();
                     trace_buf[status_.sample_count] = Sample{
                         .time_ms       = elapsed_ms,
@@ -413,6 +529,8 @@ namespace gimbal::sysid
                 status_.origin_imu_pitch_deg = imu_fresh ? imu_pitch_deg : 0.0F;
                 status_.ladrc_configured   = ladrc.IsConfigured() ? 1U : 0U;
                 ramp_target_deg_           = angle_deg;
+                step_target_deg_           = angle_deg;
+                active_segment_            = 0xFFFFFFFFU;
                 start_ms_                  = now_ms;
                 next_log_ms_               = 0U;
 
@@ -436,9 +554,11 @@ namespace gimbal::sysid
                     (void)Abort(AbortReason::Config, lqi, ladrc);
                     return;
                 }
-                const bool needsLadrc = (active_mode_ == Mode::StepTest || active_mode_ == Mode::GravityHold) &&
+                const bool needsLadrc = (active_mode_ == Mode::StepTest || active_mode_ == Mode::GravityHold ||
+                                         active_mode_ == Mode::MultiStep) &&
                                         cfg.use_ladrc != 0U;
-                const bool needsLqi   = (active_mode_ == Mode::StepTest || active_mode_ == Mode::GravityHold) &&
+                const bool needsLqi   = (active_mode_ == Mode::StepTest || active_mode_ == Mode::GravityHold ||
+                                         active_mode_ == Mode::MultiStep) &&
                                         cfg.use_ladrc == 0U;
                 if ((needsLadrc && !ladrc.IsConfigured()) || (needsLqi && !lqi.IsConfigured()))
                 {
@@ -467,6 +587,8 @@ namespace gimbal::sysid
             bool          ladrc_initialized_{false};
             std::uint32_t start_ms_{0U};
             std::uint32_t next_log_ms_{0U};
+            std::uint32_t active_segment_{0xFFFFFFFFU};
             float         ramp_target_deg_{0.0F};
+            float         step_target_deg_{0.0F};
     };
 } // namespace gimbal::sysid

@@ -182,7 +182,7 @@ static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.continuous ||
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
 inline constexpr float kYawTargetRateDps      = 360.0F; // 与 pitch 一致。
-inline constexpr float kAimPitchTargetRateDps = 540.0F;
+inline constexpr float kAimPitchTargetRateDps = 800.0F; // 约 201°/s IMU 跟随速度。
 
 // 自动折叠/展开的目标推进限速。全行程的指令用时约 0.72 s，余量留给电机跟踪。
 inline constexpr float kAimPitchPresetRateDps     = 780.0F;
@@ -234,15 +234,20 @@ static_assert(kAimPitchHorizontalTorqueNm > -kGimbalTorqueLimitNm &&
               kAimPitchGravitySineTorqueNm > -kGimbalTorqueLimitNm &&
               kAimPitchGravitySineTorqueNm < kGimbalTorqueLimitNm);
 
-/** @brief 小 Pitch LADRC 默认参数（经 ±8°/+4° 阶跃抑振整定验证：抑制 45 Hz 瞬态振铃且保持 <2% 超调）。 */
+/** @brief 小 Pitch LADRC 默认参数（高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼：等效刚度 0.540 N·m/deg，全 3.0 N·m 抗扰）。 */
 inline constexpr bool  kAimPitchUseLadrcByDefault     = true;
-inline constexpr float kAimPitchLadrcOmegaCRadS       = 22.0F;
-inline constexpr float kAimPitchLadrcOmegaORadS       = 54.0F;
+inline constexpr float kAimPitchLadrcOmegaCRadS       = 36.0F;
+inline constexpr float kAimPitchLadrcOmegaORadS       = 78.0F;
 inline constexpr float kAimPitchLadrcB0               = 2400.0F;
-inline constexpr float kAimPitchLadrcDisturbanceLimit = 3000.0F;
+inline constexpr float kAimPitchLadrcDisturbanceLimit = 7200.0F;
+inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 850.0F;
+inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4300.0F;
+inline constexpr float kAimPitchLadrcMitKd             = 0.25F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&
-              kAimPitchLadrcB0 > 0.0F && kAimPitchLadrcDisturbanceLimit > 0.0F);
+              kAimPitchLadrcB0 > 0.0F && kAimPitchLadrcDisturbanceLimit > 0.0F &&
+              kAimPitchLadrcTdMaxSpeedDps >= 0.0F && kAimPitchLadrcTdMaxAccelDps2 >= 0.0F &&
+              kAimPitchLadrcMitKd >= 0.0F);
 
 /** @brief 单次控制周期允许的最大 dt, 超过则认为调度异常并跳过本次输出。 */
 inline constexpr float kGimbalMaxDtS = 0.05F;

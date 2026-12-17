@@ -274,6 +274,7 @@ void DMMotorStop(DMMotorInstance* motor)
 	motor->stop_flag                = MOTOR_STOP;
 	motor->enable_pending           = false;
 	motor->MIT_controller.ref_angle = motor->MIT_controller.ref_speed = motor->MIT_controller.ref_torque = 0.0F;
+	motor->MIT_controller.Kd        = 0.0F;
 	(void)SendControl(*motor, false);
 }
 
@@ -310,6 +311,12 @@ void DMMotorSetMITSpeed(DMMotorInstance* motor, float speed_rad_s)
 void DMMotorSetMITTorque(DMMotorInstance* motor, float torque_nm)
 {
 	if (motor != nullptr) motor->MIT_controller.ref_torque = torque_nm;
+}
+
+void DMMotorSetMITDamping(DMMotorInstance* motor, float kd)
+{
+	if (motor != nullptr && std::isfinite(kd))
+		motor->MIT_controller.Kd = std::fmax(0.0F, std::fmin(motor->protocol_limits.kd_max, kd));
 }
 
 void DMMotorTask()
