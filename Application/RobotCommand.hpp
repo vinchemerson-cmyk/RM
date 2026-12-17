@@ -94,8 +94,8 @@ namespace chassis
     inline char                    kYawFollowTopicName[]       = "gimbal/yaw_follow";
     inline constexpr std::uint32_t kYawFollowTimeoutMs         = 30U;
     inline constexpr std::uint32_t kYawFollowEncoderTimeoutMs  = 40U;
-    inline constexpr std::uint32_t kYawFollowTxMaxAgeMs        = 5U;
-    inline constexpr std::uint32_t kYawFollowRxMaxAgeMs        = 10U;
+    inline constexpr std::uint32_t kYawFollowTxMaxAgeMs        = 10U;
+    inline constexpr std::uint32_t kYawFollowRxMaxAgeMs        = 15U;
     // 给发送排队和总线传输预留年龄余量；接收后再按本板 ISR 到达时间累计年龄。
     inline constexpr std::uint32_t kYawFollowTransportMarginMs = 10U;
 

@@ -16,7 +16,7 @@ namespace interboard
 namespace
 {
     constexpr uint32_t kHeartbeatMs = 100U, kOfflineMs = 300U, kAssemblyTimeoutMs = 50U;
-    constexpr uint32_t kPollMs = 2U;
+    constexpr uint32_t kPollMs = 1U;
     constexpr size_t kTopicCapacity = 8U;
     constexpr unsigned kFdTxBudget = 2U;
     // Yaw 状态在经典 CAN 下需要三片，给它和同周期的短话题留出发送预算。
@@ -189,8 +189,10 @@ namespace
                 if (topic.id != frame.data[0]) continue;
                 if (topic.max_age_ms != 0U && Expired(now, frame.received_tick, topic.max_age_ms))
                 { topic.assembly.assembling = false; ++staleDrops; return; }
-                if ((frame.data[1] & 0x0FU) == 0U) topic.assembly_start_tick = frame.received_tick;
-                if (topic.max_age_ms != 0U && Expired(now, topic.assembly_start_tick, topic.max_age_ms))
+                const bool isFirstFragment = (frame.data[1] & 0x0FU) == 0U;
+                if (isFirstFragment) topic.assembly_start_tick = frame.received_tick;
+                if (topic.max_age_ms != 0U && (isFirstFragment || topic.assembly.assembling) &&
+                    Expired(now, topic.assembly_start_tick, topic.max_age_ms))
                 { topic.assembly.assembling = false; ++staleDrops; return; }
                 bool complete = false;
                 if (!topic.assembly.Accept(frame, topic.length, Ticks(kAssemblyTimeoutMs), complete)) return;
@@ -203,16 +205,24 @@ namespace
 
     void TransmitTopics(uint32_t now, unsigned& budget)
     {
-        // 轮转访问，防止高频主题独占；经典长消息分多轮发送，不要求FIFO一次装下所有分片。
+        // 轮转访问，防止高频主题独占；同一消息已经开始分片时优先发完剩余分片，避免跨轮拆散触发过期。
         for (size_t visit = 0; visit < txCount && budget != 0U; ++visit)
         {
-            auto& topic = txTopics[nextTxTopic++ % txCount];
+            auto& topic = txTopics[nextTxTopic % txCount];
             const uint32_t maxAge = topic.max_age_ms != 0U ? topic.max_age_ms : kAssemblyTimeoutMs;
             if (topic.pending && Expired(now, topic.pending_tick, maxAge)) topic.pending = false;
             if (!topic.pending)
             {
-                if (!SubGetMessageWithTick(topic.subscriber, topic.pending_value.data(), &topic.pending_tick)) continue;
-                if (Expired(osKernelGetTickCount(), topic.pending_tick, maxAge)) continue;
+                if (!SubGetMessageWithTick(topic.subscriber, topic.pending_value.data(), &topic.pending_tick))
+                {
+                    ++nextTxTopic;
+                    continue;
+                }
+                if (Expired(osKernelGetTickCount(), topic.pending_tick, maxAge))
+                {
+                    ++nextTxTopic;
+                    continue;
+                }
                 topic.pending = true;
                 topic.pending_offset = 0U;
                 topic.pending_sequence = topic.tx_sequence++;
@@ -240,6 +250,9 @@ namespace
                 if (topic.pending_offset == topic.length)
                 	topic.pending = false;
             }
+            if (topic.pending)
+                break; // 剩余分片留在队首，下一轮优先发完。
+            ++nextTxTopic;
         }
     }
 
