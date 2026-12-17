@@ -253,8 +253,11 @@ void DMMotorClearError(DMMotorInstance* motor)
 
 bool DMMotorEnableForFeedback(DMMotorInstance* motor)
 {
-	return motor != nullptr && motor->stop_flag == MOTOR_STOP &&
-		   SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
+	if (motor == nullptr || motor->stop_flag != MOTOR_STOP)
+		return false;
+	// 每次使能帧前先发清错帧；清错帧入队失败不阻止使能帧。
+	(void)SendMode(*motor, DM_CMD_CLEAR_ERROR);
+	return SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
 }
 
 void DMMotorEnable(DMMotorInstance* motor)
@@ -265,6 +268,8 @@ void DMMotorEnable(DMMotorInstance* motor)
 	motor->enable_sequence = motor->feedback_sequence;
 	taskEXIT_CRITICAL();
 	motor->enable_tick    = osKernelGetTickCount();
+	// 每次使能帧前先发清错帧；清错帧入队失败不阻止使能帧。
+	(void)SendMode(*motor, DM_CMD_CLEAR_ERROR);
 	motor->enable_pending = SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
 	if (motor->enable_pending)
 	{

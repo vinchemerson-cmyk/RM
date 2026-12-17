@@ -1347,8 +1347,7 @@ namespace
                 // 只接受使能帧成功入队后解码的新鲜反馈。
                 if (!enableQueued)
                     feedbackBeforeEnable = sequence;
-                if (isYaw)
-                    DMMotorClearError(motor);
+                // 清错帧由 DMMotorEnableForFeedback 在使能帧前统一发送。
                 if (DMMotorEnableForFeedback(motor))
                 {
                     enableQueued = true;
