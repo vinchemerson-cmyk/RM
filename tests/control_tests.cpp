@@ -15,6 +15,7 @@
 #include "gimbal/yaw_control.h"
 #include "gimbal/platform_pitch.h"
 #include "gimbal/AimPitchSysId.hpp"
+#include "gimbal/YawSineSysId.hpp"
 #include "motor/target.h"
 #include "remote_command.h"
 #include "communication/encoder_telemetry.h"
@@ -1076,6 +1077,215 @@ namespace
         Check(maxOvershootDeg < 10.0F, "Release from -80 deg push does not slingshot past initial target");
         Near(pushAngle, 0.0F, 0.25F, "Release from prolonged push settles cleanly at 0 deg");
     }
+
+    void SineTracking()
+    {
+        // 1. Verify soft-start sine generator has zero initial velocity and exact steady-state derivatives.
+        const auto s0 = gimbal::sine::EvaluateSineReference(0.0F, 10.0F, 2.0F, 0.25F);
+        Near(s0.pos_deg, 0.0F, 1e-4F, "Sine reference starts at 0 deg");
+        Near(s0.vel_dps, 0.0F, 1e-4F, "Sine reference starts with zero velocity");
+        const auto sSteady = gimbal::sine::EvaluateSineReference(0.5F, 10.0F, 2.0F, 0.25F);
+        Near(sSteady.pos_deg, 0.0F, 0.01F, "2 Hz sine crosses zero at 0.5 s");
+        Near(sSteady.vel_dps, 10.0F * gimbal::sine::kTwoPi * 2.0F, 0.1F, "2 Hz sine steady velocity matches A*w");
+
+        // 2. Verify VisionTargetInterpolator smoothly interpolates 100 Hz (angle, speed) packets & ±180 wrap.
+        gimbal::sine::VisionTargetInterpolator interp;
+        float maxInterpErr = 0.0F;
+        for (std::uint32_t ms = 0U; ms < 1500U; ++ms)
+        {
+            const float t = static_cast<float>(ms) * 0.001F;
+            const auto exact = gimbal::sine::EvaluateSineReference(t, 10.0F, 2.0F, 0.0F);
+            if (ms % 10U == 0U)
+                interp.PushPacket(exact.pos_deg, exact.vel_dps, 0.01F);
+            const auto pt = interp.Sample(0.001F, false);
+            if (ms >= 100U)
+                maxInterpErr = std::max(maxInterpErr, std::fabs(pt.pos_deg - exact.pos_deg));
+        }
+        Check(maxInterpErr < 0.2F, "100 Hz vision interpolator tracks 2 Hz +-10 deg sine within 0.2 deg");
+
+        gimbal::sine::VisionTargetInterpolator wrapInterp;
+        wrapInterp.PushPacket(179.5F, 100.0F, 0.01F);
+        const auto wrapped = wrapInterp.Sample(0.01F, true);
+        Near(wrapped.pos_deg, -179.5F, 0.05F, "Vision interpolator wraps cleanly across +-180 deg seam");
+
+        // 3. Verify MetricAccumulator recovers exact gain ratio and phase lag on a known delayed sine.
+        gimbal::sine::MetricAccumulator acc;
+        acc.Reset(2.0F, 0.25F);
+        for (std::uint32_t ms = 0U; ms < 2000U; ++ms)
+        {
+            const float t    = static_cast<float>(ms) * 0.001F;
+            const float ref  = 10.0F * std::sin(gimbal::sine::kTwoPi * 2.0F * t);
+            const float meas = 8.5F * std::sin(gimbal::sine::kTwoPi * 2.0F * (t - 0.020F));
+            acc.Add(t, ref, meas);
+        }
+        const auto m = acc.Compute();
+        Near(m.gain_ratio, 0.85F, 0.01F, "MetricAccumulator recovers exact 0.85 amplitude ratio");
+        Near(m.phase_lag_ms, 20.0F, 0.2F, "MetricAccumulator recovers exact 20 ms phase lag");
+
+        // 4. Verify AimPitchSysId Mode::SineTrack with feedforward beats TD-only on +-5 deg IMU @ 2.0 Hz.
+        auto runPitchSine = [](std::uint32_t useFf, std::uint32_t sim100Hz)
+        {
+            LQIController lqi;
+            Check(lqi.Configure({
+                      .k_angle = 0.6F, .k_speed = 0.015F, .k_integral = 0.1F,
+                      .sample_period_s = 0.001F, .output_min_a = -10.0F, .output_max_a = 10.0F,
+                      .integral_min_deg_s = -10.0F, .integral_max_deg_s = 10.0F,
+                  }),
+                  "Configure aimpitch LQI");
+            LADRCInstance ladrc;
+            gimbal::sysid::Harness harness;
+            gimbal::sysid::Config cfg{};
+            cfg.request_seq           = 1U;
+            cfg.mode                  = static_cast<std::uint32_t>(gimbal::sysid::Mode::SineTrack);
+            cfg.use_ladrc             = 1U;
+            cfg.apply_ladrc_config    = 1U;
+            cfg.omega_c_rad_s         = 36.0F;
+            cfg.omega_o_rad_s         = 64.0F;
+            cfg.b0                    = 2400.0F;
+            cfg.disturbance_limit     = 24000.0F;
+            cfg.td_max_speed_dps      = 1300.0F;
+            cfg.td_max_accel_dps2     = 3600.0F;
+            cfg.mit_kd                = 0.45F;
+            cfg.gravity_horizontal_nm = -0.60F;
+            cfg.gravity_sine_nm       = 0.36F;
+            cfg.max_travel_deg        = 60.0F;
+            cfg.max_speed_dps         = 800.0F;
+            cfg.sine_amp_deg          = 5.0F;
+            cfg.sine_freq_hz          = 2.0F;
+            cfg.sine_duration_ms      = 2000U;
+            cfg.sine_in_imu           = 1U;
+            cfg.sine_use_feedforward  = useFf;
+            cfg.sine_simulate_100hz   = sim100Hz;
+
+            std::array<gimbal::sysid::Sample, 2100U> trace{};
+            float angle = 0.0F, speed = 0.0F;
+            constexpr float kMitKdNmPerDps = 0.45F * 0.01745329252F;
+            for (std::uint32_t t = 0U; t <= 2050U; ++t)
+            {
+                const float imuDeg = angle / 3.974F;
+                const auto res = harness.Step(
+                    cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuDeg, t, 0.001F, 10.0F,
+                    lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+                if (res.active)
+                {
+                    const float grav = gimbal::PitchGravityNm(cfg.gravity_horizontal_nm, 0.0F, true,
+                                                              imuDeg, cfg.gravity_sine_nm);
+                    const float mitDamp = kMitKdNmPerDps * (res.target_vel_dps - speed);
+                    const float netTorque = res.torque_nm + mitDamp - grav;
+                    speed += (2400.0F * netTorque - 3.0F * speed) * 0.001F;
+                    angle += speed * 0.001F;
+                }
+                if (res.just_finished) break;
+            }
+            return harness.CurrentStatus();
+        };
+
+        const auto pitchTdOnly = runPitchSine(0U, 0U);
+        const auto pitchFf1k   = runPitchSine(1U, 0U);
+        const auto pitchFf100  = runPitchSine(1U, 1U);
+        Check(pitchFf1k.phase == static_cast<std::uint32_t>(gimbal::sysid::Phase::Done),
+              "AimPitch SineTrack 1kHz FF completes cleanly");
+        Check(pitchFf100.phase == static_cast<std::uint32_t>(gimbal::sysid::Phase::Done),
+              "AimPitch SineTrack 100Hz FF completes cleanly");
+        Check(pitchFf1k.sine_rms_err_deg < 0.25F && std::fabs(pitchFf1k.sine_phase_lag_ms) < 5.0F,
+              "AimPitch LADRC+FF tracks +-5 deg IMU @ 2 Hz with low RMS error and < 5 ms lag");
+        Check(pitchFf1k.sine_rms_err_deg < pitchTdOnly.sine_rms_err_deg * 0.5F,
+              "AimPitch trajectory feedforward significantly reduces sine error vs TD-only");
+        Check(pitchFf100.sine_rms_err_deg < 0.35F && std::fabs(pitchFf100.sine_phase_lag_ms) < 5.0F,
+              "AimPitch 100Hz vision interpolator maintains < 5 ms lag at 2 Hz");
+
+        // 5. Verify YawSineSysId MultiSine + SineTrack (LQI+FF and LADRC+FF, 1kHz and 100Hz).
+        LQIController yawLqi;
+        Check(yawLqi.Configure({
+                  .k_angle = 0.60F, .k_speed = 0.020F, .k_integral = 0.1F,
+                  .sample_period_s = 0.001F, .output_min_a = -10.0F, .output_max_a = 10.0F,
+                  .integral_min_deg_s = 0.0F, .integral_max_deg_s = 0.0F,
+              }),
+              "Configure yaw LQI");
+        LADRCInstance yawLadrc;
+        gimbal::yaw_sysid::Harness yawHarness;
+        std::array<gimbal::yaw_sysid::Sample, 2100U> yawTrace{};
+
+        gimbal::yaw_sysid::Config yawCfg{};
+        yawCfg.request_seq      = 1U;
+        yawCfg.mode             = static_cast<std::uint32_t>(gimbal::yaw_sysid::Mode::MultiSine);
+        yawCfg.exc_duration_ms  = 600U;
+        float yawAngle = 0.0F, yawSpeed = 0.0F;
+        for (std::uint32_t t = 0U; t <= 650U; ++t)
+        {
+            const auto res = yawHarness.Step(
+                yawCfg, true, true, 0.0F, yawAngle, yawSpeed, 0.0F, t, 0.001F, 10.0F,
+                yawLqi, yawLadrc, yawTrace.data(), static_cast<std::uint32_t>(yawTrace.size()));
+            if (res.active)
+            {
+                yawSpeed += (400.0F * res.torque_nm - 1.5F * yawSpeed) * 0.001F;
+                yawAngle += yawSpeed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(yawHarness.CurrentStatus().phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawHarness.CurrentStatus().sample_count == 600U,
+              "Yaw MultiSine excitation completes and records samples");
+
+        auto runYawSine = [&](std::uint32_t seq, std::uint32_t useLadrc, std::uint32_t sim100Hz)
+        {
+            gimbal::yaw_sysid::Config c{};
+            c.request_seq             = seq;
+            c.mode                    = static_cast<std::uint32_t>(gimbal::yaw_sysid::Mode::SineTrack);
+            c.use_ladrc               = useLadrc;
+            c.apply_ladrc_config      = seq;
+            c.omega_c_rad_s           = 24.0F;
+            c.omega_o_rad_s           = 60.0F;
+            c.b0                      = 400.0F;
+            c.disturbance_limit       = 4000.0F;
+            c.mit_kd                  = 0.0F;
+            c.max_travel_deg          = 35.0F;
+            c.max_speed_dps           = 450.0F;
+            c.sine_amp_deg            = 10.0F;
+            c.sine_freq_hz            = 2.0F;
+            c.sine_duration_ms        = 2000U;
+            c.sine_use_feedforward    = 1U;
+            c.sine_simulate_100hz     = sim100Hz;
+            c.sine_viscous_nm_per_dps = 0.00375F; // 1.5 / 400 matches plant viscous drag.
+
+            float a = 0.0F, v = 0.0F;
+            for (std::uint32_t t = 1000U; t <= 3050U; ++t)
+            {
+                const auto res = yawHarness.Step(
+                    c, true, true, 0.0F, a, v, 0.0F, t, 0.001F, 10.0F,
+                    yawLqi, yawLadrc, yawTrace.data(), static_cast<std::uint32_t>(yawTrace.size()));
+                if (res.active)
+                {
+                    v += (400.0F * res.torque_nm - 1.5F * v) * 0.001F;
+                    a += v * 0.001F;
+                }
+                if (res.just_finished) break;
+            }
+            return yawHarness.CurrentStatus();
+        };
+
+        const auto yawLqiRes     = runYawSine(2U, 0U, 0U);
+        const auto yawLadrc1k    = runYawSine(3U, 1U, 0U);
+        const auto yawLadrc100Hz = runYawSine(4U, 1U, 1U);
+        Check(yawLqiRes.phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawLqiRes.sine_rms_err_deg < 0.25F && std::fabs(yawLqiRes.sine_phase_lag_ms) < 4.0F,
+              "Yaw LQI+FF tracks +-10 deg @ 2 Hz sine with < 0.25 deg RMS and < 4 ms lag");
+        Check(yawLadrc1k.phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawLadrc1k.sine_rms_err_deg < 0.25F && std::fabs(yawLadrc1k.sine_phase_lag_ms) < 4.0F,
+              "Yaw LADRC+FF tracks +-10 deg @ 2 Hz sine with < 0.25 deg RMS and < 4 ms lag");
+        Check(yawLadrc100Hz.phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawLadrc100Hz.sine_rms_err_deg < 0.45F && std::fabs(yawLadrc100Hz.sine_phase_lag_ms) < 5.0F,
+              "Yaw LADRC+FF with 100Hz vision interpolation maintains < 5 ms lag at 2 Hz");
+
+        // Stick input immediately aborts Yaw SineTrack.
+        yawCfg.request_seq = 5U;
+        yawCfg.mode        = static_cast<std::uint32_t>(gimbal::yaw_sysid::Mode::SineTrack);
+        (void)yawHarness.Step(yawCfg, true, true, 0.2F, 0.0F, 0.0F, 0.0F, 5000U, 0.001F, 10.0F,
+                              yawLqi, yawLadrc, yawTrace.data(), static_cast<std::uint32_t>(yawTrace.size()));
+        Check(yawHarness.CurrentStatus().phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Aborted) &&
+              yawHarness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(gimbal::yaw_sysid::AbortReason::Stick),
+              "Stick input immediately aborts Yaw SineTrack");
+    }
 }
 
 int main(int argc, char** argv)
@@ -1094,6 +1304,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();
     else if (std::strcmp(argv[1], "encoder_telemetry") == 0) EncoderTelemetry();
     else if (std::strcmp(argv[1], "aim_pitch_sysid") == 0) AimPitchSysId();
+    else if (std::strcmp(argv[1], "sine_tracking") == 0) SineTracking();
     else Check(false, "Unknown test suite");
     std::printf("%s passed\n", argv[1]);
 }

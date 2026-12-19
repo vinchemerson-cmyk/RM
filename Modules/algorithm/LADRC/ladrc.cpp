@@ -146,6 +146,40 @@ float LADRCInstance::Update(float target, float measurement, float dt_s, float f
 		td_r2_ = 0.0F;
 	}
 
+	return StepObserverAndControl(td_r1_, td_r2_, tdAccel, useTd, measurement, dt_s, feedforward, gravity);
+}
+
+float LADRCInstance::UpdateTrajectory(float target_pos, float target_vel, float target_accel,
+									  float measurement, float dt_s, float feedforward, float gravity)
+{
+	const bool inputsValid = configured_ && Finite(target_pos) && Finite(target_vel) &&
+							 Finite(target_accel) && Finite(measurement) &&
+							 Finite(feedforward) && Finite(gravity) &&
+							 Finite(dt_s) && dt_s > 0.0F &&
+							 dt_s <= config_.sample_period_s * kMaxDtRatio &&
+							 config_.omega_o_rad_s * dt_s <= kMaxObserverBandwidthProduct;
+	if (!inputsValid)
+	{
+		Reset();
+		return 0.0F;
+	}
+
+	if (!initialized_)
+	{
+		z1_ = measurement;
+		z2_ = z3_ = u_previous_ = observer_error_ = 0.0F;
+		initialized_ = true;
+	}
+
+	td_r1_ = target_pos;
+	td_r2_ = target_vel;
+	const bool capPosVel = config_.td_max_speed > 0.0F;
+	return StepObserverAndControl(td_r1_, td_r2_, target_accel, capPosVel, measurement, dt_s, feedforward, gravity);
+}
+
+float LADRCInstance::StepObserverAndControl(float ref_pos, float ref_vel, float ref_accel, bool cap_pos_vel,
+											float measurement, float dt_s, float feedforward, float gravity)
+{
 	const float error = z1_ - measurement;
 	const float dz1   = z2_ - beta1_ * error;
 	const float dz2   = z3_ - beta2_ * error + config_.b0 * u_previous_;
@@ -163,19 +197,19 @@ float LADRCInstance::Update(float target, float measurement, float dt_s, float f
 		return 0.0F;
 	}
 
-	// 启用 TD 时对位置误差等效回拉速度限幅（±min(450°/s, td_max_speed)）：
+	// 启用限速保护时对位置误差等效回拉速度限幅（±min(450°/s, td_max_speed)）：
 	// 小误差段刚度与抗扰满转矩完全不变，大角度外力按偏释放时以受控速度平滑回位而不过冲弹飞。
-	float posTerm = kp_ * (td_r1_ - z1_);
-	if (useTd)
+	float posTerm = kp_ * (ref_pos - z1_);
+	if (cap_pos_vel)
 	{
 		const float maxPosVel = std::fmin(450.0F, config_.td_max_speed);
-		const float posVel    = Clamp(0.5F * config_.omega_c_rad_s * (td_r1_ - z1_), -maxPosVel, maxPosVel);
+		const float posVel    = Clamp(0.5F * config_.omega_c_rad_s * (ref_pos - z1_), -maxPosVel, maxPosVel);
 		posTerm               = kd_ * posVel;
 	}
-	const float u0   = posTerm + kd_ * (td_r2_ - z2_) + tdAccel;
+	const float u0   = posTerm + kd_ * (ref_vel - z2_) + ref_accel;
 	position_output_ = posTerm / config_.b0;
-	speed_output_    = kd_ * (td_r2_ - z2_) / config_.b0;
-	float       u  = (u0 - z3_) / config_.b0 + feedforward + gravity;
+	speed_output_    = kd_ * (ref_vel - z2_) / config_.b0;
+	float       u    = (u0 - z3_) / config_.b0 + feedforward + gravity;
 	if (!Finite(u) || !Finite(position_output_) || !Finite(speed_output_))
 	{
 		Reset();

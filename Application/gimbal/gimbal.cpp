@@ -34,6 +34,7 @@
 #include "RobotCommand.hpp"
 #include "RobotConfig.hpp"
 #include "AimPitchSysId.hpp"
+#include "YawSineSysId.hpp"
 #include "platform_pitch.h"
 #include "yaw_control.h"
 #include "algorithm/LADRC/ladrc.h"
@@ -57,10 +58,16 @@ gimbal::sysid::Config aimSysIdConfig{
     .gravity_horizontal_nm = kAimPitchHorizontalTorqueNm,
     .gravity_level_deg     = kAimPitchLevelImuDeg,
     .gravity_sine_nm       = kAimPitchGravitySineTorqueNm,
+    .sine_motor_per_imu    = kAimPitchMotorDegPerImuDeg,
 };
 gimbal::sysid::Status aimSysIdStatus{};
 __attribute__((section(".axi_bss"), aligned(32)))
 gimbal::sysid::Sample aimSysIdTrace[gimbal::sysid::kTraceCapacity]{};
+
+gimbal::yaw_sysid::Config yawSysIdConfig{};
+gimbal::yaw_sysid::Status yawSysIdStatus{};
+__attribute__((section(".axi_bss"), aligned(32)))
+gimbal::yaw_sysid::Sample yawSysIdTrace[gimbal::yaw_sysid::kTraceCapacity]{};
 
 namespace
 {
@@ -146,41 +153,89 @@ namespace
     LQIController aim_pitchLqi{};     //aimpitch的lqi
     LQIController folding_pitchLqi{}; //foldingpitch的lqi
 
-    [[maybe_unused]] LADRCInstance yawLadrc{};           //yaw的ladrc
+    LADRCInstance                  yawLadrc{};           //yaw的ladrc
     LADRCInstance                  aim_pitchLadrc{};     //小pitch的ladrc
     [[maybe_unused]] LADRCInstance folding_pitchLadrc{}; //todo:暂缓
     gimbal::sysid::Harness         aimSysIdHarness{};
     bool                           aimSysIdActive{};
     bool                           aimSysIdUseLadrc{};
     float                          aimSysIdTargetDeg{};
+    gimbal::yaw_sysid::Harness     yawSysIdHarness{};
+    bool                           yawSysIdActive{};
+    float                          yawSysIdTargetDeg{};
 
     gimbal::sysid::Config ReadSysIdConfig()
     {
         const volatile auto& src = aimSysIdConfig;
         gimbal::sysid::Config dst{};
-        dst.request_seq          = src.request_seq;
-        dst.mode                 = src.mode;
-        dst.use_ladrc            = src.use_ladrc;
-        dst.apply_ladrc_config   = src.apply_ladrc_config;
-        dst.omega_c_rad_s        = src.omega_c_rad_s;
-        dst.omega_o_rad_s        = src.omega_o_rad_s;
-        dst.b0                   = src.b0;
-        dst.disturbance_limit    = src.disturbance_limit;
-        dst.td_max_speed_dps     = src.td_max_speed_dps;
-        dst.td_max_accel_dps2    = src.td_max_accel_dps2;
-        dst.mit_kd               = src.mit_kd;
-        dst.gravity_horizontal_nm = src.gravity_horizontal_nm;
-        dst.gravity_level_deg    = src.gravity_level_deg;
-        dst.gravity_sine_nm      = src.gravity_sine_nm;
-        dst.max_travel_deg       = src.max_travel_deg;
-        dst.max_speed_dps        = src.max_speed_dps;
-        dst.exc_amplitude_nm     = src.exc_amplitude_nm;
-        dst.exc_duration_ms      = src.exc_duration_ms;
-        dst.exc_stab_kp          = src.exc_stab_kp;
-        dst.exc_stab_kd          = src.exc_stab_kd;
-        dst.step_deg             = src.step_deg;
-        dst.step_hold_ms         = src.step_hold_ms;
-        dst.multi_step_imu       = src.multi_step_imu;
+        dst.request_seq            = src.request_seq;
+        dst.mode                   = src.mode;
+        dst.use_ladrc              = src.use_ladrc;
+        dst.apply_ladrc_config     = src.apply_ladrc_config;
+        dst.omega_c_rad_s          = src.omega_c_rad_s;
+        dst.omega_o_rad_s          = src.omega_o_rad_s;
+        dst.b0                     = src.b0;
+        dst.disturbance_limit      = src.disturbance_limit;
+        dst.td_max_speed_dps       = src.td_max_speed_dps;
+        dst.td_max_accel_dps2      = src.td_max_accel_dps2;
+        dst.mit_kd                 = src.mit_kd;
+        dst.gravity_horizontal_nm  = src.gravity_horizontal_nm;
+        dst.gravity_level_deg      = src.gravity_level_deg;
+        dst.gravity_sine_nm        = src.gravity_sine_nm;
+        dst.max_travel_deg         = src.max_travel_deg;
+        dst.max_speed_dps          = src.max_speed_dps;
+        dst.exc_amplitude_nm       = src.exc_amplitude_nm;
+        dst.exc_duration_ms        = src.exc_duration_ms;
+        dst.exc_stab_kp            = src.exc_stab_kp;
+        dst.exc_stab_kd            = src.exc_stab_kd;
+        dst.step_deg               = src.step_deg;
+        dst.step_hold_ms           = src.step_hold_ms;
+        dst.multi_step_imu         = src.multi_step_imu;
+        dst.sine_amp_deg           = src.sine_amp_deg;
+        dst.sine_freq_hz           = src.sine_freq_hz;
+        dst.sine_duration_ms       = src.sine_duration_ms;
+        dst.sine_in_imu            = src.sine_in_imu;
+        dst.sine_use_feedforward   = src.sine_use_feedforward;
+        dst.sine_simulate_100hz    = src.sine_simulate_100hz;
+        dst.sine_motor_per_imu     = src.sine_motor_per_imu;
+        dst.sine_accel_scale       = src.sine_accel_scale;
+        dst.sine_coulomb_nm        = src.sine_coulomb_nm;
+        dst.sine_viscous_nm_per_dps = src.sine_viscous_nm_per_dps;
+        return dst;
+    }
+
+    gimbal::yaw_sysid::Config ReadYawSysIdConfig()
+    {
+        const volatile auto& src = yawSysIdConfig;
+        gimbal::yaw_sysid::Config dst{};
+        dst.request_seq              = src.request_seq;
+        dst.mode                     = src.mode;
+        dst.use_ladrc                = src.use_ladrc;
+        dst.apply_ladrc_config       = src.apply_ladrc_config;
+        dst.omega_c_rad_s            = src.omega_c_rad_s;
+        dst.omega_o_rad_s            = src.omega_o_rad_s;
+        dst.b0                       = src.b0;
+        dst.disturbance_limit        = src.disturbance_limit;
+        dst.td_max_speed_dps         = src.td_max_speed_dps;
+        dst.td_max_accel_dps2        = src.td_max_accel_dps2;
+        dst.mit_kd                   = src.mit_kd;
+        dst.max_travel_deg           = src.max_travel_deg;
+        dst.max_speed_dps            = src.max_speed_dps;
+        dst.exc_amplitude_nm         = src.exc_amplitude_nm;
+        dst.exc_duration_ms          = src.exc_duration_ms;
+        dst.exc_stab_kp              = src.exc_stab_kp;
+        dst.exc_stab_kd              = src.exc_stab_kd;
+        dst.step_deg                 = src.step_deg;
+        dst.step_hold_ms             = src.step_hold_ms;
+        dst.sine_amp_deg             = src.sine_amp_deg;
+        dst.sine_freq_hz             = src.sine_freq_hz;
+        dst.sine_duration_ms         = src.sine_duration_ms;
+        dst.sine_use_feedforward     = src.sine_use_feedforward;
+        dst.sine_simulate_100hz      = src.sine_simulate_100hz;
+        dst.sine_inertia_nm_per_dps2 = src.sine_inertia_nm_per_dps2;
+        dst.sine_viscous_nm_per_dps  = src.sine_viscous_nm_per_dps;
+        dst.sine_coulomb_nm          = src.sine_coulomb_nm;
+        dst.sine_accel_scale         = src.sine_accel_scale;
         return dst;
     }
 
@@ -382,6 +437,10 @@ namespace
         {
             yawPositionTarget.Reset();
             yawLqi.Reset();
+            yawLadrc.Reset();
+            yawSysIdActive = false;
+            DMMotorSetMITDamping(yawMotor, 0.0F);
+            DMMotorSetMITSpeed(yawMotor, 0.0F);
             if (OutputRequested(*yawMotor))
                 DMMotorStop(yawMotor);
         };
@@ -416,6 +475,39 @@ namespace
             stop();
             return;
         }
+        const auto yawSysIdCfg     = ReadYawSysIdConfig();
+        const bool yawSysIdAllowed = outputAllowed && !yawFaultLatched && yawLqi.IsConfigured() &&
+                                     OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
+                                     encoderFresh && feedback.state == DM_STATE_ENABLE &&
+                                     std::fabs(feedback.total_angle_deg) < 1e6F;
+        const auto yawSysIdRes = yawSysIdHarness.Step(
+            yawSysIdCfg, yawSysIdAllowed, encoderFresh, stick,
+            feedback.total_angle_deg, feedback.speed_dps, feedback.torque_nm,
+            now, dtS, kGimbalTorqueLimitNm,
+            yawLqi, yawLadrc, yawSysIdTrace, gimbal::yaw_sysid::kTraceCapacity);
+        yawSysIdStatus = yawSysIdHarness.CurrentStatus();
+        if (yawSysIdRes.just_finished)
+        {
+            yawPositionTarget.Reset();
+            yawLqi.Reset();
+            yawLadrc.Reset();
+            DMMotorSetMITDamping(yawMotor, 0.0F);
+            DMMotorSetMITSpeed(yawMotor, 0.0F);
+        }
+        if (yawSysIdRes.active)
+        {
+            yawSysIdActive           = true;
+            yawSysIdTargetDeg        = yawSysIdRes.target_deg;
+            yawControlTargetSpeedDps = yawSysIdRes.target_vel_dps;
+            DMMotorSetMITDamping(yawMotor, yawSysIdRes.mit_kd);
+            DMMotorSetMITSpeed(yawMotor, yawSysIdRes.target_vel_dps * angleMath::kDegToRad);
+            DMMotorSetMITTorque(yawMotor, yawSysIdRes.torque_nm);
+            yawControlRequested = true;
+            return;
+        }
+        yawSysIdActive = false;
+        DMMotorSetMITDamping(yawMotor, 0.0F);
+        DMMotorSetMITSpeed(yawMotor, 0.0F);
         const bool worldFeedback = useOdometry || useInertial;
         const float frameSign = worldFeedback ? kChassisGimbalFrameYawSign : 1.0F;
         const float motorToHeadingSign = kYawMotorToHeadingSign * frameSign;
@@ -815,10 +907,11 @@ namespace
             aimSysIdTargetDeg = sysIdRes.target_deg;
             const bool useLadrcDamping = sysIdCfg.use_ladrc != 0U &&
                                          (sysIdCfg.mode == static_cast<uint32_t>(gimbal::sysid::Mode::StepTest) ||
-                                          sysIdCfg.mode == static_cast<uint32_t>(gimbal::sysid::Mode::MultiStep));
+                                          sysIdCfg.mode == static_cast<uint32_t>(gimbal::sysid::Mode::MultiStep) ||
+                                          sysIdCfg.mode == static_cast<uint32_t>(gimbal::sysid::Mode::SineTrack));
             DMMotorSetMITDamping(&motor, useLadrcDamping ? std::fmax(0.0F, sysIdCfg.mit_kd) : 0.0F);
             DMMotorSetMITSpeed(&motor, useLadrcDamping
-                                           ? aim_pitchLadrc.TrackingVelocity() * angleMath::kDegToRad
+                                           ? sysIdRes.target_vel_dps * angleMath::kDegToRad
                                            : 0.0F);
             DMMotorSetMITTorque(&motor, sysIdRes.torque_nm);
             EnableAxis(&motor);
@@ -1674,7 +1767,11 @@ void gimbal::Init()
         Error_Handler();
 
     if constexpr (kEnableYaw)
+    {
         InitializeLqi("yaw", kYawLqiModel, kYawLqiConfig, yawLqi, kYawLqiGainSource);
+        (void)yawSysIdHarness.SyncLadrcConfig(ReadYawSysIdConfig(), kGimbalControlPeriodS, kGimbalTorqueLimitNm, yawLadrc);
+        yawSysIdStatus = yawSysIdHarness.CurrentStatus();
+    }
     if constexpr (kEnableAimPitch)
     {
         InitializeLqi("aimpitch", kAimPitchLqiModel, kAimPitchLqiConfig, aim_pitchLqi, kAimPitchLqiGainSource);

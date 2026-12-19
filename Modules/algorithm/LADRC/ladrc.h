@@ -85,6 +85,13 @@ class LADRCInstance
 		 */
 		float Update(float target, float measurement, float dt_s, float feedforward = 0.0F, float gravity = 0.0F);
 
+		/**
+		 * @brief 按外部平滑轨迹（期望位置、速度、加速度）更新观测器并计算控制输出，绕开 TD 相位滞后。
+		 * @note 适用于自瞄 100 Hz 速度前馈插值或正弦波轨迹跟踪；仍保留 ESO 总扰动补偿与位置回拉限速保护。
+		 */
+		float UpdateTrajectory(float target_pos, float target_vel, float target_accel,
+							   float measurement, float dt_s, float feedforward = 0.0F, float gravity = 0.0F);
+
 		/** @brief 返回上一次计算的位置项等价输出（限幅前，含 1/b0 折算）。 */
 		[[nodiscard]] float PositionOutput() const { return position_output_; }
 
@@ -122,6 +129,9 @@ class LADRCInstance
 		[[nodiscard]] float BrakingStopTarget() const;
 
 	private:
+		float StepObserverAndControl(float ref_pos, float ref_vel, float ref_accel, bool cap_pos_vel,
+									 float measurement, float dt_s, float feedforward, float gravity);
+
 		LADRC_Init_Config_s config_{};
 		float               beta1_{}, beta2_{}, beta3_{}; ///< LESO 增益。
 		float               kp_{},    kd_{};              ///< 控制律增益。
