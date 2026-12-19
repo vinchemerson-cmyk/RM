@@ -561,6 +561,22 @@ namespace
                  "Heading alignment still damps residual chassis rotation");
         }
 
+        // EXAMEN inertial target projection into chassis wheel-odometry frame.
+        {
+            // Turret disturbance (-20 deg) with stationary chassis: odometry follow target stays unchanged.
+            const auto disturbedOdom = gimbal::ComposeWorldYaw(12.0F, 0.0F, -20.0F, 0.0F);
+            Near(gimbal::ProjectOdometryFollowTargetDeg(disturbedOdom.heading_deg, -110.0F, -130.0F),
+                 12.0F, 0.001F, "Inertial projection ignores pure turret disturbance");
+            // Chassis ground slip (-0.8 deg) after turret holds EXAMEN target: chassis aligns to slipped relative angle.
+            const auto slippedOdom = gimbal::ComposeWorldYaw(12.0F, 0.0F, -0.8F, 0.0F);
+            Near(gimbal::ProjectOdometryFollowTargetDeg(slippedOdom.heading_deg, -110.0F, -110.0F),
+                 11.2F, 0.001F, "Inertial projection lets chassis follow ground-slipped relative heading");
+            // Stick command (+30 deg) across +-180 wrap projects accurately into odometry frame.
+            const auto wrappedOdom = gimbal::ComposeWorldYaw(170.0F, 0.0F, 0.0F, 0.0F);
+            Near(gimbal::ProjectOdometryFollowTargetDeg(wrappedOdom.heading_deg, -165.0F, 165.0F),
+                 -160.0F, 0.001F, "Inertial projection wraps across +-180 deg");
+        }
+
         chassis::YawOdometry odometry{.heading_cdeg = -18000, .epoch = 3, .version = chassis::kYawOdometryVersion};
         Check(chassis::YawOdometryValid(odometry), "Wheel odometry has a valid heading reference");
         chassis::YawFollowState goal{.flags = chassis::kYawFollowHeadingTargetValid,

@@ -27,6 +27,13 @@ namespace gimbal
         return {.heading_deg = angleMath::Wrap180(bodyDeg + relativeDeg), .rate_dps = bodyRateDps + relativeRateDps};
     }
 
+    /** @brief 将惯性/世界系航向目标投影到底盘轮式里程计坐标系，保持跟随目标对齐且不受单轴扰动误触发。 */
+    inline float ProjectOdometryFollowTargetDeg(float odometryWorldHeadingDeg, float targetHeadingDeg,
+                                                float actualHeadingDeg)
+    {
+        return angleMath::Wrap180(odometryWorldHeadingDeg + angleMath::Wrap180(targetHeadingDeg - actualHeadingDeg));
+    }
+
     class InertialYawTarget
     {
         public:

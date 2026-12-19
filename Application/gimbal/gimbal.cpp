@@ -137,6 +137,8 @@ namespace
     gimbal::YawFeedbackSource yawFeedbackSource{gimbal::YawFeedbackSource::MotorEncoder};
     uint32_t                  yawReferenceEpoch{};
     uint16_t                  yawOdometryEpoch{};
+    uint16_t                  yawFollowOdometryEpoch{};
+    float                     yawFollowTargetDeg{};
     gimbal::WorldYaw          yawWorldFeedback{};
     bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
     MotorAngleTarget          aim_pitchTarget{};     //aimpitch的目标
@@ -391,15 +393,18 @@ namespace
     {
         yawStabilizing           = yawControlRequested = false;
         yawControlTargetSpeedDps = 0.0F;
+        yawFollowOdometryEpoch   = 0U;
 
         if (yawMotor == nullptr)
             return;
-        const bool homing   = foldAlignment.locked;
-        const bool spinMode = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::Spin;
-        const bool compensateChassisYaw = spinMode ||
-            (!homing && !kChassisWheelTestEnabled && mode == chassis::Mode::GimbalFrame);
+        const bool homing          = foldAlignment.locked;
+        const bool spinMode        = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::Spin;
+        const bool gimbalFrameMode = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::GimbalFrame;
+        const bool compensateChassisYaw = spinMode || gimbalFrameMode;
         imu::examen::EulerSample euler{};
-        const bool attitudeAvailable = kYawUseExamenDuringSpin && spinMode && imu::examen::LatestEuler(euler);
+        const bool wantExamenAttitude = (kYawUseExamenDuringSpin && spinMode) ||
+                                        (kYawUseExamenInGimbalFrame && gimbalFrameMode);
+        const bool attitudeAvailable  = wantExamenAttitude && imu::examen::LatestEuler(euler);
         if (attitudeAvailable)
         {
             yawControlAttitude                  = {};
@@ -512,7 +517,7 @@ namespace
         const float frameSign = worldFeedback ? kChassisGimbalFrameYawSign : 1.0F;
         const float motorToHeadingSign = kYawMotorToHeadingSign * frameSign;
         const float bodyRateDps = odometryReady ? static_cast<float>(yawOdometry.rate_ddps) / 10.0F : 0.0F;
-        if (useOdometry)
+        if (odometryReady)
         {
             const float bodyDeg = static_cast<float>(yawOdometry.heading_cdeg) / 100.0F;
             const float relativeDeg = YawRelativeHeadingFromEncoder(feedback.raw_angle) * frameSign +
@@ -563,13 +568,21 @@ namespace
             stop();
             return;
         }
-        // 非小陀螺纯惯性模式下启用 20 kHz 电机端阻尼并配合相对速度前馈，增强抗扰且不拖慢手控/随动。
-        const bool useYawMitDamping = !useInertial;
+        // 非小陀螺模式下启用 20 kHz 电机端阻尼并配合相对速度前馈，增强抗扰且不拖慢手控/随动。
+        const bool useYawMitDamping = !spinMode;
         DMMotorSetMITDamping(yawMotor, useYawMitDamping ? kYawMitKd : 0.0F);
         DMMotorSetMITSpeed(yawMotor, useYawMitDamping
                                          ? motorRateRefDps * motorToHeadingSign * angleMath::kDegToRad
                                          : 0.0F);
         DMMotorSetMITTorque(yawMotor, motorTorque);
+        if (odometryReady)
+        {
+            yawFollowTargetDeg = useInertial
+                ? gimbal::ProjectOdometryFollowTargetDeg(yawWorldFeedback.heading_deg,
+                                                         yawPositionTarget.Target(), angle)
+                : angleMath::Wrap180(yawPositionTarget.Target());
+            yawFollowOdometryEpoch = yawOdometry.epoch;
+        }
         yawControlRequested = true;
         yawStabilizing = useInertial;
     }
@@ -1518,11 +1531,11 @@ namespace
                 OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
                 FeedbackSnapshot(*yawMotor).state == DM_STATE_ENABLE)
                 state.flags |= chassis::kYawFollowStabilized;
-            if (mode == chassis::Mode::GimbalFrame && yawOdometryEpoch != 0U &&
+            if (mode == chassis::Mode::GimbalFrame && yawFollowOdometryEpoch != 0U &&
                 yawControlRequested && yawPositionTarget.Ready())
             {
-                state.target_world_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(yawPositionTarget.Target()), 100.0F);
-                state.odometry_epoch = yawOdometryEpoch;
+                state.target_world_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(yawFollowTargetDeg), 100.0F);
+                state.odometry_epoch = yawFollowOdometryEpoch;
                 state.flags |= chassis::kYawFollowHeadingTargetValid;
             }
             (void)PubPushMessageAt(yawFollowPublisher, &state, now);
@@ -1669,6 +1682,7 @@ namespace
             {
                 yawStabilizing = false;
                 yawControlRequested = false;
+                yawFollowOdometryEpoch = 0U;
                 yawControlTargetSpeedDps = 0.0F;
                 if (yawMotor != nullptr)
                     yawControlFeedback = FeedbackSnapshot(*yawMotor);
@@ -1701,6 +1715,7 @@ namespace
                 {
                     yawFaultLatched = true;
                     yawStabilizing  = false;
+                    yawFollowOdometryEpoch = 0U;
                     yawPositionTarget.Reset();
                     yawLqi.Reset();
                 }

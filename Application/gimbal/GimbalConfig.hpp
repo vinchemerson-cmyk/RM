@@ -74,7 +74,8 @@ inline constexpr bool kFoldingPitchMotorReverse = false;
  */
 inline constexpr bool kYawPositionMode          = true;  // 与 pitch 一样使用位置目标，松杆保持。
 inline constexpr bool kGimbalUseExamenFeedback  = false; // 小 Pitch 手动模式使用编码器闭环。
-inline constexpr bool kYawUseExamenDuringSpin   = InfantryInitialization::ENABLE_EXAMEN_IMU;
+inline constexpr bool kYawUseExamenDuringSpin    = InfantryInitialization::ENABLE_EXAMEN_IMU;
+inline constexpr bool kYawUseExamenInGimbalFrame = InfantryInitialization::ENABLE_EXAMEN_IMU;
 inline constexpr bool kAimPitchPositionMode     = true;  // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 
@@ -348,11 +349,12 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .integral_max_deg_s = 10.0F
 };
 
-// yaw 配置（阻尼主由 20 kHz 电机端 kYawMitKd = 2.50 承担，等效阻尼比 ζ≈0.91 消除回弹，同时保持 500 Hz CAN 侧 k_speed=0.012 避开 25 Hz 抖振）；
+// yaw 配置（阻尼主由 20 kHz 电机端 kYawMitKd = 2.50 承担，等效阻尼比 ζ≈0.91 消除回弹，同时保持 500 Hz CAN 侧 k_speed=0.012 避开 25 Hz 抖振；
+// 小幅抗饱和积分最大 ±0.6 N·m 用于消除库仑静摩擦残留静差）；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
     .k_angle            = 0.60F,
     .k_speed            = 0.012F,
-    .k_integral         = 0.1F,
+    .k_integral         = 0.20F,
     .q_angle            = 0.12F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
@@ -360,8 +362,8 @@ inline constexpr LQI_Init_Config_s kYawLqiConfig{
     .sample_period_s    = kGimbalControlPeriodS,
     .output_min_a       = -kGimbalTorqueLimitNm,
     .output_max_a       = kGimbalTorqueLimitNm,
-    .integral_min_deg_s = 0.0F,
-    .integral_max_deg_s = 0.0F
+    .integral_min_deg_s = -3.0F,
+    .integral_max_deg_s = 3.0F
 };
 
 // 仅 yaw 正常位置模式使用；目标变化率前馈，单位 N·m/(度/秒)。
