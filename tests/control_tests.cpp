@@ -1005,7 +1005,7 @@ namespace
                   .output_min        = -3.0F,
                   .output_max        = 3.0F,
                   .disturbance_limit = 7200.0F,
-                  .td_max_speed      = 850.0F,
+                  .td_max_speed      = 1300.0F,
                   .td_max_accel      = 4500.0F,
               }),
               "Configure LADRC for stick-release braking test");
@@ -1043,7 +1043,7 @@ namespace
                   .output_min        = -3.0F,
                   .output_max        = 3.0F,
                   .disturbance_limit = 7200.0F,
-                  .td_max_speed      = 850.0F,
+                  .td_max_speed      = 1300.0F,
                   .td_max_accel      = 4500.0F,
               }),
               "Configure LADRC for prolonged external push release test");

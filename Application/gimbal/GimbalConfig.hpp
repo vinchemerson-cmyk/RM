@@ -185,7 +185,7 @@ static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.continuous ||
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
 inline constexpr float kYawTargetRateDps      = 360.0F; // 与 pitch 一致。
-inline constexpr float kAimPitchTargetRateDps = 800.0F; // 约 201°/s IMU 跟随速度。
+inline constexpr float kAimPitchTargetRateDps = 1200.0F; // 约 302°/s IMU 跟随速度。
 
 // 自动折叠/展开的目标推进限速。全行程的指令用时约 0.72 s，余量留给电机跟踪。
 inline constexpr float kAimPitchPresetRateDps        = 780.0F;
@@ -248,7 +248,7 @@ inline constexpr float kAimPitchLadrcOmegaCRadS       = 36.0F;
 inline constexpr float kAimPitchLadrcOmegaORadS       = 78.0F;
 inline constexpr float kAimPitchLadrcB0               = 2400.0F;
 inline constexpr float kAimPitchLadrcDisturbanceLimit = 7200.0F;
-inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 850.0F;
+inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 1300.0F;
 inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4500.0F;
 inline constexpr float kAimPitchLadrcMitKd             = 0.30F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
