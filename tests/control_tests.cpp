@@ -1006,7 +1006,7 @@ namespace
                   .output_max        = 3.0F,
                   .disturbance_limit = 7200.0F,
                   .td_max_speed      = 850.0F,
-                  .td_max_accel      = 2600.0F,
+                  .td_max_accel      = 4500.0F,
               }),
               "Configure LADRC for stick-release braking test");
         float brakeAngle = 0.0F, brakeSpeed = 0.0F, rampTarget = 0.0F;
@@ -1018,7 +1018,7 @@ namespace
             brakeAngle += brakeSpeed * 0.001F;
         }
         const float stopTarget = brakeLadrc.BrakingStopTarget();
-        Check(stopTarget > brakeLadrc.TrackingTarget() + 20.0F, "BrakingStopTarget leads current TD position");
+        Check(stopTarget > brakeLadrc.TrackingTarget() + 10.0F, "BrakingStopTarget leads current TD position");
         float minTdVel = 1e9F;
         float maxTdPos = brakeLadrc.TrackingTarget();
         for (int i = 0; i < 400; ++i)
@@ -1044,7 +1044,7 @@ namespace
                   .output_max        = 3.0F,
                   .disturbance_limit = 7200.0F,
                   .td_max_speed      = 850.0F,
-                  .td_max_accel      = 2600.0F,
+                  .td_max_accel      = 4500.0F,
               }),
               "Configure LADRC for prolonged external push release test");
         float pushAngle = 0.0F, pushSpeed = 0.0F;

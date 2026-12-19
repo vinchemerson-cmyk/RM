@@ -630,8 +630,11 @@ namespace
         if (motor == aimpitchMotor)
         {
             const float mitKd = useAimLadrc ? std::fmax(0.0F, ReadSysIdConfig().mit_kd) : 0.0F;
+            const float mitSpeedRadS = useAimLadrc
+                                           ? aim_pitchLadrc.TrackingVelocity() * angleMath::kDegToRad
+                                           : 0.0F;
             DMMotorSetMITDamping(motor, mitKd);
-            DMMotorSetMITSpeed(motor, 0.0F);
+            DMMotorSetMITSpeed(motor, mitSpeedRadS);
         }
         DMMotorSetMITTorque(motor, torqueNm); //设置扭矩
         EnableAxis(motor);
@@ -814,7 +817,9 @@ namespace
                                          (sysIdCfg.mode == static_cast<uint32_t>(gimbal::sysid::Mode::StepTest) ||
                                           sysIdCfg.mode == static_cast<uint32_t>(gimbal::sysid::Mode::MultiStep));
             DMMotorSetMITDamping(&motor, useLadrcDamping ? std::fmax(0.0F, sysIdCfg.mit_kd) : 0.0F);
-            DMMotorSetMITSpeed(&motor, 0.0F);
+            DMMotorSetMITSpeed(&motor, useLadrcDamping
+                                           ? aim_pitchLadrc.TrackingVelocity() * angleMath::kDegToRad
+                                           : 0.0F);
             DMMotorSetMITTorque(&motor, sysIdRes.torque_nm);
             EnableAxis(&motor);
             return PlatformPitchStatus::EncoderOnly;

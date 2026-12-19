@@ -249,7 +249,7 @@ inline constexpr float kAimPitchLadrcOmegaORadS       = 78.0F;
 inline constexpr float kAimPitchLadrcB0               = 2400.0F;
 inline constexpr float kAimPitchLadrcDisturbanceLimit = 7200.0F;
 inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 850.0F;
-inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 2600.0F;
+inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4500.0F;
 inline constexpr float kAimPitchLadrcMitKd             = 0.30F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&
