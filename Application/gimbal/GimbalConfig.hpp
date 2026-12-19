@@ -248,12 +248,12 @@ static_assert(kAimPitchHorizontalTorqueNm > -kAimPitchTorqueLimitNm &&
 /** @brief 小 Pitch LADRC 默认参数（高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼：等效刚度 0.540 N·m/deg，全 10.0 N·m 峰值抗扰）。 */
 inline constexpr bool  kAimPitchUseLadrcByDefault     = true;
 inline constexpr float kAimPitchLadrcOmegaCRadS       = 36.0F;
-inline constexpr float kAimPitchLadrcOmegaORadS       = 78.0F;
+inline constexpr float kAimPitchLadrcOmegaORadS       = 64.0F;
 inline constexpr float kAimPitchLadrcB0               = 2400.0F;
 inline constexpr float kAimPitchLadrcDisturbanceLimit = 24000.0F;
 inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 1300.0F;
-inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4500.0F;
-inline constexpr float kAimPitchLadrcMitKd             = 0.30F;
+inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 3600.0F;
+inline constexpr float kAimPitchLadrcMitKd             = 0.45F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&
               kAimPitchLadrcB0 > 0.0F && kAimPitchLadrcDisturbanceLimit > 0.0F &&

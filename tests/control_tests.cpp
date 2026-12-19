@@ -998,7 +998,7 @@ namespace
         // Verify BrakingStopTarget stops a manual ramp monotonically without pullback/reversal.
         LADRCInstance brakeLadrc;
         Check(brakeLadrc.Configure({
-                  .omega_o_rad_s     = 78.0F,
+                  .omega_o_rad_s     = 64.0F,
                   .omega_c_rad_s     = 36.0F,
                   .b0                = 2400.0F,
                   .sample_period_s   = 0.001F,
@@ -1006,7 +1006,7 @@ namespace
                   .output_max        = 3.0F,
                   .disturbance_limit = 7200.0F,
                   .td_max_speed      = 1300.0F,
-                  .td_max_accel      = 4500.0F,
+                  .td_max_accel      = 3600.0F,
               }),
               "Configure LADRC for stick-release braking test");
         float brakeAngle = 0.0F, brakeSpeed = 0.0F, rampTarget = 0.0F;
@@ -1036,7 +1036,7 @@ namespace
         // Verify releasing from a prolonged large hand deflection (-80 deg motor) does not slingshot past 0 deg.
         LADRCInstance holdLadrc;
         Check(holdLadrc.Configure({
-                  .omega_o_rad_s     = 78.0F,
+                  .omega_o_rad_s     = 64.0F,
                   .omega_c_rad_s     = 36.0F,
                   .b0                = 2400.0F,
                   .sample_period_s   = 0.001F,
@@ -1044,7 +1044,7 @@ namespace
                   .output_max        = 10.0F,
                   .disturbance_limit = 24000.0F,
                   .td_max_speed      = 1300.0F,
-                  .td_max_accel      = 4500.0F,
+                  .td_max_accel      = 3600.0F,
               }),
               "Configure LADRC for prolonged external push release test");
         float pushAngle = 0.0F, pushSpeed = 0.0F;
@@ -1059,8 +1059,8 @@ namespace
         }
         Near(holdTorque, 10.0F, 0.01F, "Prolonged external push saturates full holding torque");
 
-        // Release external push and verify bounded return speed and small overshoot (with MIT kd = 0.30).
-        constexpr float kMitKdNmPerDps = 0.30F * 0.01745329252F;
+        // Release external push and verify bounded return speed and small overshoot (with MIT kd = 0.45).
+        constexpr float kMitKdNmPerDps = 0.45F * 0.01745329252F;
         float maxOvershootDeg = -1e9F;
         float peakReturnDps   = 0.0F;
         for (int i = 0; i < 1000; ++i)
