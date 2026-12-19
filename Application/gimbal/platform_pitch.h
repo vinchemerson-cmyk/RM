@@ -15,6 +15,41 @@ namespace gimbal
         Unfold
     };
 
+    // 折叠前先锁止并回正 Yaw，按实际反馈时间戳计满稳态驻留时间后放行折叠。
+    struct FoldAlignment
+    {
+        bool     locked{}, aligned{}, settling{};
+        uint32_t firstTick{};
+
+        void Select(FoldCommand command, bool folded, bool unfolded)
+        {
+            if (command == FoldCommand::Fold || folded)
+                locked = true;
+            else if (command == FoldCommand::Unfold && unfolded)
+                locked = false;
+            if (!locked)
+                aligned = settling = false;
+        }
+
+        bool Update(bool valid, float errorDeg, float speedDps, uint32_t tick, uint32_t dwellTicks,
+                    float toleranceDeg, float maxSpeedDps)
+        {
+            if (!locked || !valid || !std::isfinite(errorDeg) || !std::isfinite(speedDps) ||
+                std::fabs(errorDeg) > toleranceDeg || std::fabs(speedDps) > maxSpeedDps)
+            {
+                aligned = settling = false;
+                return false;
+            }
+            if (!settling)
+            {
+                firstTick = tick;
+                settling  = true;
+            }
+            aligned = tick - firstTick >= dwellTicks;
+            return aligned;
+        }
+    };
+
     // 支持质心水平偏移与高度偏移（cos + sin 项）。姿态无效时仅保留原位置环。
     inline float PitchGravityNm(float horizontalNm, float levelDeg, bool fresh, float pitchDeg,
                                 float sineNm = 0.0F)

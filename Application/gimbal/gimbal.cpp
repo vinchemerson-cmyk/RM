@@ -143,6 +143,7 @@ namespace
     MotorAngleTarget          folding_pitchTarget{}; //foldingpitch的目标
     gimbal::PlatformPitchTarget    platformPitchTarget{};
     gimbal::UnfoldedPitchReference aimUnfoldedReference{};
+    gimbal::FoldAlignment          foldAlignment{};
     inline constexpr gimbal::UnfoldedAngleLimitConfig kAimPitchUnfoldedLimitCfg{
         .enabled = kAimPitchUnfoldedLimitsEnabled,
         .min_deg = kAimPitchUnfoldedMinDeg,
@@ -393,9 +394,10 @@ namespace
 
         if (yawMotor == nullptr)
             return;
-        const bool spinMode = !kChassisWheelTestEnabled && mode == chassis::Mode::Spin;
+        const bool homing   = foldAlignment.locked;
+        const bool spinMode = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::Spin;
         const bool compensateChassisYaw = spinMode ||
-            (!kChassisWheelTestEnabled && mode == chassis::Mode::GimbalFrame);
+            (!homing && !kChassisWheelTestEnabled && mode == chassis::Mode::GimbalFrame);
         imu::examen::EulerSample euler{};
         const bool attitudeAvailable = kYawUseExamenDuringSpin && spinMode && imu::examen::LatestEuler(euler);
         if (attitudeAvailable)
@@ -476,7 +478,7 @@ namespace
             return;
         }
         const auto yawSysIdCfg     = ReadYawSysIdConfig();
-        const bool yawSysIdAllowed = outputAllowed && !yawFaultLatched && yawLqi.IsConfigured() &&
+        const bool yawSysIdAllowed = !homing && outputAllowed && !yawFaultLatched && yawLqi.IsConfigured() &&
                                      OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
                                      encoderFresh && feedback.state == DM_STATE_ENABLE &&
                                      std::fabs(feedback.total_angle_deg) < 1e6F;
@@ -536,7 +538,13 @@ namespace
         yawOdometryEpoch = odometryEpoch;
         yawFeedbackSource = source;
         const float headingStick = (worldFeedback ? CommandDeadband(stick) : stick) * kYawStickToHeadingSign * frameSign;
-        if (!yawPositionTarget.Update(angle, epoch, headingStick, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS))
+        const bool targetValid = homing
+            ? yawPositionTarget.Home(
+                  angle,
+                  YawFoldHeadingErrorDeg(feedback.raw_angle, kChassisGimbalFrameOffsetDeg, kChassisGimbalFrameYawSign),
+                  epoch, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS)
+            : yawPositionTarget.Update(angle, epoch, headingStick, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS);
+        if (!targetValid)
         {
             stop();
             return;
@@ -580,7 +588,8 @@ namespace
                     bool             outputAllowed, const MotorAngleLimits& limits, float          stick,
                     float            targetRateDps, float                   dt_s, bool             positionMode = true,
                     float            pitchGravityNm = 0.0F,
-                    std::optional<gimbal::MotorTargetBounds> targetBounds = std::nullopt)
+                    std::optional<gimbal::MotorTargetBounds> targetBounds = std::nullopt,
+                    bool             captureHold = false)
     {
         if (motor == nullptr)
             return;
@@ -670,7 +679,7 @@ namespace
         }
 
         //防御代码
-        if (!target.Ready() || target.Epoch() != feedback.angle_epoch)
+        if (captureHold || !target.Ready() || target.Epoch() != feedback.angle_epoch)
         {
             const bool reverse = motor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE;
             if (!target.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
@@ -680,7 +689,7 @@ namespace
                 return;
             }
             lqi.Reset();
-            if (OutputRequested(*motor))
+            if (!captureHold && OutputRequested(*motor))
                 DMMotorStop(motor);
         }
 
@@ -727,6 +736,11 @@ namespace
                                            : 0.0F;
             DMMotorSetMITDamping(motor, mitKd);
             DMMotorSetMITSpeed(motor, mitSpeedRadS);
+        }
+        else if (motor == foldingpitchMotor)
+        {
+            DMMotorSetMITDamping(motor, kFoldingPitchMitKd);
+            DMMotorSetMITSpeed(motor, 0.0F);
         }
         DMMotorSetMITTorque(motor, torqueNm); //设置扭矩
         EnableAxis(motor);
@@ -1180,10 +1194,21 @@ namespace
                    ? PlatformPitchStatus::Tracking : PlatformPitchStatus::Lagging;
     }
 
-    void UpdatePitchAxes(const rc::RC_Data_s& remote, bool outputAllowed, float stick, float dt_s)
+    gimbal::FoldCommand FoldSelection(const rc::RC_Data_s& remote)
+    {
+        switch (remote.CH8_SWB_e)
+        {
+            case rc::CH_SW_Status_c::UP: return gimbal::FoldCommand::Fold;
+            case rc::CH_SW_Status_c::DOWN: return gimbal::FoldCommand::Unfold;
+            case rc::CH_SW_Status_c::MIDDLE: return gimbal::FoldCommand::Neutral;
+            default: return gimbal::FoldCommand::Disabled;
+        }
+    }
+
+    void UpdatePitchAxes(gimbal::FoldCommand command, bool outputAllowed, float stick, float dt_s)
     {
         static gimbal::PitchPresetHandoff presetHandoff;
-        const auto swb = remote.CH8_SWB_e;
+        static bool holdingForYaw = false;
         if constexpr (kPlatformMotorToPitchSign == 0)
         {
             // 保留手动控制以便标定方向。标定完成前禁止折叠电机推进。
@@ -1193,21 +1218,38 @@ namespace
             return;
         }
 
-        // constexpr bool foldingConfigured = kEnableFoldingPitch && kFoldingPitchPositionMode &&
-        //                                    kFoldingPitchFoldedRaw && kFoldingPitchUnfoldedRaw ;
-        // // &&
-        // //                                    kFoldingPitchAngleLimits.IsConfigured();
-        auto command = gimbal::FoldCommand::Disabled;
-        if (swb == rc::CH_SW_Status_c::MIDDLE)
-            command = gimbal::FoldCommand::Neutral;
-        else if (
-            // foldingConfigured &&
-            swb == rc::CH_SW_Status_c::UP)
-            command = gimbal::FoldCommand::Fold;
-        else if (
-            // foldingConfigured &&
-            swb == rc::CH_SW_Status_c::DOWN)
-            command = gimbal::FoldCommand::Unfold;
+        // 等待 Yaw 回正或折叠态中位保持时，仅在进入瞬间锁存当前双 Pitch 角度，避免重力下垂与误折。
+        const bool hold = outputAllowed && foldAlignment.locked &&
+                          (command == gimbal::FoldCommand::Neutral ||
+                           (command == gimbal::FoldCommand::Fold && !foldAlignment.aligned));
+        if (hold)
+        {
+            const bool capture = !holdingForYaw;
+            if (capture)
+            {
+                aim_pitchTarget.Reset();
+                folding_pitchTarget.Reset();
+                presetHandoff = {};
+            }
+            holdingForYaw = true;
+            const auto sysIdCfg = ReadSysIdConfig();
+            aimSysIdUseLadrc    = sysIdCfg.use_ladrc != 0U;
+            const float horizGravityNm = aimSysIdUseLadrc ? sysIdCfg.gravity_horizontal_nm : kAimPitchHorizontalTorqueNm;
+            const float levelGravityDeg = aimSysIdUseLadrc ? sysIdCfg.gravity_level_deg : kAimPitchLevelImuDeg;
+            const float sineGravityNm = aimSysIdUseLadrc ? sysIdCfg.gravity_sine_nm : kAimPitchGravitySineTorqueNm;
+            imu::examen::PitchSample sample{};
+            const bool fresh = InfantryInitialization::ENABLE_EXAMEN_IMU &&
+                               imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
+            const float gravity = gimbal::PitchGravityNm(horizGravityNm, levelGravityDeg, fresh,
+                                                         sample.pitch_deg, sineGravityNm);
+            UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, kEnableAimPitch, kAimPitchAngleLimits,
+                       0.0F, kAimPitchTargetRateDps, dt_s, true, gravity, std::nullopt, capture);
+            UpdateAxis(foldingpitchMotor, folding_pitchTarget, folding_pitchLqi, kEnableFoldingPitch,
+                       kFoldingPitchAngleLimits, 0.0F, kFoldingPitchTargetRateDps, dt_s, true, 0.0F,
+                       std::nullopt, capture);
+            return;
+        }
+        holdingForYaw = false;
 
         presetHandoff.Select(command, outputAllowed && stick != 0.0F);
         const bool manualAim = presetHandoff.ManualAim();
@@ -1550,6 +1592,7 @@ namespace
     void Task(void*)
     {
         const uint32_t frequency   = osKernelGetTickFreq();
+        const uint32_t dwellTicks  = (kFoldYawDwellMs * frequency + 999U) / 1000U;
         osDelay(5U);
         DMMotorClearError(aimpitchMotor);
         DMMotorClearError(foldingpitchMotor);
@@ -1596,7 +1639,24 @@ namespace
             if (yawOdometrySubscriber != nullptr)
                 (void)SubGetMessageWithTick(yawOdometrySubscriber, &yawOdometry, &yawOdometryTick);
             const auto chassisMode = robot::SelectChassisMode(remote, yawOutputAllowed);
-            if (yawStartup.Poll(yawStartupRetryTicks))
+            const auto foldCommand = FoldSelection(remote);
+            const auto folding = foldingpitchMotor ? FeedbackSnapshot(*foldingpitchMotor) : AxisFeedback{};
+            const bool freshFold = foldingpitchMotor && folding.angle_initialized &&
+                                   osKernelGetTickCount() - folding.last_update_tick <=
+                                       foldingpitchMotor->feedback_timeout_ms;
+            const auto nearPreset = [&](std::optional<uint16_t> raw)
+            {
+                return freshFold && raw &&
+                       std::abs(MotorEncoderDelta(*raw, folding.raw_angle)) <= kPitchUnfoldedToleranceCounts;
+            };
+            const bool wasLocked = foldAlignment.locked;
+            foldAlignment.Select(foldCommand, nearPreset(kFoldingPitchFoldedRaw),
+                                 nearPreset(kFoldingPitchUnfoldedRaw) &&
+                                     std::fabs(folding.speed_dps) <= kPitchSettledSpeedDps);
+            if (wasLocked != foldAlignment.locked)
+                yawPositionTarget.Reset();
+            const bool yawReady = yawStartup.Poll(yawStartupRetryTicks);
+            if (yawReady)
             {
                 if constexpr (kYawPositionMode)
                     UpdateYawPosition(yawOutputAllowed, chassisMode, yawStick, dt_s);
@@ -1610,10 +1670,16 @@ namespace
                     yawControlFeedback = FeedbackSnapshot(*yawMotor);
             }
 
+            foldAlignment.Update(
+                yawReady && yawOutputAllowed && yawControlRequested && kYawAngleLimits.calibrated,
+                YawFoldHeadingErrorDeg(yawControlFeedback.raw_angle, kChassisGimbalFrameOffsetDeg,
+                                       kChassisGimbalFrameYawSign),
+                yawControlFeedback.speed_dps, yawControlFeedback.last_update_tick,
+                dwellTicks, kFoldYawToleranceDeg, kFoldYawSettledDps);
             const bool aimReady = aimStartup.Poll(yawStartupRetryTicks);
             const bool foldingReady = foldingStartup.Poll(yawStartupRetryTicks);
             if (aimReady || foldingReady)
-                UpdatePitchAxes(remote, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
+                UpdatePitchAxes(foldCommand, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
             else
             {
                 aimSysIdActive = false;

@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "RobotConfig.hpp"
+#include "algorithm/angle_math.h"
 #include "fdcan.h"
 #include "main.h"
 #include "../../Modules/algorithm/LQI/lqi.h"
@@ -194,6 +195,10 @@ inline constexpr float kAimPitchPresetRateDps        = 196.0F;
 inline constexpr float kAimPitchLevelRateDps         = 20.0F; // 端点 IMU 水平微调最大推进速率，避免阶跃起振。
 inline constexpr float kFoldingPitchTargetRateDps    = 230.0F;
 inline constexpr float kFoldingPitchRecoveryRateDps  = 120.0F; // 断电倒下后从行程外拉回展开/折叠端的柔和恢复速度。
+// 折叠前先将 Yaw 沿最短弧回正至车体正前方并停稳，再放行大小 Pitch 折叠。
+inline constexpr float    kFoldYawToleranceDeg = 1.5F;
+inline constexpr float    kFoldYawSettledDps   = 5.0F;
+inline constexpr uint32_t kFoldYawDwellMs      = 30U;
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使平台在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
@@ -203,6 +208,12 @@ inline float YawRelativeHeadingFromEncoder(uint16_t rawAngle)
 {
     const float direction = (kYawMotorReverse ? -1.0F : 1.0F) * kYawMotorToHeadingSign;
     return MotorEncoderDelta(kYawZeroRaw, rawAngle) * (360.0F / 8192.0F) * direction;
+}
+
+/** @brief 计算相对车体正前方（含安装偏角）的有符号航向偏差，单位度，与 Yaw 电机逻辑角同向。 */
+inline float YawFoldHeadingErrorDeg(uint16_t rawAngle, float frameOffsetDeg, float frameYawSign)
+{
+    return angleMath::Wrap180(YawRelativeHeadingFromEncoder(rawAngle) + frameOffsetDeg * frameYawSign);
 }
 inline constexpr float kYawStickToHeadingSign  = 1.0F;
 // EXAMEN 航向角到俯视逆时针航向的符号，取决于传感器安装方向。

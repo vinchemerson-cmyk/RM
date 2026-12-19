@@ -322,6 +322,24 @@ namespace
 
         unfoldedRef.Update(false, false, false, true, 2170U, 1U, 95.36F);
         Check(!unfoldedRef.Active(), "Leaving unfold resets the unfolded zero latch");
+
+        // FoldAlignment locks Yaw until aligned to front and keeps it locked while folded/mid-unfold.
+        gimbal::FoldAlignment align{};
+        align.Select(FoldCommand::Fold, false, true);
+        Check(align.locked && !align.aligned, "Fold command locks Yaw before folding");
+        Check(!align.Update(true, 2.5F, 0.0F, 100U, 30U, 1.5F, 5.0F), "Outside tolerance does not align");
+        Check(!align.Update(true, 0.5F, 8.0F, 110U, 30U, 1.5F, 5.0F), "Excess speed does not align");
+        Check(!align.Update(true, 0.4F, 1.0F, 120U, 30U, 1.5F, 5.0F), "First settled frame starts dwell");
+        Check(!align.Update(true, 0.4F, 1.0F, 120U, 30U, 1.5F, 5.0F), "Repeated same tick cannot satisfy dwell");
+        Check(!align.Update(true, 0.4F, 1.0F, 149U, 30U, 1.5F, 5.0F), "Just before dwell time remains unaligned");
+        Check(align.Update(true, 0.4F, 1.0F, 150U, 30U, 1.5F, 5.0F) && align.aligned,
+              "Reaching dwell time with fresh ticks releases folding");
+        align.Select(FoldCommand::Neutral, true, false);
+        Check(align.locked, "Neutral while folded keeps Yaw locked");
+        align.Select(FoldCommand::Unfold, false, false);
+        Check(align.locked, "Mid-unfold keeps Yaw locked until unfolded endpoint settles");
+        align.Select(FoldCommand::Unfold, false, true);
+        Check(!align.locked && !align.aligned, "Settled unfold unlocks Yaw");
     }
 
     std::array<std::uint8_t, rc::sbus::kFrameLength> MakeSbusFrame(
@@ -424,6 +442,26 @@ namespace
         Check(target.Update(27, 2, 0, 120, 30, 0.01F), "Target recovers after data restored");
         Near(target.Target(), 27, 0, "Recovery anchors to current heading");
         Check(!target.Update(0, 0, 0, 120, 30, 0.01F), "Zero epoch rejected");
+
+        // InertialYawTarget::Home drives toward chassis front (raw=296 with kYawZeroRaw=4392, offset=180) along shortest arc.
+        gimbal::InertialYawTarget homeTarget;
+        float yawAngle = -723.85F; // Matches live bench reading near raw=87 (+9.185 deg from front raw=296).
+        float relErr = 9.185F;
+        for (int i = 0; i < 100; ++i)
+        {
+            Check(homeTarget.Home(yawAngle, relErr, 1U, 360.0F, 30.0F, 0.01F), "Home update succeeds");
+            const float delta = homeTarget.Target() - yawAngle;
+            yawAngle += delta;
+            relErr += delta;
+        }
+        Near(relErr, 0.0F, 0.001F, "Home converges relative heading error to zero (front)");
+        Near(homeTarget.Rate(), 0.0F, 0.001F, "Home zeroes velocity feedforward upon arrival");
+        homeTarget.Reset();
+        Check(homeTarget.Home(10.0F, -170.0F, 1U, 360.0F, 30.0F, 0.01F), "First Home tick anchors at current yaw");
+        Near(homeTarget.Target(), 10.0F, 0.001F, "First Home tick does not jump target");
+        Check(homeTarget.Home(10.0F, -170.0F, 1U, 360.0F, 30.0F, 0.01F), "Second Home tick advances across +/-180");
+        Check(homeTarget.Target() > 10.0F && homeTarget.Rate() > 0.0F,
+              "Home takes shortest arc from -170 deg toward 0 deg");
 
         const MotorAngleLimits travel{true, false, 8190U, -3.0F, 3.0F};
         for (bool reverse : {false, true})
