@@ -1438,11 +1438,19 @@ namespace
         const bool outputEnabled = outputAllowed && safety::ShouldOutput();
         const auto mode = robot::SelectChassisMode(remote, outputEnabled);
         const bool runRequested = mode != chassis::Mode::Disabled;
+        // 折叠锁止 Yaw 回正期间无法通过云台跟随带动底盘旋转；切换为底盘直控偏航，保持左杆平移 + 右杆转向与展开态同向。
+        const bool foldedDirectSteer = runRequested && foldAlignment.locked &&
+                                       (mode == chassis::Mode::GimbalFrame || mode == chassis::Mode::WorldFrame);
+        const auto publishedMode = foldedDirectSteer && mode == chassis::Mode::GimbalFrame
+                                       ? chassis::Mode::NoFollow
+                                       : mode;
         float          vx            = 0.0F,
-                       vy            = 0.0F;
+                       vy            = 0.0F,
+                       yawDps        = 0.0F;
         if (runRequested)
         {
-            const bool gimbalFrame    = mode == chassis::Mode::GimbalFrame || mode == chassis::Mode::Spin;
+            const bool gimbalFrame    = publishedMode == chassis::Mode::GimbalFrame ||
+                                        publishedMode == chassis::Mode::Spin;
             const auto forwardChannel = gimbalFrame ? kChassisFollowForwardChannel : kChassisForwardChannel;
             const auto leftChannel    = gimbalFrame ? kChassisFollowLeftChannel : kChassisLeftChannel;
 
@@ -1451,6 +1459,11 @@ namespace
                 kChassisForwardSign * kChassisMotionLimits.max_translation_mps;
             vy = CommandDeadband(rc::Normalize(remote.channels[leftChannel])) *
                 kChassisLeftSign * kChassisMotionLimits.max_translation_mps;
+            if (foldedDirectSteer)
+            {
+                yawDps = CommandDeadband(rc::Normalize(remote.channels[0])) *
+                         kYawStickToHeadingSign * kChassisGimbalFrameYawSign * kChassisFollowConfig.max_yaw_dps;
+            }
         }
         if (chassisCommandPublisher != nullptr)
         {
@@ -1458,7 +1471,8 @@ namespace
             //TODO:可以用Q10编码
             command.com_vx_mmps  = QuantizeCommand(vx, 1000.0F);
             command.com_vy_mmps  = QuantizeCommand(vy, 1000.0F);
-            command.mode         = static_cast<uint8_t>(mode);
+            command.com_yaw_ddps = QuantizeCommand(yawDps, 10.0F);
+            command.mode         = static_cast<uint8_t>(publishedMode);
             command.sequence     = ++chassisCommandSequence;
             (void)PubPushMessageAt(chassisCommandPublisher, &command, now);
         }
