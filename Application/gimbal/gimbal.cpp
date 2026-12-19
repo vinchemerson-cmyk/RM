@@ -669,16 +669,27 @@ namespace
         }
 
         const float previousTarget = folding_pitchTarget.Target();
+        const float relativeDeg = MotorEncoderDelta(limits.zero_raw, feedback.raw_angle) *
+                                  kFoldingPitchCountToDeg * (reverse ? -1.0F : 1.0F);
+        const float nominalLow  = reverse ? -std::max(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg)
+                                          : std::min(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg);
+        const float nominalHigh = reverse ? -std::min(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg)
+                                          : std::max(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg);
+        const bool recoveringFromSag = relativeDeg < nominalLow - 2.0F || relativeDeg > nominalHigh + 2.0F;
+        const float stepRateDps = recoveringFromSag ? kFoldingPitchRecoveryRateDps : kFoldingPitchTargetRateDps;
         if (!folding_pitchTarget.Contains(limits, feedback.total_angle_deg) ||
-            !folding_pitchTarget.StepToRaw(limits, *rawTarget, reverse, kFoldingPitchTargetRateDps, dt_s))
+            !folding_pitchTarget.StepToRaw(limits, *rawTarget, reverse, stepRateDps, dt_s))
         {
             stop();
             return false;
         }
 
         const float targetAngle = folding_pitchTarget.Target();
-        foldingControlTargetSpeedDps = (targetAngle - previousTarget) / dt_s;
+        const float targetSpeedDps = (targetAngle - previousTarget) / dt_s;
+        foldingControlTargetSpeedDps = targetSpeedDps;
         const float torqueNm = folding_pitchLqi.Update(targetAngle, feedback.total_angle_deg, feedback.speed_dps, dt_s);
+        DMMotorSetMITDamping(&motor, kFoldingPitchMitKd);
+        DMMotorSetMITSpeed(&motor, targetSpeedDps * angleMath::kDegToRad);
         DMMotorSetMITTorque(&motor, torqueNm);
         EnableAxis(&motor);
         return OutputRequested(motor) && !motor.enable_pending && feedback.state == DM_STATE_ENABLE &&

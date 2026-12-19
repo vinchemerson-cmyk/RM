@@ -149,17 +149,18 @@ inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
 inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 5757U;
 
 // 与位置环使用同一套相对零位的有符号角度。折叠和展开的计数顺序不固定。
-// 现有软件限位在两目标的外侧各留 7°，使目标本身位于行程内。
-inline constexpr float kFoldingPitchLimitMarginDeg = 7.0F;
-inline constexpr float kFoldingPitchCountToDeg     = 360.0F / 8192.0F;
-inline constexpr float kFoldingPitchFoldedDeg      =
+// 断电后折叠轴可能在重力下朝任意一侧倒下，外扩足够恢复余量（仍远离 ±180° 单圈跳变点）以支持重新上电自动回位展开。
+inline constexpr float kFoldingPitchUnfoldedMarginDeg = 55.0F;
+inline constexpr float kFoldingPitchFoldedMarginDeg   = 45.0F;
+inline constexpr float kFoldingPitchCountToDeg        = 360.0F / 8192.0F;
+inline constexpr float kFoldingPitchFoldedDeg         =
     MotorEncoderDelta(kFoldingPitchZeroRaw, kFoldingPitchFoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg;
 inline constexpr float kFoldingPitchUnfoldedDeg =
     MotorEncoderDelta(kFoldingPitchZeroRaw, kFoldingPitchUnfoldedRaw.value_or(0U)) * kFoldingPitchCountToDeg;
 inline constexpr float kFoldingPitchMinDeg =
-    std::min(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg) - kFoldingPitchLimitMarginDeg;
+    std::min(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg) - kFoldingPitchUnfoldedMarginDeg;
 inline constexpr float kFoldingPitchMaxDeg =
-    std::max(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg) + kFoldingPitchLimitMarginDeg;
+    std::max(kFoldingPitchFoldedDeg, kFoldingPitchUnfoldedDeg) + kFoldingPitchFoldedMarginDeg;
 
 inline constexpr MotorAngleLimits kFoldingPitchAngleLimits{
     .calibrated = kFoldingPitchFoldedRaw.has_value() && kFoldingPitchUnfoldedRaw.has_value(),
@@ -185,8 +186,9 @@ inline constexpr float kYawTargetRateDps      = 360.0F; // 与 pitch 一致。
 inline constexpr float kAimPitchTargetRateDps = 800.0F; // 约 201°/s IMU 跟随速度。
 
 // 自动折叠/展开的目标推进限速。全行程的指令用时约 0.72 s，余量留给电机跟踪。
-inline constexpr float kAimPitchPresetRateDps     = 780.0F;
-inline constexpr float kFoldingPitchTargetRateDps = 230.0F;
+inline constexpr float kAimPitchPresetRateDps        = 780.0F;
+inline constexpr float kFoldingPitchTargetRateDps    = 230.0F;
+inline constexpr float kFoldingPitchRecoveryRateDps  = 120.0F; // 断电倒下后从行程外拉回展开/折叠端的柔和恢复速度。
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使平台在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。
@@ -223,9 +225,13 @@ static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTarge
 inline constexpr float kYawSpeedTestMaxDps        = 60.0F;
 inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 
-/** @brief 云台控制周期及 LQI 转矩限幅；DM 增益必须重新整定后才能实车运动。 */
-inline constexpr float kGimbalControlPeriodS = 0.001F;
-inline constexpr float kGimbalTorqueLimitNm  = 3.0F; //额定3.5
+/** @brief 云台控制周期及转矩限幅；DM4340 折叠轴独立使用更高转矩上限与电机端 MIT 阻尼。 */
+inline constexpr float kGimbalControlPeriodS      = 0.001F;
+inline constexpr float kGimbalTorqueLimitNm       = 3.0F; // DM4310 额定 3.5
+inline constexpr float kFoldingPitchTorqueLimitNm = 6.5F; // DM4340 额定 ~9 N·m，MIT 协议量程 ±10 N·m
+inline constexpr float kFoldingPitchMitKd         = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
+static_assert(kFoldingPitchTorqueLimitNm > 0.0F && kFoldingPitchTorqueLimitNm <= 10.0F &&
+              kFoldingPitchMitKd >= 0.0F && kFoldingPitchMitKd <= 5.0F);
 // 过障平台小 Pitch 的两项重力补偿（±28° IMU 全行程实测拟合：-0.60*cos + 0.36*sin N·m），均设为 0 关闭补偿。
 inline constexpr float kAimPitchHorizontalTorqueNm  = -0.60F;
 inline constexpr float kAimPitchGravitySineTorqueNm = 0.36F;
@@ -301,18 +307,18 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
 };
 
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
-    .k_angle            = 0.35F,
-    .k_speed            = 0.006F,
-    .k_integral         = 0.1F,
+    .k_angle            = 1.20F,
+    .k_speed            = 0.025F,
+    .k_integral         = 0.40F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
     .r_current          = 0.5F,
     .sample_period_s    = kGimbalControlPeriodS,
-    .output_min_a       = -kGimbalTorqueLimitNm,
-    .output_max_a       = kGimbalTorqueLimitNm,
-    .integral_min_deg_s = -20.0F,
-    .integral_max_deg_s = 20.0F
+    .output_min_a       = -kFoldingPitchTorqueLimitNm,
+    .output_max_a       = kFoldingPitchTorqueLimitNm,
+    .integral_min_deg_s = -10.0F,
+    .integral_max_deg_s = 10.0F
 };
 
 // yaw 配置；
