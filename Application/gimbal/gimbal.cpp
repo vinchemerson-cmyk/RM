@@ -508,8 +508,6 @@ namespace
             return;
         }
         yawSysIdActive = false;
-        DMMotorSetMITDamping(yawMotor, 0.0F);
-        DMMotorSetMITSpeed(yawMotor, 0.0F);
         const bool worldFeedback = useOdometry || useInertial;
         const float frameSign = worldFeedback ? kChassisGimbalFrameYawSign : 1.0F;
         const float motorToHeadingSign = kYawMotorToHeadingSign * frameSign;
