@@ -565,6 +565,12 @@ namespace
             stop();
             return;
         }
+        // 非小陀螺纯惯性模式下启用 20 kHz 电机端阻尼并配合相对速度前馈，增强抗扰且不拖慢手控/随动。
+        const bool useYawMitDamping = !useInertial;
+        DMMotorSetMITDamping(yawMotor, useYawMitDamping ? kYawMitKd : 0.0F);
+        DMMotorSetMITSpeed(yawMotor, useYawMitDamping
+                                         ? motorRateRefDps * motorToHeadingSign * angleMath::kDegToRad
+                                         : 0.0F);
         DMMotorSetMITTorque(yawMotor, motorTorque);
         yawControlRequested = true;
         yawStabilizing = useInertial;

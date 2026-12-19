@@ -220,7 +220,7 @@ inline float YawFoldHeadingErrorDeg(uint16_t rawAngle, float frameOffsetDeg, flo
 inline constexpr float kYawStickToHeadingSign  = 1.0F;
 // EXAMEN 航向角到俯视逆时针航向的符号，取决于传感器安装方向。
 inline constexpr float kExamenYawToHeadingSign = 1.0F;
-inline constexpr float kYawMaxTargetLeadDeg    = 30.0F;
+inline constexpr float kYawMaxTargetLeadDeg    = 45.0F; // 放宽至 ±45°，防止强外力冲击拖偏 Yaw 目标零位。
 
 /**
  * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
@@ -246,12 +246,14 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 /** @brief 云台控制周期及转矩限幅；Yaw/小 Pitch 使用 DM4310 协议峰值 ±10 N·m，大 Pitch 使用 DM4340 ±25 N·m（TMAX=28）。 */
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
-inline constexpr float kAimPitchTorqueLimitNm       = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
+inline constexpr float kYawMitKd                  = 0.80F; // Yaw 电机端 20 kHz 无源抗扰阻尼 N·m/(rad/s)（配合相对速度前馈）
+inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
 inline constexpr float kAimPitchPresetMitKd         = 0.65F; // 小 Pitch 折叠/展开与端点调平电机端 20 kHz 无源阻尼 N·m/(rad/s)
 inline constexpr float kFoldingPitchTorqueLimitNm   = 25.0F; // 大 Pitch DM4340 峰值限幅（驱动器 TMAX 已设为 ±28 N·m）
 inline constexpr float kFoldingPitchMitKd           = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
 static_assert(kGimbalTorqueLimitNm > 0.0F && kGimbalTorqueLimitNm <= 10.0F &&
+              kYawMitKd >= 0.0F && kYawMitKd <= 5.0F &&
               kAimPitchTorqueLimitNm > 0.0F && kAimPitchTorqueLimitNm <= 10.0F &&
               kAimPitchPresetTorqueLimitNm > 0.0F && kAimPitchPresetTorqueLimitNm <= kAimPitchTorqueLimitNm &&
               kAimPitchPresetMitKd >= 0.0F && kAimPitchPresetMitKd <= 5.0F &&
@@ -346,10 +348,10 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .integral_max_deg_s = 10.0F
 };
 
-// yaw 配置；
+// yaw 配置（配合电机端 kYawMitKd = 0.80 N·m/(rad/s)，等效阻尼比 ζ≈0.75，大幅压低重击回弹超调）；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
     .k_angle            = 0.60F,
-    .k_speed            = 0.020F,
+    .k_speed            = 0.032F,
     .k_integral         = 0.1F,
     .q_angle            = 0.12F,
     .q_speed            = 0.000278F,
