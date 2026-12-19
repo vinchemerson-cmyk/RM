@@ -1019,12 +1019,13 @@ namespace
             if (!OutputRequested(motor) || motor.enable_pending || feedback.state != DM_STATE_ENABLE)
                 return PlatformPitchStatus::Enabling;
 
-            const float maxStep = kAimPitchPresetRateDps * dt_s;
+            const float rateDps = levelRequested ? kAimPitchLevelRateDps : kAimPitchPresetRateDps;
+            const float maxStep = rateDps * dt_s;
             const float step = std::clamp(destination - previousTarget, -maxStep, maxStep);
-            const float target = aim_pitchTarget.Step(limits, step / maxStep, kAimPitchPresetRateDps, dt_s);
+            const float target = aim_pitchTarget.Step(limits, step / maxStep, rateDps, dt_s);
             aimControlTargetSpeedDps = (target - previousTarget) / dt_s;
             DMMotorSetMITDamping(&motor, kAimPitchPresetMitKd);
-            DMMotorSetMITSpeed(&motor, aimControlTargetSpeedDps * angleMath::kDegToRad);
+            DMMotorSetMITSpeed(&motor, levelRequested ? 0.0F : aimControlTargetSpeedDps * angleMath::kDegToRad);
             const float presetTorqueNm = std::clamp(
                 aim_pitchLqi.Update(target, feedback.total_angle_deg, feedback.speed_dps, dt_s, gravityNm),
                 -kAimPitchPresetTorqueLimitNm, kAimPitchPresetTorqueLimitNm);

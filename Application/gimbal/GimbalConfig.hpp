@@ -191,6 +191,7 @@ inline constexpr float kAimPitchTargetRateDps = 300.0F; // 真实 1:1 俯仰角�
 
 // 自动折叠/展开的目标推进限速。全行程约 78.5°，指令用时约 0.40 s，余量留给电机跟踪。
 inline constexpr float kAimPitchPresetRateDps        = 196.0F;
+inline constexpr float kAimPitchLevelRateDps         = 20.0F; // 端点 IMU 水平微调最大推进速率，避免阶跃起振。
 inline constexpr float kFoldingPitchTargetRateDps    = 230.0F;
 inline constexpr float kFoldingPitchRecoveryRateDps  = 120.0F; // 断电倒下后从行程外拉回展开/折叠端的柔和恢复速度。
 
@@ -234,7 +235,7 @@ inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
 inline constexpr float kAimPitchTorqueLimitNm       = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
-inline constexpr float kAimPitchPresetMitKd         = 0.30F; // 小 Pitch 折叠/展开与端点调平电机端阻尼 N·m/(rad/s)
+inline constexpr float kAimPitchPresetMitKd         = 0.65F; // 小 Pitch 折叠/展开与端点调平电机端 20 kHz 无源阻尼 N·m/(rad/s)
 inline constexpr float kFoldingPitchTorqueLimitNm   = 25.0F; // 大 Pitch DM4340 峰值限幅（驱动器 TMAX 已设为 ±28 N·m）
 inline constexpr float kFoldingPitchMitKd           = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
 static_assert(kGimbalTorqueLimitNm > 0.0F && kGimbalTorqueLimitNm <= 10.0F &&
@@ -301,11 +302,11 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
     output_min_a/max_a              转矩饱和，单位实际是 N·m。超过后输出被削平，条件积分抗饱和同时生效
     integral_min_deg_s/max_deg_s    积分状态的限幅，0 表示禁用积分；
 */
-//pitch 独立 LQI 增益（真实 1:1 角度单位，ζ≈0.91 临界阻尼）：位置项 N·m/度，速度项 N·m/(度/秒)。
+//pitch 独立 LQI 增益（真实 1:1 角度单位；阻尼主由 20 kHz 电机端 mit_kd 承担，避免 CAN+fbw=40Hz 相位滞后激发 25 Hz 抖振）。
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
-    .k_angle            = 0.55F,
-    .k_speed            = 0.055F,
-    .k_integral         = 0.15F,
+    .k_angle            = 0.35F,
+    .k_speed            = 0.005F,
+    .k_integral         = 0.10F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
