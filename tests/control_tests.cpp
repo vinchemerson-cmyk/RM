@@ -577,6 +577,22 @@ namespace
                  -160.0F, 0.001F, "Inertial projection wraps across +-180 deg");
         }
 
+        // Yaw stick-release braking anchor trims slewing lead to short physical stop distance.
+        {
+            gimbal::InertialYawTarget brakeTarget;
+            Check(brakeTarget.Update(10.0F, 1U, 0.0F, 360.0F, 45.0F, 0.001F), "Init brake target");
+            for (int i = 0; i < 40; ++i)
+                Check(brakeTarget.Update(10.0F, 1U, 1.0F, 360.0F, 45.0F, 0.001F), "Advance leading target");
+            Check(brakeTarget.Target() > 20.0F, "Target leads while slewing");
+            Check(brakeTarget.AnchorBrake(12.0F, 200.0F, 1U, 5000.0F, 45.0F), "AnchorBrake succeeds");
+            Near(brakeTarget.Target(), 16.0F, 0.001F, "AnchorBrake trims lead to v^2/(2a) = 4 deg");
+            Near(brakeTarget.Rate(), 0.0F, 0.0F, "AnchorBrake zeros target rate");
+            Check(brakeTarget.AnchorBrake(12.0F, -100.0F, 1U, 5000.0F, 45.0F), "AnchorBrake supports negative speed");
+            Near(brakeTarget.Target(), 11.0F, 0.001F, "AnchorBrake trims negative speed symmetrically");
+            Check(!brakeTarget.AnchorBrake(12.0F, 100.0F, 2U, 5000.0F, 45.0F), "AnchorBrake rejects mismatched epoch");
+            Check(!brakeTarget.AnchorBrake(12.0F, 100.0F, 1U, 0.0F, 45.0F), "AnchorBrake rejects non-positive accel");
+        }
+
         chassis::YawOdometry odometry{.heading_cdeg = -18000, .epoch = 3, .version = chassis::kYawOdometryVersion};
         Check(chassis::YawOdometryValid(odometry), "Wheel odometry has a valid heading reference");
         chassis::YawFollowState goal{.flags = chassis::kYawFollowHeadingTargetValid,

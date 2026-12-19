@@ -71,6 +71,23 @@ namespace gimbal
             [[nodiscard]] float Target() const { return target_deg_; }
             [[nodiscard]] float Rate() const { return rate_dps_; }
 
+            /** @brief 松杆瞬时按给定减速度将目标收紧至短距刹车终点，清除转动残留超前量。 */
+            bool AnchorBrake(float headingDeg, float speedDps, uint32_t referenceEpoch,
+                             float brakeAccelDps2, float maxLeadDeg)
+            {
+                if (!ready_ || epoch_ != referenceEpoch || !std::isfinite(headingDeg) ||
+                    !std::isfinite(speedDps) || !std::isfinite(brakeAccelDps2) ||
+                    !std::isfinite(maxLeadDeg) || brakeAccelDps2 <= 0.0F ||
+                    maxLeadDeg <= 0.0F || maxLeadDeg >= 180.0F)
+                {
+                    return false;
+                }
+                const float stopLead = (speedDps * std::fabs(speedDps)) / (2.0F * brakeAccelDps2);
+                target_deg_ = headingDeg + std::clamp(stopLead, -maxLeadDeg, maxLeadDeg);
+                rate_dps_   = 0.0F;
+                return true;
+            }
+
             // 相对车身正前方回正，沿最短弧推进目标；到达零位后不再注入速度前馈。
             bool Home(float angle, float relative, uint32_t epoch, float rate, float lead, float dt)
             {

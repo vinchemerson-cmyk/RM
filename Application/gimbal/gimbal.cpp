@@ -141,6 +141,7 @@ namespace
     float                     yawFollowTargetDeg{};
     gimbal::WorldYaw          yawWorldFeedback{};
     bool                      yawStabilizing{}, yawControlRequested{}, yawFaultLatched{};
+    bool                      yawManualStickActive{};
     MotorAngleTarget          aim_pitchTarget{};     //aimpitch的目标
     MotorAngleTarget          folding_pitchTarget{}; //foldingpitch的目标
     gimbal::PlatformPitchTarget    platformPitchTarget{};
@@ -446,6 +447,7 @@ namespace
             yawLqi.Reset();
             yawLadrc.Reset();
             yawSysIdActive = false;
+            yawManualStickActive = false;
             DMMotorSetMITDamping(yawMotor, 0.0F);
             DMMotorSetMITSpeed(yawMotor, 0.0F);
             if (OutputRequested(*yawMotor))
@@ -504,6 +506,7 @@ namespace
         if (yawSysIdRes.active)
         {
             yawSysIdActive           = true;
+            yawManualStickActive     = false;
             yawSysIdTargetDeg        = yawSysIdRes.target_deg;
             yawControlTargetSpeedDps = yawSysIdRes.target_vel_dps;
             DMMotorSetMITDamping(yawMotor, yawSysIdRes.mit_kd);
@@ -534,13 +537,23 @@ namespace
         const uint32_t epoch = useInertial ? yawControlAttitude.reference_epoch : feedback.angle_epoch;
         const uint16_t odometryEpoch = useOdometry ? yawOdometry.epoch : 0U;
         if (yawFeedbackSource != source || yawReferenceEpoch != epoch || yawOdometryEpoch != odometryEpoch)
+        {
             yawPositionTarget.Reset();
+            yawManualStickActive = false;
+        }
         if (!yawPositionTarget.Ready())
             yawLqi.Reset();
         yawReferenceEpoch = epoch;
         yawOdometryEpoch = odometryEpoch;
         yawFeedbackSource = source;
         const float headingStick = (worldFeedback ? CommandDeadband(stick) : stick) * kYawStickToHeadingSign * frameSign;
+        const bool yawStickReleased = !homing && yawManualStickActive && headingStick == 0.0F;
+        yawManualStickActive = !homing && headingStick != 0.0F;
+        if (yawStickReleased &&
+            yawPositionTarget.AnchorBrake(angle, speed, epoch, kYawBrakeAccelDps2, kYawMaxTargetLeadDeg))
+        {
+            yawLqi.Reset();
+        }
         const bool targetValid = homing
             ? yawPositionTarget.Home(
                   angle,
@@ -1683,6 +1696,7 @@ namespace
                 yawStabilizing = false;
                 yawControlRequested = false;
                 yawFollowOdometryEpoch = 0U;
+                yawManualStickActive = false;
                 yawControlTargetSpeedDps = 0.0F;
                 if (yawMotor != nullptr)
                     yawControlFeedback = FeedbackSnapshot(*yawMotor);
@@ -1716,6 +1730,7 @@ namespace
                     yawFaultLatched = true;
                     yawStabilizing  = false;
                     yawFollowOdometryEpoch = 0U;
+                    yawManualStickActive = false;
                     yawPositionTarget.Reset();
                     yawLqi.Reset();
                 }

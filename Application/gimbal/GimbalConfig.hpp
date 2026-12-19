@@ -222,6 +222,7 @@ inline constexpr float kYawStickToHeadingSign  = 1.0F;
 // EXAMEN 航向角到俯视逆时针航向的符号，取决于传感器安装方向。
 inline constexpr float kExamenYawToHeadingSign = 1.0F;
 inline constexpr float kYawMaxTargetLeadDeg    = 45.0F; // 放宽至 ±45°，防止强外力冲击拖偏 Yaw 目标零位。
+inline constexpr float kYawBrakeAccelDps2      = 5000.0F; // 松杆瞬时硬刹目标规划减速度 (°/s²)，消除残留超前滑行且避免反向回弹。
 
 /**
  * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
@@ -247,7 +248,7 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 /** @brief 云台控制周期及转矩限幅；Yaw/小 Pitch 使用 DM4310 协议峰值 ±10 N·m，大 Pitch 使用 DM4340 ±25 N·m（TMAX=28）。 */
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
-inline constexpr float kYawMitKd                  = 2.50F; // Yaw 电机端 20 kHz 零延迟抗扰阻尼 N·m/(rad/s)（ζ≈0.91 临界阻尼）
+inline constexpr float kYawMitKd                  = 3.40F; // Yaw 电机端 20 kHz 零延迟抗扰阻尼 N·m/(rad/s)（配合 k_angle=1.20 保持 ζ≈0.87 临界阻尼）
 inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
 inline constexpr float kAimPitchPresetMitKd         = 0.65F; // 小 Pitch 折叠/展开与端点调平电机端 20 kHz 无源阻尼 N·m/(rad/s)
@@ -275,7 +276,7 @@ inline constexpr float kAimPitchLadrcOmegaORadS       = 64.0F;
 inline constexpr float kAimPitchLadrcB0               = 603.0F;
 inline constexpr float kAimPitchLadrcDisturbanceLimit = 6030.0F;
 inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 330.0F;
-inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 905.0F;
+inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4000.0F; // 约 66% 峰值力矩，满杆松手 ~75 ms 干脆刹停且无超调。
 inline constexpr float kAimPitchLadrcMitKd             = 0.45F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&
@@ -349,10 +350,10 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .integral_max_deg_s = 10.0F
 };
 
-// yaw 配置（阻尼主由 20 kHz 电机端 kYawMitKd = 2.50 承担，等效阻尼比 ζ≈0.91 消除回弹，同时保持 500 Hz CAN 侧 k_speed=0.012 避开 25 Hz 抖振；
+// yaw 配置（阻尼主由 20 kHz 电机端 kYawMitKd = 3.40 承担，配合 k_angle = 1.20 维持 ζ≈0.87 高刚度无回弹，同时保持 500 Hz CAN 侧 k_speed=0.012 避开 25 Hz 抖振；
 // 小幅抗饱和积分最大 ±0.6 N·m 用于消除库仑静摩擦残留静差）；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
-    .k_angle            = 0.60F,
+    .k_angle            = 1.20F,
     .k_speed            = 0.012F,
     .k_integral         = 0.20F,
     .q_angle            = 0.12F,
@@ -366,8 +367,8 @@ inline constexpr LQI_Init_Config_s kYawLqiConfig{
     .integral_max_deg_s = 3.0F
 };
 
-// 仅 yaw 正常位置模式使用；目标变化率前馈，单位 N·m/(度/秒)。
-inline constexpr float kYawTargetSpeedFeedforwardNmPerDps = 0.002F;
+// 仅 yaw 正常位置模式使用；目标变化率前馈，单位 N·m/(度/秒)，匹配 k_speed 抵消转动阻尼滞后。
+inline constexpr float kYawTargetSpeedFeedforwardNmPerDps = 0.012F;
 static_assert(kYawTargetSpeedFeedforwardNmPerDps >= 0.0F &&
               kYawTargetSpeedFeedforwardNmPerDps <= kGimbalTorqueLimitNm / kYawTargetRateDps);
 
