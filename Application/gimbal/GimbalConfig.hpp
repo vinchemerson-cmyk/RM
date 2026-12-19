@@ -248,7 +248,9 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 /** @brief 云台控制周期及转矩限幅；Yaw/小 Pitch 使用 DM4310 协议峰值 ±10 N·m，大 Pitch 使用 DM4340 ±25 N·m（TMAX=28）。 */
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
-inline constexpr float kYawMitKd                  = 3.40F; // Yaw 电机端 20 kHz 零延迟抗扰阻尼 N·m/(rad/s)（配合 k_angle=1.20 保持 ζ≈0.87 临界阻尼）
+inline constexpr float kYawMitKd                  = 2.50F; // Yaw 退化为编码器/里程计闭环时的 20 kHz 电机端阻尼 N·m/(rad/s)
+inline constexpr float kYawInertialMitKd          = 0.40F; // Yaw EXAMEN 惯性闭环下的轻电机阻尼（兼顾高频裕度并解耦底盘 4.8 Hz 晃动）
+inline constexpr float kYawInertialSpeedGainNmPerDps = 0.048F; // Yaw EXAMEN 惯性“天钩”对地速度阻尼 N·m/(°/s)，压制 4.8 Hz 晃动与甩杆超速
 inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
 inline constexpr float kAimPitchPresetMitKd         = 0.65F; // 小 Pitch 折叠/展开与端点调平电机端 20 kHz 无源阻尼 N·m/(rad/s)
@@ -256,6 +258,8 @@ inline constexpr float kFoldingPitchTorqueLimitNm   = 25.0F; // 大 Pitch DM4340
 inline constexpr float kFoldingPitchMitKd           = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
 static_assert(kGimbalTorqueLimitNm > 0.0F && kGimbalTorqueLimitNm <= 10.0F &&
               kYawMitKd >= 0.0F && kYawMitKd <= 5.0F &&
+              kYawInertialMitKd >= 0.0F && kYawInertialMitKd <= 5.0F &&
+              kYawInertialSpeedGainNmPerDps >= 0.0F && kYawInertialSpeedGainNmPerDps <= 0.10F &&
               kAimPitchTorqueLimitNm > 0.0F && kAimPitchTorqueLimitNm <= 10.0F &&
               kAimPitchPresetTorqueLimitNm > 0.0F && kAimPitchPresetTorqueLimitNm <= kAimPitchTorqueLimitNm &&
               kAimPitchPresetMitKd >= 0.0F && kAimPitchPresetMitKd <= 5.0F &&
@@ -350,10 +354,10 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .integral_max_deg_s = 10.0F
 };
 
-// yaw 配置（阻尼主由 20 kHz 电机端 kYawMitKd = 3.40 承担，配合 k_angle = 1.20 维持 ζ≈0.87 高刚度无回弹，同时保持 500 Hz CAN 侧 k_speed=0.012 避开 25 Hz 抖振；
-// 小幅抗饱和积分最大 ±0.6 N·m 用于消除库仑静摩擦残留静差）；
+// yaw 配置（EXAMEN 惯性闭环时主阻尼由对地天钩阻尼 kYawInertialSpeedGainNmPerDps = 0.048 + 轻电机阻尼 kYawInertialMitKd = 0.40 承担，
+// 退化为编码器/里程计闭环时保持 k_speed = 0.012 + kYawMitKd = 2.50 避开 25 Hz 抖振；小幅抗饱和积分最大 ±0.6 N·m 消除静摩擦静差）；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
-    .k_angle            = 1.20F,
+    .k_angle            = 0.90F,
     .k_speed            = 0.012F,
     .k_integral         = 0.20F,
     .q_angle            = 0.12F,
@@ -367,8 +371,8 @@ inline constexpr LQI_Init_Config_s kYawLqiConfig{
     .integral_max_deg_s = 3.0F
 };
 
-// 仅 yaw 正常位置模式使用；目标变化率前馈，单位 N·m/(度/秒)，匹配 k_speed 抵消转动阻尼滞后。
-inline constexpr float kYawTargetSpeedFeedforwardNmPerDps = 0.012F;
+// 仅 yaw 正常位置模式使用；相对电机转速的微弱轴承粘性前馈，单位 N·m/(度/秒)。
+inline constexpr float kYawTargetSpeedFeedforwardNmPerDps = 0.0015F;
 static_assert(kYawTargetSpeedFeedforwardNmPerDps >= 0.0F &&
               kYawTargetSpeedFeedforwardNmPerDps <= kGimbalTorqueLimitNm / kYawTargetRateDps);
 

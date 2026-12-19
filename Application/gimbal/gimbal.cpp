@@ -571,9 +571,14 @@ namespace
         const float motorRateRefDps = std::clamp(yawControlTargetSpeedDps - bodyRateDps,
                                                  -kYawTargetRateDps, kYawTargetRateDps);
 
-        //YAW的前馈力矩
-        const float headingTorque = yawLqi.Update(yawPositionTarget.Target(), angle, speed, dtS,
-                                                  kYawTargetSpeedFeedforwardNmPerDps * motorRateRefDps);
+        // 对地速度阻尼 + 对地目标速度前馈合为 -k_speed_eff * (speed - yawControlTargetSpeedDps)，
+        // 松杆时零虚假前馈，推杆超速时强力限速；相对电机转速仅保留微弱轴承粘性补偿。
+        const float effectiveSpeedGain = useInertial ? kYawInertialSpeedGainNmPerDps : kYawLqiConfig.k_speed;
+        const float extraInertialDampingNm = -(effectiveSpeedGain - kYawLqiConfig.k_speed) * speed;
+        const float yawFeedforwardNm = extraInertialDampingNm +
+                                       effectiveSpeedGain * yawControlTargetSpeedDps +
+                                       kYawTargetSpeedFeedforwardNmPerDps * motorRateRefDps;
+        const float headingTorque = yawLqi.Update(yawPositionTarget.Target(), angle, speed, dtS, yawFeedforwardNm);
         const float motorTorque = headingTorque * motorToHeadingSign;
         if (!kYawAngleLimits.AllowsSpeed(feedback.raw_angle,
                                          yawMotor->motor_reverse_flag == MOTOR_DIRECTION_REVERSE, motorTorque))
@@ -581,9 +586,10 @@ namespace
             stop();
             return;
         }
-        // 非小陀螺模式下启用 20 kHz 电机端阻尼并配合相对速度前馈，增强抗扰且不拖慢手控/随动。
+        // 非小陀螺模式下启用 20 kHz 电机端阻尼：EXAMEN 惯性闭环用轻阻尼解耦底盘晃动，退化模式用强电机阻尼。
         const bool useYawMitDamping = !spinMode;
-        DMMotorSetMITDamping(yawMotor, useYawMitDamping ? kYawMitKd : 0.0F);
+        const float yawMitKd = useInertial ? kYawInertialMitKd : kYawMitKd;
+        DMMotorSetMITDamping(yawMotor, useYawMitDamping ? yawMitKd : 0.0F);
         DMMotorSetMITSpeed(yawMotor, useYawMitDamping
                                          ? motorRateRefDps * motorToHeadingSign * angleMath::kDegToRad
                                          : 0.0F);
