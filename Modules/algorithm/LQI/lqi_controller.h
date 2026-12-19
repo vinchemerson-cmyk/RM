@@ -31,6 +31,7 @@ class LQIController
 		[[nodiscard]] float Integral() const { return integral_deg_s_; }
 		[[nodiscard]] float PositionCurrent() const { return position_current_a_; }
 		[[nodiscard]] float SpeedCurrent() const { return speed_current_a_; }
+		[[nodiscard]] float SpeedGain() const { return config_.k_speed; }
 
 	private:
 		LQI_Init_Config_s config_{};

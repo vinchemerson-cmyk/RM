@@ -14,6 +14,8 @@
 #include "chassis/chassis_follow.h"
 #include "gimbal/yaw_control.h"
 #include "gimbal/platform_pitch.h"
+#include "gimbal/AimPitchSysId.hpp"
+#include "gimbal/YawSineSysId.hpp"
 #include "motor/target.h"
 #include "remote_command.h"
 #include "communication/encoder_telemetry.h"
@@ -118,6 +120,8 @@ namespace
         Near(PitchGravityNm(-0.33F, 0, true, 85), 0, 0, "Reject extreme tilt");
         Near(PitchGravityNm(-0.33F, 0, true, NAN), 0, 0, "Reject invalid tilt");
         Near(PitchGravityNm(0, 0, true, 0), 0, 0, "Gravity can be disabled");
+        Near(PitchGravityNm(-0.60F, 0.0F, true, 30.0F, 0.36F), -0.60F * std::cos(0.5235987756F) + 0.18F,
+             0.001F, "Two-term gravity model adds shifted COM sine term");
         LQI_Init_Config_s cfg{};
         cfg.k_angle = 1;
         cfg.sample_period_s = 0.001F;
@@ -173,6 +177,63 @@ namespace
             const float reverseReference = gimbal::PitchArcReferenceDeg(midpoint, unfolded, unfoldedDeg, scale);
             Near(gimbal::PitchArcTargetDeg(midpoint, folded, reverseReference, scale), foldedDeg, 0.001F,
                  "Fold returns through the same arc to the original encoder turn");
+
+            // ResolvePitchArcReferenceDeg disambiguates 360 deg turns across the raw=2627 jump cut.
+            constexpr float kGear = 3.974F;
+            const int motorToPitchSign = direction > 0.0F ? +1 : -1;
+            const float signedGear = static_cast<float>(motorToPitchSign) * kGear;
+            // 1) Unfolded and manually aimed to -25 deg IMU (crosses raw=2627 cut by ~20 deg IMU).
+            const float pitchedDownDeg = unfoldedDeg - 25.0F * signedGear;
+            const uint16_t pitchedDownRaw = static_cast<uint16_t>(
+                (static_cast<int>(unfolded) - static_cast<int>(std::lround(25.0F * kGear / gimbal::kPitchCountToDeg)) +
+                 8192) % 8192);
+            const float resolvedDownRef = gimbal::ResolvePitchArcReferenceDeg(
+                folded, unfolded, pitchedDownRaw, pitchedDownDeg, scale,
+                false, true, true, -25.0F, 0.0F, motorToPitchSign, kGear);
+            Near(resolvedDownRef, reference, 0.001F,
+                 "Unfolded pitch-down across raw=2627 jump cut keeps the exact same preset turn");
+            Near(gimbal::PitchArcTargetDeg(midpoint, folded, resolvedDownRef, scale), foldedDeg, 0.001F,
+                 "Fold from -25 deg IMU unfolded aims for the true folded turn, not -360 deg");
+
+            // 2) Unfolded and manually aimed to +28 deg IMU.
+            const float pitchedUpDeg = unfoldedDeg + 28.0F * signedGear;
+            const uint16_t pitchedUpRaw = static_cast<uint16_t>(
+                (static_cast<int>(unfolded) + static_cast<int>(std::lround(28.0F * kGear / gimbal::kPitchCountToDeg))) %
+                8192);
+            Near(gimbal::ResolvePitchArcReferenceDeg(
+                     folded, unfolded, pitchedUpRaw, pitchedUpDeg, scale,
+                     false, true, true, +28.0F, 0.0F, motorToPitchSign, kGear),
+                 reference, 0.001F,
+                 "Unfolded pitch-up at +28 deg IMU keeps the exact same preset turn");
+
+            // 3) Folded endpoint slightly overshot past raw=2627 to raw=2800 (+630 counts = +27.7 deg).
+            const float foldedOvershootDeg = foldedDeg + 630.0F * scale;
+            const float resolvedFoldedRef = gimbal::ResolvePitchArcReferenceDeg(
+                folded, unfolded, 2800U, foldedOvershootDeg, scale,
+                true, false, false, 0.0F, 0.0F, motorToPitchSign, kGear);
+            Near(resolvedFoldedRef, reference, 0.001F,
+                 "Folded endpoint overshot past raw=2627 still snaps to the exact same preset turn");
+            Near(gimbal::PitchArcTargetDeg(midpoint, unfolded, resolvedFoldedRef, scale), unfoldedDeg, 0.001F,
+                 "Unfold from overshot folded pose aims for the true unfolded turn, not +360 deg");
+
+            // 4) Fallback without endpoint proximity matches PitchArcReferenceDeg.
+            Near(gimbal::ResolvePitchArcReferenceDeg(
+                     folded, unfolded, unfolded, unfoldedDeg, scale,
+                     false, false, false, 0.0F, 0.0F, motorToPitchSign, kGear),
+                 reverseReference, 0.001F,
+                 "ResolvePitchArcReferenceDeg falls back to PitchArcReferenceDeg when endpoint side is unknown");
+
+            // 5) Real 1:1 single-turn PMAX=pi endpoints (folded=4580, unfolded=2760, ~80.0 deg arc crossing 4096).
+            constexpr uint16_t realFolded = 4580U;
+            constexpr uint16_t realUnfolded = 2760U;
+            constexpr uint16_t realMidpoint = gimbal::DecreasingPitchArcMidpoint(realFolded, realUnfolded);
+            const float realUnfoldedDeg = (realUnfolded + 0.5F) * scale;
+            const float realRef = gimbal::ResolvePitchArcReferenceDeg(
+                realFolded, realUnfolded, realUnfolded, realUnfoldedDeg, scale,
+                false, true, true, 0.0F, 0.0F, motorToPitchSign, 1.0F);
+            const float realFoldedDeg = gimbal::PitchArcTargetDeg(realMidpoint, realFolded, realRef, scale);
+            Near(realFoldedDeg - realUnfoldedDeg, 1820.0F * scale, 0.001F,
+                 "Real 1:1 fold arc advances +80.0 deg across 4096 (+/-pi)");
         }
 
         gimbal::PlatformPitchTarget target;
@@ -201,6 +262,88 @@ namespace
         Check(!target.FoldingAllowed(), "Mechanical saturation blocks folding");
         Near(update(FoldCommand::Neutral, 16.0F, -1.0F), -1.0F, 0.001F,
              "After saturation neutral restores manual pitch from current angle");
+
+        // Unfolded aim pitch latches 0 deg at Ready and enforces ±30 deg limits using true IMU pitch.
+        const gimbal::UnfoldedAngleLimitConfig unfoldedCfg{true, -30.0F, 30.0F};
+        gimbal::UnfoldedPitchReference unfoldedRef;
+        unfoldedRef.Update(true, false, false, true, 2170U, 1U, 95.36F);
+        Check(!unfoldedRef.Active(), "Fold/Unfold remains unlatched before endpoint settles");
+        unfoldedRef.Update(true, true, false, true, 8180U, 1U, 485.0F);
+        Check(unfoldedRef.Active() && unfoldedRef.ZeroRaw() == 8180U && unfoldedRef.ZeroTotalDeg() == 485.0F,
+              "Settled unfold latches current pose as 0 deg origin");
+        unfoldedRef.Update(true, false, true, true, 120U, 1U, 490.0F);
+        Check(unfoldedRef.ZeroRaw() == 8180U && unfoldedRef.ZeroTotalDeg() == 485.0F,
+              "Manual aiming freezes the unfolded 0 deg origin");
+
+        for (int sign : {+1, -1})
+        {
+            const float fSign = static_cast<float>(sign);
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 29.0F, 0.0F, unfoldedCfg, sign, 0.8F, 540.0F),
+                 0.8F, 0.001F, "Inside ±30 deg IMU pitch, stick passes through unchanged");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 30.0F, 0.0F, unfoldedCfg, sign, fSign, 540.0F),
+                 0.0F, 0.001F, "At +30 deg IMU pitch, outward stick is blocked");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 30.0F, 0.0F, unfoldedCfg, sign, -fSign * 0.5F, 540.0F),
+                 -fSign * 0.5F, 0.001F, "At +30 deg IMU pitch, inward recovery stick remains allowed");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F),
+                 0.0F, 0.001F, "Above +30 deg IMU pitch, zero stick stays zero without integrating target away");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, -30.0F, 0.0F, unfoldedCfg, sign, -fSign, 540.0F),
+                 0.0F, 0.001F, "At -30 deg IMU pitch, outward downward stick is blocked");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, -32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F),
+                 0.0F, 0.001F, "Below -30 deg IMU pitch, zero stick stays zero without integrating target away");
+
+            // Hard motor-target clamp keeps target strictly inside ±30 deg IMU even when held past limit externally.
+            constexpr float kGear = 3.974F;
+            const float pushedMotorDeg = -35.0F * kGear * fSign;
+            const float maxMotorBound  = 30.0F * kGear;
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     true, true, pushedMotorDeg, 0.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 0.0F, 0.01F, "Target at 0 deg stays untouched when externally pushed to -35 deg IMU");
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     true, true, pushedMotorDeg, 200.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 maxMotorBound, 0.01F, "Out-of-range positive motor target clamps to +30 deg IMU bound");
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     true, true, pushedMotorDeg, -200.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 -maxMotorBound, 0.01F, "Out-of-range negative motor target clamps to -30 deg IMU bound");
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     false, true, pushedMotorDeg, 200.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 200.0F, 0.01F, "Inactive unfolded limit leaves motor target unclamped");
+        }
+
+        target.Invalidate(FoldCommand::Neutral);
+        target.Update(FoldCommand::Unfold, 29.5F, 0.0F, 100.0F, 0.01F);
+        target.UnfoldCompleted();
+        target.Update(FoldCommand::Unfold, 29.5F, 1.0F, 100.0F, 0.1F, -30.0F, 30.0F);
+        Near(target.Error(29.5F), 0.5F, 0.001F, "PlatformPitchTarget clamps IMU target at +30 deg");
+        target.Invalidate(FoldCommand::Neutral);
+        target.Update(FoldCommand::Unfold, -29.5F, 0.0F, 100.0F, 0.01F);
+        target.UnfoldCompleted();
+        target.Update(FoldCommand::Unfold, -29.5F, -1.0F, 100.0F, 0.1F, -30.0F, 30.0F);
+        Near(target.Error(-29.5F), -0.5F, 0.001F, "PlatformPitchTarget clamps IMU target at -30 deg");
+
+        unfoldedRef.Update(false, false, false, true, 2170U, 1U, 95.36F);
+        Check(!unfoldedRef.Active(), "Leaving unfold resets the unfolded zero latch");
+
+        // FoldAlignment locks Yaw until aligned to front and keeps it locked while folded/mid-unfold.
+        gimbal::FoldAlignment align{};
+        align.Select(FoldCommand::Fold, false, true);
+        Check(align.locked && !align.aligned, "Fold command locks Yaw before folding");
+        Check(!align.Update(true, 2.5F, 0.0F, 100U, 30U, 1.5F, 5.0F), "Outside tolerance does not align");
+        Check(!align.Update(true, 0.5F, 8.0F, 110U, 30U, 1.5F, 5.0F), "Excess speed does not align");
+        Check(!align.Update(true, 0.4F, 1.0F, 120U, 30U, 1.5F, 5.0F), "First settled frame starts dwell");
+        Check(!align.Update(true, 0.4F, 1.0F, 120U, 30U, 1.5F, 5.0F), "Repeated same tick cannot satisfy dwell");
+        Check(!align.Update(true, 0.4F, 1.0F, 149U, 30U, 1.5F, 5.0F), "Just before dwell time remains unaligned");
+        Check(align.Update(true, 0.4F, 1.0F, 150U, 30U, 2.0F, 8.0F, 8.0F) && align.aligned,
+              "Reaching dwell time with fresh ticks releases folding");
+        Check(align.Update(true, 0.5F, 70.0F, 160U, 30U, 2.0F, 8.0F, 8.0F) && align.aligned,
+              "Once aligned, folding reaction speed ripples do not interrupt folding");
+        Check(!align.Update(true, 9.0F, 20.0F, 170U, 30U, 2.0F, 8.0F, 8.0F) && !align.aligned,
+              "Large Yaw disturbance beyond abortErrorDeg revokes fold alignment");
+        align.Select(FoldCommand::Neutral, true, false);
+        Check(align.locked, "Neutral while folded keeps Yaw locked");
+        align.Select(FoldCommand::Unfold, false, false);
+        Check(align.locked, "Mid-unfold keeps Yaw locked until unfolded endpoint settles");
+        align.Select(FoldCommand::Unfold, false, true);
+        Check(!align.locked && !align.aligned, "Settled unfold unlocks Yaw");
     }
 
     std::array<std::uint8_t, rc::sbus::kFrameLength> MakeSbusFrame(
@@ -303,6 +446,26 @@ namespace
         Check(target.Update(27, 2, 0, 120, 30, 0.01F), "Target recovers after data restored");
         Near(target.Target(), 27, 0, "Recovery anchors to current heading");
         Check(!target.Update(0, 0, 0, 120, 30, 0.01F), "Zero epoch rejected");
+
+        // InertialYawTarget::Home drives toward chassis front (raw=296 with kYawZeroRaw=4392, offset=180) along shortest arc.
+        gimbal::InertialYawTarget homeTarget;
+        float yawAngle = -723.85F; // Matches live bench reading near raw=87 (+9.185 deg from front raw=296).
+        float relErr = 9.185F;
+        for (int i = 0; i < 100; ++i)
+        {
+            Check(homeTarget.Home(yawAngle, relErr, 1U, 360.0F, 30.0F, 0.01F), "Home update succeeds");
+            const float delta = homeTarget.Target() - yawAngle;
+            yawAngle += delta;
+            relErr += delta;
+        }
+        Near(relErr, 0.0F, 0.001F, "Home converges relative heading error to zero (front)");
+        Near(homeTarget.Rate(), 0.0F, 0.001F, "Home zeroes velocity feedforward upon arrival");
+        homeTarget.Reset();
+        Check(homeTarget.Home(10.0F, -170.0F, 1U, 360.0F, 30.0F, 0.01F), "First Home tick anchors at current yaw");
+        Near(homeTarget.Target(), 10.0F, 0.001F, "First Home tick does not jump target");
+        Check(homeTarget.Home(10.0F, -170.0F, 1U, 360.0F, 30.0F, 0.01F), "Second Home tick advances across +/-180");
+        Check(homeTarget.Target() > 10.0F && homeTarget.Rate() > 0.0F,
+              "Home takes shortest arc from -170 deg toward 0 deg");
 
         const MotorAngleLimits travel{true, false, 8190U, -3.0F, 3.0F};
         for (bool reverse : {false, true})
@@ -735,6 +898,499 @@ namespace
                       "Chassis aligns with actual gun within configured deadband");
             }
     }
+
+    void AimPitchSysId()
+    {
+        using namespace gimbal::sysid;
+        LQIController lqi;
+        LADRCInstance ladrc;
+        const LQI_Init_Config_s lqiCfg{
+            .k_angle = 0.4F, .k_speed = 0.015F, .k_integral = 0.1F,
+            .sample_period_s = 0.001F, .output_min_a = -3.0F, .output_max_a = 3.0F,
+            .integral_min_deg_s = -10.0F, .integral_max_deg_s = 10.0F};
+        Check(lqi.Configure(lqiCfg), "Configure aim pitch LQI");
+
+        // MultiSine waveform stays bounded in [-1, 1] and nearly zero-mean.
+        double waveSum = 0.0;
+        for (int ms = 0; ms < 2300; ++ms)
+        {
+            const float v = MultiSineWaveform(static_cast<float>(ms) * 0.001F, 2.3F);
+            Check(std::isfinite(v) && std::fabs(v) <= 1.0F, "MultiSine stays within [-1, 1]");
+            waveSum += v;
+        }
+        Check(std::fabs(waveSum / 2300.0) < 0.05, "MultiSine excitation has near-zero DC bias");
+
+        // Synthetic second-order plant with gravity + viscous drag: run MultiSine then LADRC StepTest.
+        std::array<Sample, kTraceCapacity> trace{};
+        Harness harness;
+        Config  cfg{};
+        cfg.request_seq           = 1U;
+        cfg.mode                  = static_cast<std::uint32_t>(Mode::MultiSine);
+        cfg.gravity_horizontal_nm = -0.45F;
+        cfg.exc_amplitude_nm      = 0.6F;
+        cfg.exc_duration_ms       = 2500U;
+        cfg.omega_c_rad_s         = 22.0F;
+        cfg.omega_o_rad_s         = 88.0F;
+        cfg.b0                    = 1500.0F;
+        cfg.disturbance_limit     = 4000.0F;
+
+        constexpr float kPlantB0      = 1500.0F;
+        constexpr float kPlantDamping = 4.0F;
+        float angle = -937.0F, speed = 0.0F;
+        StepResult res{};
+        for (std::uint32_t t = 0U; t <= 2600U; ++t)
+        {
+            const float imuPitch = 3.0F + (angle + 937.0F);
+            res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuPitch,
+                               t, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float gravity = -0.45F * std::cos(imuPitch * angleMath::kDegToRad);
+                speed += (kPlantB0 * (res.torque_nm - gravity) - kPlantDamping * speed) * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done), "MultiSine finishes cleanly");
+        Check(harness.CurrentStatus().sample_count == 2500U, "MultiSine captures all 2500 samples");
+        Check(harness.CurrentStatus().max_abs_travel_deg < 10.0F, "MultiSine keeps travel bounded");
+
+        // Verify LADRC StepTest settles accurately under unmodeled residual disturbance.
+        cfg.request_seq           = 2U;
+        cfg.mode                  = static_cast<std::uint32_t>(Mode::StepTest);
+        cfg.use_ladrc             = 1U;
+        cfg.step_deg              = 4.0F;
+        cfg.step_hold_ms          = 1000U;
+        cfg.gravity_horizontal_nm = -0.35F; // Intentional 0.1 Nm mismatch for ESO to reject.
+        angle = 0.0F;
+        speed = 0.0F;
+        for (std::uint32_t t = 3000U; t <= 5500U; ++t)
+        {
+            const float imuPitch = 3.0F + angle;
+            res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuPitch,
+                               t, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float trueGravity = -0.45F * std::cos(imuPitch * angleMath::kDegToRad);
+                speed += (kPlantB0 * (res.torque_nm - trueGravity) - kPlantDamping * speed) * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done), "StepTest finishes cleanly");
+        Near(trace[1299U].angle_deg, 4.0F, 0.15F, "LADRC tracks +4 deg step despite gravity mismatch");
+        Near(trace[2299U].angle_deg, 0.0F, 0.15F, "LADRC returns to origin");
+
+        // Verify stick / travel / safety abort guards.
+        cfg.request_seq = 3U;
+        res = harness.Step(cfg, true, true, 0.0F, 0.0F, 0.0F, 0.0F, true, 3.0F,
+                           6000U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        Check(res.active, "StepTest starts when stationary");
+        res = harness.Step(cfg, true, true, 0.1F, 0.0F, 0.0F, 0.0F, true, 3.0F,
+                           6001U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        Check(!res.active && res.just_finished &&
+              harness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(AbortReason::Stick),
+              "Stick movement aborts SysId immediately");
+
+        cfg.request_seq = 4U;
+        (void)harness.Step(cfg, true, true, 0.0F, 0.0F, 0.0F, 0.0F, true, 3.0F,
+                           7000U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        res = harness.Step(cfg, true, true, 0.0F, 20.0F, 0.0F, 0.0F, true, 3.0F,
+                           7001U, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+        Check(!res.active &&
+              harness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(AbortReason::Travel),
+              "Excess travel aborts SysId immediately");
+
+        // Verify full-range IMU-bounded GravityHold sweep logs 200 Hz samples cleanly across ±28 deg IMU pitch.
+        cfg.request_seq           = 5U;
+        cfg.mode                  = static_cast<std::uint32_t>(Mode::GravityHold);
+        cfg.use_ladrc             = 1U;
+        cfg.max_travel_deg        = 145.0F;
+        cfg.gravity_horizontal_nm = -0.62F;
+        cfg.gravity_level_deg     = 0.0F;
+        angle = 0.0F;
+        speed = 0.0F;
+        for (std::uint32_t t = 8000U; t <= 20500U; ++t)
+        {
+            const float imuPitch = angle / 3.7F;
+            res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuPitch,
+                               t, 0.001F, 3.0F, lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float trueGravity = -0.62F * std::cos(imuPitch * angleMath::kDegToRad);
+                speed += (kPlantB0 * (res.torque_nm - trueGravity) - kPlantDamping * speed) * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done) &&
+              harness.CurrentStatus().sample_count == 2400U,
+              "Full-range GravityHold completes 12 s IMU sweep at 200 Hz");
+
+        // Verify LADRC Tracking Differentiator (TD) bounds speed/accel and removes overshoot on 120 deg step.
+        LADRCInstance tdLadrc;
+        Check(tdLadrc.Configure(LADRC_Init_Config_s{
+                  .omega_o_rad_s     = 54.0F,
+                  .omega_c_rad_s     = 22.0F,
+                  .b0                = 2400.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -3.0F,
+                  .output_max        = 3.0F,
+                  .disturbance_limit = 3000.0F,
+                  .td_max_speed      = 280.0F,
+                  .td_max_accel      = 1600.0F,
+              }),
+              "TD LADRC configure succeeds");
+        float simAngle = 0.0F;
+        float simSpeed = 0.0F;
+        float peakTdVel = 0.0F;
+        float maxAngle = 0.0F;
+        for (int i = 0; i < 1200; ++i)
+        {
+            const float u = tdLadrc.Update(120.0F, simAngle, 0.001F);
+            peakTdVel = std::max(peakTdVel, std::fabs(tdLadrc.TrackingVelocity()));
+            const float accel = 2400.0F * u;
+            simSpeed += accel * 0.001F;
+            simAngle += simSpeed * 0.001F;
+            maxAngle = std::max(maxAngle, simAngle);
+        }
+        Check(peakTdVel <= 280.1F, "TD velocity respects configured td_max_speed");
+        Near(simAngle, 120.0F, 0.25F, "TD LADRC settles cleanly on 120 deg motor step");
+        Check(maxAngle <= 120.5F, "TD LADRC eliminates large-step overshoot");
+
+        // Verify Mode::MultiStep executes -28 -> 0 -> +28 -> +10 -> -10 -> 0 IMU sequence cleanly with TD.
+        cfg.request_seq        = 6U;
+        cfg.mode               = static_cast<std::uint32_t>(Mode::MultiStep);
+        cfg.use_ladrc          = 1U;
+        cfg.apply_ladrc_config = 3U;
+        cfg.omega_c_rad_s      = 22.0F;
+        cfg.omega_o_rad_s      = 54.0F;
+        cfg.b0                 = 603.0F;
+        cfg.disturbance_limit  = 6030.0F;
+        cfg.td_max_speed_dps   = 300.0F;
+        cfg.td_max_accel_dps2  = 905.0F;
+        cfg.max_travel_deg     = 35.0F;
+        cfg.max_speed_dps      = 450.0F;
+        cfg.step_deg           = 28.0F;
+        cfg.step_hold_ms       = 1000U;
+        cfg.multi_step_imu     = 1U;
+
+        angle = 0.0F;
+        speed = 0.0F;
+        for (std::uint32_t t = 9000U; t <= 16000U; ++t)
+        {
+            const float imuDeg = angle;
+            const auto res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuDeg, t, 0.001F, 3.0F,
+                                          lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+            if (res.active)
+            {
+                const float grav = gimbal::PitchGravityNm(cfg.gravity_horizontal_nm, cfg.gravity_level_deg, true,
+                                                          imuDeg, cfg.gravity_sine_nm);
+                const float netAccel = 603.0F * (res.torque_nm - grav) - 3.0F * speed;
+                speed += netAccel * 0.001F;
+                angle += speed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done) &&
+              harness.CurrentStatus().sample_count == 1500U,
+              "MultiStep executes 6-segment IMU step sequence with TD");
+
+        // Verify BrakingStopTarget stops a manual ramp monotonically without pullback/reversal.
+        LADRCInstance brakeLadrc;
+        Check(brakeLadrc.Configure({
+                  .omega_o_rad_s     = 64.0F,
+                  .omega_c_rad_s     = 36.0F,
+                  .b0                = 2400.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -3.0F,
+                  .output_max        = 3.0F,
+                  .disturbance_limit = 7200.0F,
+                  .td_max_speed      = 1300.0F,
+                  .td_max_accel      = 3600.0F,
+              }),
+              "Configure LADRC for stick-release braking test");
+        float brakeAngle = 0.0F, brakeSpeed = 0.0F, rampTarget = 0.0F;
+        for (int i = 0; i < 200; ++i)
+        {
+            rampTarget += 400.0F * 0.001F;
+            const float u = brakeLadrc.Update(rampTarget, brakeAngle, 0.001F);
+            brakeSpeed += (2400.0F * u - 3.0F * brakeSpeed) * 0.001F;
+            brakeAngle += brakeSpeed * 0.001F;
+        }
+        const float stopTarget = brakeLadrc.BrakingStopTarget();
+        Check(stopTarget > brakeLadrc.TrackingTarget() + 10.0F, "BrakingStopTarget leads current TD position");
+        float minTdVel = 1e9F;
+        float maxTdPos = brakeLadrc.TrackingTarget();
+        for (int i = 0; i < 400; ++i)
+        {
+            const float u = brakeLadrc.Update(stopTarget, brakeAngle, 0.001F);
+            brakeSpeed += (2400.0F * u - 3.0F * brakeSpeed) * 0.001F;
+            brakeAngle += brakeSpeed * 0.001F;
+            minTdVel = std::min(minTdVel, brakeLadrc.TrackingVelocity());
+            maxTdPos = std::max(maxTdPos, brakeLadrc.TrackingTarget());
+        }
+        Check(minTdVel >= -1.0F, "Smooth braking stop does not reverse TD velocity");
+        Check(maxTdPos <= stopTarget + 0.25F, "Smooth braking stop does not overshoot stopTarget");
+        Near(brakeAngle, stopTarget, 0.25F, "Plant settles cleanly at BrakingStopTarget");
+
+        // Verify releasing from a prolonged large hand deflection (-80 deg motor) does not slingshot past 0 deg.
+        LADRCInstance holdLadrc;
+        Check(holdLadrc.Configure({
+                  .omega_o_rad_s     = 64.0F,
+                  .omega_c_rad_s     = 36.0F,
+                  .b0                = 2400.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -10.0F,
+                  .output_max        = 10.0F,
+                  .disturbance_limit = 24000.0F,
+                  .td_max_speed      = 1300.0F,
+                  .td_max_accel      = 3600.0F,
+              }),
+              "Configure LADRC for prolonged external push release test");
+        float pushAngle = 0.0F, pushSpeed = 0.0F;
+        // Initialize at 0 deg, then hold externally deflected at -80 deg motor for 1.5 s.
+        (void)holdLadrc.Update(0.0F, 0.0F, 0.001F);
+        float holdTorque = 0.0F;
+        for (int i = 0; i < 1500; ++i)
+        {
+            pushAngle  = -80.0F;
+            pushSpeed  = 0.0F;
+            holdTorque = holdLadrc.Update(0.0F, pushAngle, 0.001F);
+        }
+        Near(holdTorque, 10.0F, 0.01F, "Prolonged external push saturates full holding torque");
+
+        // Release external push and verify bounded return speed and small overshoot (with MIT kd = 0.45).
+        constexpr float kMitKdNmPerDps = 0.45F * 0.01745329252F;
+        float maxOvershootDeg = -1e9F;
+        float peakReturnDps   = 0.0F;
+        for (int i = 0; i < 1000; ++i)
+        {
+            const float u = holdLadrc.Update(0.0F, pushAngle, 0.001F);
+            const float netTorque = u - kMitKdNmPerDps * pushSpeed;
+            pushSpeed += (2400.0F * netTorque - 3.0F * pushSpeed) * 0.001F;
+            pushAngle += pushSpeed * 0.001F;
+            maxOvershootDeg = std::max(maxOvershootDeg, pushAngle);
+            peakReturnDps   = std::max(peakReturnDps, pushSpeed);
+        }
+        Check(peakReturnDps < 600.0F, "Release from prolonged push keeps return speed bounded");
+        Check(maxOvershootDeg < 10.0F, "Release from -80 deg push does not slingshot past initial target");
+        Near(pushAngle, 0.0F, 0.25F, "Release from prolonged push settles cleanly at 0 deg");
+    }
+
+    void SineTracking()
+    {
+        // 1. Verify soft-start sine generator has zero initial velocity and exact steady-state derivatives.
+        const auto s0 = gimbal::sine::EvaluateSineReference(0.0F, 10.0F, 2.0F, 0.25F);
+        Near(s0.pos_deg, 0.0F, 1e-4F, "Sine reference starts at 0 deg");
+        Near(s0.vel_dps, 0.0F, 1e-4F, "Sine reference starts with zero velocity");
+        const auto sSteady = gimbal::sine::EvaluateSineReference(0.5F, 10.0F, 2.0F, 0.25F);
+        Near(sSteady.pos_deg, 0.0F, 0.01F, "2 Hz sine crosses zero at 0.5 s");
+        Near(sSteady.vel_dps, 10.0F * gimbal::sine::kTwoPi * 2.0F, 0.1F, "2 Hz sine steady velocity matches A*w");
+
+        // 2. Verify VisionTargetInterpolator smoothly interpolates 100 Hz (angle, speed) packets & ±180 wrap.
+        gimbal::sine::VisionTargetInterpolator interp;
+        float maxInterpErr = 0.0F;
+        for (std::uint32_t ms = 0U; ms < 1500U; ++ms)
+        {
+            const float t = static_cast<float>(ms) * 0.001F;
+            const auto exact = gimbal::sine::EvaluateSineReference(t, 10.0F, 2.0F, 0.0F);
+            if (ms % 10U == 0U)
+                interp.PushPacket(exact.pos_deg, exact.vel_dps, 0.01F);
+            const auto pt = interp.Sample(0.001F, false);
+            if (ms >= 100U)
+                maxInterpErr = std::max(maxInterpErr, std::fabs(pt.pos_deg - exact.pos_deg));
+        }
+        Check(maxInterpErr < 0.2F, "100 Hz vision interpolator tracks 2 Hz +-10 deg sine within 0.2 deg");
+
+        gimbal::sine::VisionTargetInterpolator wrapInterp;
+        wrapInterp.PushPacket(179.5F, 100.0F, 0.01F);
+        const auto wrapped = wrapInterp.Sample(0.01F, true);
+        Near(wrapped.pos_deg, -179.5F, 0.05F, "Vision interpolator wraps cleanly across +-180 deg seam");
+
+        // 3. Verify MetricAccumulator recovers exact gain ratio and phase lag on a known delayed sine.
+        gimbal::sine::MetricAccumulator acc;
+        acc.Reset(2.0F, 0.25F);
+        for (std::uint32_t ms = 0U; ms < 2000U; ++ms)
+        {
+            const float t    = static_cast<float>(ms) * 0.001F;
+            const float ref  = 10.0F * std::sin(gimbal::sine::kTwoPi * 2.0F * t);
+            const float meas = 8.5F * std::sin(gimbal::sine::kTwoPi * 2.0F * (t - 0.020F));
+            acc.Add(t, ref, meas);
+        }
+        const auto m = acc.Compute();
+        Near(m.gain_ratio, 0.85F, 0.01F, "MetricAccumulator recovers exact 0.85 amplitude ratio");
+        Near(m.phase_lag_ms, 20.0F, 0.2F, "MetricAccumulator recovers exact 20 ms phase lag");
+
+        // 4. Verify AimPitchSysId Mode::SineTrack with feedforward beats TD-only on +-5 deg IMU @ 2.0 Hz.
+        auto runPitchSine = [](std::uint32_t useFf, std::uint32_t sim100Hz)
+        {
+            LQIController lqi;
+            Check(lqi.Configure({
+                      .k_angle = 0.6F, .k_speed = 0.015F, .k_integral = 0.1F,
+                      .sample_period_s = 0.001F, .output_min_a = -10.0F, .output_max_a = 10.0F,
+                      .integral_min_deg_s = -10.0F, .integral_max_deg_s = 10.0F,
+                  }),
+                  "Configure aimpitch LQI");
+            LADRCInstance ladrc;
+            gimbal::sysid::Harness harness;
+            gimbal::sysid::Config cfg{};
+            cfg.request_seq           = 1U;
+            cfg.mode                  = static_cast<std::uint32_t>(gimbal::sysid::Mode::SineTrack);
+            cfg.use_ladrc             = 1U;
+            cfg.apply_ladrc_config    = 1U;
+            cfg.omega_c_rad_s         = 36.0F;
+            cfg.omega_o_rad_s         = 64.0F;
+            cfg.b0                    = 603.0F;
+            cfg.disturbance_limit     = 6030.0F;
+            cfg.td_max_speed_dps      = 330.0F;
+            cfg.td_max_accel_dps2     = 905.0F;
+            cfg.mit_kd                = 0.45F;
+            cfg.gravity_horizontal_nm = -0.60F;
+            cfg.gravity_sine_nm       = 0.36F;
+            cfg.max_travel_deg        = 20.0F;
+            cfg.max_speed_dps         = 300.0F;
+            cfg.sine_amp_deg          = 5.0F;
+            cfg.sine_freq_hz          = 2.0F;
+            cfg.sine_duration_ms      = 2000U;
+            cfg.sine_in_imu           = 1U;
+            cfg.sine_use_feedforward  = useFf;
+            cfg.sine_simulate_100hz   = sim100Hz;
+            cfg.sine_accel_scale      = 1.0F;
+            cfg.sine_coulomb_nm       = 0.0F;
+            cfg.sine_viscous_nm_per_dps = 0.0F;
+
+            std::array<gimbal::sysid::Sample, 2100U> trace{};
+            float angle = 0.0F, speed = 0.0F;
+            constexpr float kMitKdNmPerDps = 0.45F * 0.01745329252F;
+            for (std::uint32_t t = 0U; t <= 2050U; ++t)
+            {
+                const float imuDeg = angle;
+                const auto res = harness.Step(
+                    cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuDeg, t, 0.001F, 10.0F,
+                    lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
+                if (res.active)
+                {
+                    const float grav = gimbal::PitchGravityNm(cfg.gravity_horizontal_nm, 0.0F, true,
+                                                              imuDeg, cfg.gravity_sine_nm);
+                    const float mitDamp = kMitKdNmPerDps * (res.target_vel_dps - speed);
+                    const float netTorque = res.torque_nm + mitDamp - grav;
+                    speed += (603.0F * netTorque - 3.0F * speed) * 0.001F;
+                    angle += speed * 0.001F;
+                }
+                if (res.just_finished) break;
+            }
+            return harness.CurrentStatus();
+        };
+
+        const auto pitchTdOnly = runPitchSine(0U, 0U);
+        const auto pitchFf1k   = runPitchSine(1U, 0U);
+        const auto pitchFf100  = runPitchSine(1U, 1U);
+        Check(pitchFf1k.phase == static_cast<std::uint32_t>(gimbal::sysid::Phase::Done),
+              "AimPitch SineTrack 1kHz FF completes cleanly");
+        Check(pitchFf100.phase == static_cast<std::uint32_t>(gimbal::sysid::Phase::Done),
+              "AimPitch SineTrack 100Hz FF completes cleanly");
+        Check(pitchFf1k.sine_rms_err_deg < 0.25F && std::fabs(pitchFf1k.sine_phase_lag_ms) < 5.0F,
+              "AimPitch LADRC+FF tracks +-5 deg IMU @ 2 Hz with low RMS error and < 5 ms lag");
+        Check(pitchFf1k.sine_rms_err_deg < pitchTdOnly.sine_rms_err_deg * 0.5F,
+              "AimPitch trajectory feedforward significantly reduces sine error vs TD-only");
+        Check(pitchFf100.sine_rms_err_deg < 0.35F && std::fabs(pitchFf100.sine_phase_lag_ms) < 5.0F,
+              "AimPitch 100Hz vision interpolator maintains < 5 ms lag at 2 Hz");
+
+        // 5. Verify YawSineSysId MultiSine + SineTrack (LQI+FF and LADRC+FF, 1kHz and 100Hz).
+        LQIController yawLqi;
+        Check(yawLqi.Configure({
+                  .k_angle = 0.60F, .k_speed = 0.020F, .k_integral = 0.1F,
+                  .sample_period_s = 0.001F, .output_min_a = -10.0F, .output_max_a = 10.0F,
+                  .integral_min_deg_s = 0.0F, .integral_max_deg_s = 0.0F,
+              }),
+              "Configure yaw LQI");
+        LADRCInstance yawLadrc;
+        gimbal::yaw_sysid::Harness yawHarness;
+        std::array<gimbal::yaw_sysid::Sample, 2100U> yawTrace{};
+
+        gimbal::yaw_sysid::Config yawCfg{};
+        yawCfg.request_seq      = 1U;
+        yawCfg.mode             = static_cast<std::uint32_t>(gimbal::yaw_sysid::Mode::MultiSine);
+        yawCfg.exc_duration_ms  = 600U;
+        float yawAngle = 0.0F, yawSpeed = 0.0F;
+        for (std::uint32_t t = 0U; t <= 650U; ++t)
+        {
+            const auto res = yawHarness.Step(
+                yawCfg, true, true, 0.0F, yawAngle, yawSpeed, 0.0F, t, 0.001F, 10.0F,
+                yawLqi, yawLadrc, yawTrace.data(), static_cast<std::uint32_t>(yawTrace.size()));
+            if (res.active)
+            {
+                yawSpeed += (400.0F * res.torque_nm - 1.5F * yawSpeed) * 0.001F;
+                yawAngle += yawSpeed * 0.001F;
+            }
+            if (res.just_finished) break;
+        }
+        Check(yawHarness.CurrentStatus().phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawHarness.CurrentStatus().sample_count == 600U,
+              "Yaw MultiSine excitation completes and records samples");
+
+        auto runYawSine = [&](std::uint32_t seq, std::uint32_t useLadrc, std::uint32_t sim100Hz)
+        {
+            gimbal::yaw_sysid::Config c{};
+            c.request_seq             = seq;
+            c.mode                    = static_cast<std::uint32_t>(gimbal::yaw_sysid::Mode::SineTrack);
+            c.use_ladrc               = useLadrc;
+            c.apply_ladrc_config      = seq;
+            c.omega_c_rad_s           = 24.0F;
+            c.omega_o_rad_s           = 60.0F;
+            c.b0                      = 400.0F;
+            c.disturbance_limit       = 4000.0F;
+            c.mit_kd                  = 0.0F;
+            c.max_travel_deg          = 35.0F;
+            c.max_speed_dps           = 450.0F;
+            c.sine_amp_deg            = 10.0F;
+            c.sine_freq_hz            = 2.0F;
+            c.sine_duration_ms        = 2000U;
+            c.sine_use_feedforward    = 1U;
+            c.sine_simulate_100hz     = sim100Hz;
+            c.sine_inertia_nm_per_dps2 = 0.0F;
+            c.sine_coulomb_nm         = 0.0F;
+            c.sine_viscous_nm_per_dps = 0.00375F; // 1.5 / 400 matches plant viscous drag.
+
+            float a = 0.0F, v = 0.0F;
+            for (std::uint32_t t = 1000U; t <= 3050U; ++t)
+            {
+                const auto res = yawHarness.Step(
+                    c, true, true, 0.0F, a, v, 0.0F, t, 0.001F, 10.0F,
+                    yawLqi, yawLadrc, yawTrace.data(), static_cast<std::uint32_t>(yawTrace.size()));
+                if (res.active)
+                {
+                    v += (400.0F * res.torque_nm - 1.5F * v) * 0.001F;
+                    a += v * 0.001F;
+                }
+                if (res.just_finished) break;
+            }
+            return yawHarness.CurrentStatus();
+        };
+
+        const auto yawLqiRes     = runYawSine(2U, 0U, 0U);
+        const auto yawLadrc1k    = runYawSine(3U, 1U, 0U);
+        const auto yawLadrc100Hz = runYawSine(4U, 1U, 1U);
+        Check(yawLqiRes.phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawLqiRes.sine_rms_err_deg < 0.25F && std::fabs(yawLqiRes.sine_phase_lag_ms) < 4.0F,
+              "Yaw LQI+FF tracks +-10 deg @ 2 Hz sine with < 0.25 deg RMS and < 4 ms lag");
+        Check(yawLadrc1k.phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawLadrc1k.sine_rms_err_deg < 0.25F && std::fabs(yawLadrc1k.sine_phase_lag_ms) < 4.0F,
+              "Yaw LADRC+FF tracks +-10 deg @ 2 Hz sine with < 0.25 deg RMS and < 4 ms lag");
+        Check(yawLadrc100Hz.phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Done) &&
+              yawLadrc100Hz.sine_rms_err_deg < 0.45F && std::fabs(yawLadrc100Hz.sine_phase_lag_ms) < 5.0F,
+              "Yaw LADRC+FF with 100Hz vision interpolation maintains < 5 ms lag at 2 Hz");
+
+        // Stick input immediately aborts Yaw SineTrack.
+        yawCfg.request_seq = 5U;
+        yawCfg.mode        = static_cast<std::uint32_t>(gimbal::yaw_sysid::Mode::SineTrack);
+        (void)yawHarness.Step(yawCfg, true, true, 0.2F, 0.0F, 0.0F, 0.0F, 5000U, 0.001F, 10.0F,
+                              yawLqi, yawLadrc, yawTrace.data(), static_cast<std::uint32_t>(yawTrace.size()));
+        Check(yawHarness.CurrentStatus().phase == static_cast<std::uint32_t>(gimbal::yaw_sysid::Phase::Aborted) &&
+              yawHarness.CurrentStatus().abort_reason == static_cast<std::uint32_t>(gimbal::yaw_sysid::AbortReason::Stick),
+              "Stick input immediately aborts Yaw SineTrack");
+    }
 }
 
 int main(int argc, char** argv)
@@ -752,6 +1408,8 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "examen") == 0) Examen();
     else if (std::strcmp(argv[1], "platform_pitch") == 0) PlatformPitch();
     else if (std::strcmp(argv[1], "encoder_telemetry") == 0) EncoderTelemetry();
+    else if (std::strcmp(argv[1], "aim_pitch_sysid") == 0) AimPitchSysId();
+    else if (std::strcmp(argv[1], "sine_tracking") == 0) SineTracking();
     else Check(false, "Unknown test suite");
     std::printf("%s passed\n", argv[1]);
 }

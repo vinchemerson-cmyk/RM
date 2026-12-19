@@ -50,6 +50,12 @@ namespace
 		return Send(motor, input); // 只填报文，不memset CAN实例。
 	}
 
+	bool FeedbackFreshLocked(const DMMotorInstance& motor, uint32_t now)
+	{
+		return motor.rx_init_flag != 0 &&
+			   now - motor.measure.last_update_tick <= motor.feedback_timeout_ms;
+	}
+
 	/**
 	 * @brief 发送控制帧
 	 * @param motor 控制对象
@@ -61,9 +67,10 @@ namespace
 		if (motor.wait_for_initial_feedback)
 		{
 			taskENTER_CRITICAL();
-			const bool feedbackReceived = motor.rx_init_flag != 0;
+			const uint32_t now           = osKernelGetTickCount();
+			const bool     feedbackFresh = FeedbackFreshLocked(motor, now);
 			taskEXIT_CRITICAL();
-			if (!feedbackReceived)
+			if (!feedbackFresh)
 				return true;
 		}
 		if (motor.control_period_ticks != 0U)
@@ -246,8 +253,11 @@ void DMMotorClearError(DMMotorInstance* motor)
 
 bool DMMotorEnableForFeedback(DMMotorInstance* motor)
 {
-	return motor != nullptr && motor->stop_flag == MOTOR_STOP &&
-		   SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
+	if (motor == nullptr || motor->stop_flag != MOTOR_STOP)
+		return false;
+	// 每次使能帧前先发清错帧；清错帧入队失败不阻止使能帧。
+	(void)SendMode(*motor, DM_CMD_CLEAR_ERROR);
+	return SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
 }
 
 void DMMotorEnable(DMMotorInstance* motor)
@@ -258,6 +268,8 @@ void DMMotorEnable(DMMotorInstance* motor)
 	motor->enable_sequence = motor->feedback_sequence;
 	taskEXIT_CRITICAL();
 	motor->enable_tick    = osKernelGetTickCount();
+	// 每次使能帧前先发清错帧；清错帧入队失败不阻止使能帧。
+	(void)SendMode(*motor, DM_CMD_CLEAR_ERROR);
 	motor->enable_pending = SendMode(*motor, DM_CMD_MOTOR_MODE) == HAL_OK;
 	if (motor->enable_pending)
 	{
@@ -274,6 +286,7 @@ void DMMotorStop(DMMotorInstance* motor)
 	motor->stop_flag                = MOTOR_STOP;
 	motor->enable_pending           = false;
 	motor->MIT_controller.ref_angle = motor->MIT_controller.ref_speed = motor->MIT_controller.ref_torque = 0.0F;
+	motor->MIT_controller.Kd        = 0.0F;
 	(void)SendControl(*motor, false);
 }
 
@@ -312,19 +325,25 @@ void DMMotorSetMITTorque(DMMotorInstance* motor, float torque_nm)
 	if (motor != nullptr) motor->MIT_controller.ref_torque = torque_nm;
 }
 
+void DMMotorSetMITDamping(DMMotorInstance* motor, float kd)
+{
+	if (motor != nullptr && std::isfinite(kd))
+		motor->MIT_controller.Kd = std::fmax(0.0F, std::fmin(motor->protocol_limits.kd_max, kd));
+}
+
 void DMMotorTask()
 {
 	if (motorcount == 0U)
 	{
 		return;
 	}
-	const uint32_t now = osKernelGetTickCount();
 	for (uint8_t i = 0U; i < motorcount; ++i)
 	{
 		auto& motor = motors[i];
 		if (motor.feedback_only)
 			continue;
 		taskENTER_CRITICAL();
+		const uint32_t now               = osKernelGetTickCount();
 		const auto     feedback          = motor.measure;
 		const bool     seen              = motor.rx_init_flag != 0;
 		const uint32_t feedback_sequence = motor.feedback_sequence;

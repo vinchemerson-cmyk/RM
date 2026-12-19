@@ -3,7 +3,7 @@
  * @brief 视觉上位机 USB CDC 通信：接收解析 + 400/100 Hz 上行。
  *
  * 接收在 USB 中断中完成解析，任务侧通过 RecvSnapshot() 关中断拷贝。
- * 上行 0x60 使用云台编码器角（当前未启用 IMU，属于相对角回退），
+ * 上行 0x60 优先使用 EXAMEN 姿态，失效时沿用编码器相对角回退，
  * 0x61 默认蓝方/常规自瞄/不追踪，可由应用通过 SetNonRealtimeData() 更新。
  */
 
@@ -13,6 +13,7 @@
 
 #include "cmsis_os2.h"
 #include "gimbal/gimbal.h"
+#include "imu/ExamenPitch.h"
 #include "main.h"
 #include "usb_device.h"
 #include "usbd_cdc.h"
@@ -37,6 +38,8 @@ namespace
     Tx_NonReal_Time_Data_s nonRealtimeData{};
     uint32_t              lastValidTick = 0U;
     bool                  everValid     = false;
+    vision::WorldMotion   worldMotion{};
+    uint32_t              motionTick{};
     uint8_t               txBuffer[VISION_REALTIME_FRAME_LEN]{};
 
     bool UsbReady()
@@ -72,12 +75,31 @@ namespace
             return;
         }
 
-        const auto          snapshot = gimbal::GetEncoderSnapshot();
         Tx_Real_Time_Data_s realtime{};
-        realtime.yaw        = snapshot.yaw.position_actual_deg * kDegToRad;
-        realtime.pitch      = snapshot.aim_pitch.position_actual_deg * kDegToRad;
-        realtime.Velocity_X = 0.0F;
-        realtime.Velocity_Y = 0.0F;
+        imu::examen::EulerSample attitude{};
+        if (imu::examen::LatestEuler(attitude))
+        {
+            realtime.yaw   = attitude.yaw_deg * kDegToRad;
+            realtime.pitch = attitude.pitch_deg * kDegToRad;
+        }
+        else
+        {
+            const auto snapshot = gimbal::GetEncoderSnapshot();
+            realtime.yaw   = snapshot.yaw.position_actual_deg * kDegToRad;
+            realtime.pitch = snapshot.aim_pitch.position_actual_deg * kDegToRad;
+        }
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        const auto motion = worldMotion;
+        const auto tick = motionTick;
+        __set_PRIMASK(primask);
+        if (osKernelGetTickCount() - tick < kOnlineTimeoutTicks)
+        {
+            realtime.Velocity_X = motion.vx_mps;
+            realtime.Velocity_Y = motion.vy_mps;
+            realtime.Acceleration_X = motion.ax_mps2;
+            realtime.Acceleration_Y = motion.ay_mps2;
+        }
 
         Vision_Send_s message{};
         message.cmd_data_type   = TX_REAL_TIME_DATA;
@@ -175,5 +197,14 @@ void vision::SetNonRealtimeData(const Tx_NonReal_Time_Data_s& data)
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
     nonRealtimeData = data;
+    __set_PRIMASK(primask);
+}
+
+void vision::SetWorldMotion(const WorldMotion& motion)
+{
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    worldMotion = motion;
+    motionTick = osKernelGetTickCount();
     __set_PRIMASK(primask);
 }

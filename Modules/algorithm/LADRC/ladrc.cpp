@@ -23,12 +23,37 @@ namespace
 		return Finite(config.omega_o_rad_s) && Finite(config.omega_c_rad_s) &&
 			   Finite(config.b0) && Finite(config.sample_period_s) &&
 			   Finite(config.output_min) && Finite(config.output_max) &&
-			   Finite(config.disturbance_limit);
+			   Finite(config.disturbance_limit) &&
+			   Finite(config.td_max_speed) && Finite(config.td_max_accel);
 	}
 
 	float Clamp(float value, float min, float max)
 	{
 		return std::fmax(min, std::fmin(max, value));
+	}
+
+	/**
+	 * @brief 离散二阶最速跟踪微分器一步推进：输出受最大速度与最大加速度约束的无超调平滑轨线。
+	 */
+	float StepTrackingDifferentiator(float target, float maxSpeed, float maxAccel, float dt,
+									 float& r1, float& r2)
+	{
+		const float h0     = std::fmax(4.0F * dt, 0.012F);
+		const float d      = maxAccel * h0 * h0;
+		const float x1     = r1 - target;
+		const float a0     = h0 * r2;
+		const float y      = x1 + a0;
+		const float a1     = std::sqrt(d * (d + 8.0F * std::fabs(y)));
+		const float signY  = (y > 0.0F) ? 1.0F : ((y < 0.0F) ? -1.0F : 0.0F);
+		const float a2     = a0 + signY * 0.5F * (a1 - d);
+		const float a      = (std::fabs(y) <= d) ? (a0 + y) : a2;
+		const float signA  = (a > 0.0F) ? 1.0F : ((a < 0.0F) ? -1.0F : 0.0F);
+		const float fh     = (std::fabs(a) <= d) ? (-maxAccel * (a / d)) : (-maxAccel * signA);
+		const float nextR2 = Clamp(r2 + dt * fh, -maxSpeed, maxSpeed);
+		const float effAcc = (nextR2 - r2) / dt;
+		r1 += 0.5F * (r2 + nextR2) * dt;
+		r2 = nextR2;
+		return effAcc;
 	}
 }
 
@@ -40,6 +65,7 @@ bool LADRCInstance::Configure(const LADRC_Init_Config_s& config)
 	if (!AllFinite(config) || config.omega_o_rad_s <= 0.0F ||
 		config.omega_c_rad_s <= 0.0F || config.b0 == 0.0F ||
 		config.sample_period_s <= 0.0F || config.disturbance_limit < 0.0F ||
+		config.td_max_speed < 0.0F || config.td_max_accel < 0.0F ||
 		config.output_min >= config.output_max ||
 		config.output_min > 0.0F || config.output_max < 0.0F)
 		return false;
@@ -60,7 +86,9 @@ bool LADRCInstance::Configure(const LADRC_Init_Config_s& config)
 void LADRCInstance::Reset()
 {
 	z1_ = z2_ = z3_ = 0.0F;
+	td_r1_ = td_r2_ = 0.0F;
 	u_previous_ = output_ = observer_error_ = 0.0F;
+	position_output_ = speed_output_ = 0.0F;
 	initialized_ = false;
 }
 
@@ -70,9 +98,22 @@ void LADRCInstance::Disable()
 	Reset();
 }
 
-float LADRCInstance::Update(float target, float measurement, float dt_s)
+float LADRCInstance::BrakingStopTarget() const
+{
+	if (!initialized_)
+		return 0.0F;
+	if (config_.td_max_speed > 0.0F && config_.td_max_accel > 0.0F)
+	{
+		const float h0 = std::fmax(4.0F * config_.sample_period_s, 0.012F);
+		return td_r1_ + (td_r2_ * std::fabs(td_r2_)) / (2.0F * config_.td_max_accel) + 1.5F * h0 * td_r2_;
+	}
+	return td_r1_;
+}
+
+float LADRCInstance::Update(float target, float measurement, float dt_s, float feedforward, float gravity)
 {
 	const bool inputsValid = configured_ && Finite(target) && Finite(measurement) &&
+							 Finite(feedforward) && Finite(gravity) &&
 							 Finite(dt_s) && dt_s > 0.0F &&
 							 dt_s <= config_.sample_period_s * kMaxDtRatio &&
 							 config_.omega_o_rad_s * dt_s <= kMaxObserverBandwidthProduct;
@@ -83,6 +124,46 @@ float LADRCInstance::Update(float target, float measurement, float dt_s)
 	}
 
 	// 首帧把观测器锚定在实测位置，避免 z1 从 0 起步产生虚假的大误差与扰动估计。
+	const bool useTd = config_.td_max_speed > 0.0F && config_.td_max_accel > 0.0F;
+	if (!initialized_)
+	{
+		z1_ = measurement;
+		td_r1_ = useTd ? measurement : target;
+		td_r2_ = 0.0F;
+		z2_ = z3_ = u_previous_ = observer_error_ = 0.0F;
+		initialized_ = true;
+	}
+
+	float tdAccel = 0.0F;
+	if (useTd)
+	{
+		tdAccel = StepTrackingDifferentiator(
+			target, config_.td_max_speed, config_.td_max_accel, dt_s, td_r1_, td_r2_);
+	}
+	else
+	{
+		td_r1_ = target;
+		td_r2_ = 0.0F;
+	}
+
+	return StepObserverAndControl(td_r1_, td_r2_, tdAccel, useTd, measurement, dt_s, feedforward, gravity);
+}
+
+float LADRCInstance::UpdateTrajectory(float target_pos, float target_vel, float target_accel,
+									  float measurement, float dt_s, float feedforward, float gravity)
+{
+	const bool inputsValid = configured_ && Finite(target_pos) && Finite(target_vel) &&
+							 Finite(target_accel) && Finite(measurement) &&
+							 Finite(feedforward) && Finite(gravity) &&
+							 Finite(dt_s) && dt_s > 0.0F &&
+							 dt_s <= config_.sample_period_s * kMaxDtRatio &&
+							 config_.omega_o_rad_s * dt_s <= kMaxObserverBandwidthProduct;
+	if (!inputsValid)
+	{
+		Reset();
+		return 0.0F;
+	}
+
 	if (!initialized_)
 	{
 		z1_ = measurement;
@@ -90,6 +171,15 @@ float LADRCInstance::Update(float target, float measurement, float dt_s)
 		initialized_ = true;
 	}
 
+	td_r1_ = target_pos;
+	td_r2_ = target_vel;
+	const bool capPosVel = config_.td_max_speed > 0.0F;
+	return StepObserverAndControl(td_r1_, td_r2_, target_accel, capPosVel, measurement, dt_s, feedforward, gravity);
+}
+
+float LADRCInstance::StepObserverAndControl(float ref_pos, float ref_vel, float ref_accel, bool cap_pos_vel,
+											float measurement, float dt_s, float feedforward, float gravity)
+{
 	const float error = z1_ - measurement;
 	const float dz1   = z2_ - beta1_ * error;
 	const float dz2   = z3_ - beta2_ * error + config_.b0 * u_previous_;
@@ -107,17 +197,28 @@ float LADRCInstance::Update(float target, float measurement, float dt_s)
 		return 0.0F;
 	}
 
-	const float u0 = kp_ * (target - z1_) - kd_ * z2_;
-	float       u  = (u0 - z3_) / config_.b0;
-	if (!Finite(u))
+	// 启用限速保护时对位置误差等效回拉速度限幅（±min(450°/s, td_max_speed)）：
+	// 小误差段刚度与抗扰满转矩完全不变，大角度外力按偏释放时以受控速度平滑回位而不过冲弹飞。
+	float posTerm = kp_ * (ref_pos - z1_);
+	if (cap_pos_vel)
+	{
+		const float maxPosVel = std::fmin(450.0F, config_.td_max_speed);
+		const float posVel    = Clamp(0.5F * config_.omega_c_rad_s * (ref_pos - z1_), -maxPosVel, maxPosVel);
+		posTerm               = kd_ * posVel;
+	}
+	const float u0   = posTerm + kd_ * (ref_vel - z2_) + ref_accel;
+	position_output_ = posTerm / config_.b0;
+	speed_output_    = kd_ * (ref_vel - z2_) / config_.b0;
+	float       u    = (u0 - z3_) / config_.b0 + feedforward + gravity;
+	if (!Finite(u) || !Finite(position_output_) || !Finite(speed_output_))
 	{
 		Reset();
 		return 0.0F;
 	}
 	u = Clamp(u, config_.output_min, config_.output_max);
 
-	// 饱和后必须把"真正施加的输出"回灌给观测器，否则限幅期间 z2 会持续失配。
-	u_previous_     = u;
+	// 饱和后必须把"真正施加的净控制输出"回灌给观测器，并扣除已建模重力项，避免 z3 重复补偿。
+	u_previous_     = u - gravity;
 	output_         = u;
 	observer_error_ = error;
 	return u;

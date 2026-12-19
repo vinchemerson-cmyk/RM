@@ -64,6 +64,25 @@ namespace gimbal
             [[nodiscard]] float Target() const { return target_deg_; }
             [[nodiscard]] float Rate() const { return rate_dps_; }
 
+            // 相对车身正前方回正，沿最短弧推进目标；到达零位后不再注入速度前馈。
+            bool Home(float angle, float relative, uint32_t epoch, float rate, float lead, float dt)
+            {
+                if (!std::isfinite(relative) || !std::isfinite(angle) || !std::isfinite(rate) ||
+                    rate <= 0.0F || !std::isfinite(dt) || dt <= 0.0F)
+                {
+                    Reset();
+                    return false;
+                }
+                const float previous  = ready_ && epoch_ == epoch ? target_deg_ : angle;
+                const float remaining = angleMath::Wrap180(angle - relative - previous);
+                const float step      = rate * dt;
+                if (!Update(angle, epoch, std::clamp(remaining / step, -1.0F, 1.0F), rate, lead, dt))
+                    return false;
+                rate_dps_ = std::fabs(remaining) <= step ? 0.0F :
+                            std::clamp((target_deg_ - previous) / dt, -rate, rate);
+                return true;
+            }
+
         private:
             float    target_deg_{}, rate_dps_{};
             uint32_t epoch_{};

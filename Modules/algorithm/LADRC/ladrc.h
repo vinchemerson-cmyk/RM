@@ -51,6 +51,8 @@ struct LADRC_Init_Config_s
 	float output_min{};      ///< 输出下限，单位由调用方约定 (如 N·m 或电流指令码)。
 	float output_max{};      ///< 输出上限；区间必须包含 0。
 	float disturbance_limit{}; ///< |z3| 限幅，单位与 f 相同；0 表示不限幅。
+	float td_max_speed{};      ///< 跟踪微分器最大速度 (unit/s，0 表示关闭 TD)。
+	float td_max_accel{};      ///< 跟踪微分器最大加速度 (unit/s²，0 表示关闭 TD)。
 };
 
 /**
@@ -77,9 +79,27 @@ class LADRCInstance
 		 * @param target 目标值，与 measurement 使用相同单位。
 		 * @param measurement 本次反馈值。
 		 * @param dt_s 距离上次调用的实际时间，单位秒且必须大于零。
+		 * @param feedforward 在限幅前叠加的已知前馈项，观测器使用合成后的限幅输出。
+		 * @param gravity 已建模的重力/负载补偿项，从回灌观测器的控制量中扣除，避免 z3 重复补偿。
 		 * @return 限幅后的执行器输出；配置或输入无效时返回零并清空状态。
 		 */
-		float Update(float target, float measurement, float dt_s);
+		float Update(float target, float measurement, float dt_s, float feedforward = 0.0F, float gravity = 0.0F);
+
+		/**
+		 * @brief 按外部平滑轨迹（期望位置、速度、加速度）更新观测器并计算控制输出，绕开 TD 相位滞后。
+		 * @note 适用于自瞄 100 Hz 速度前馈插值或正弦波轨迹跟踪；仍保留 ESO 总扰动补偿与位置回拉限速保护。
+		 */
+		float UpdateTrajectory(float target_pos, float target_vel, float target_accel,
+							   float measurement, float dt_s, float feedforward = 0.0F, float gravity = 0.0F);
+
+		/** @brief 返回上一次计算的位置项等价输出（限幅前，含 1/b0 折算）。 */
+		[[nodiscard]] float PositionOutput() const { return position_output_; }
+
+		/** @brief 返回上一次计算的速度阻尼项等价输出（限幅前，含 1/b0 折算）。 */
+		[[nodiscard]] float SpeedOutput() const { return speed_output_; }
+
+		/** @brief 查询观测器是否已用首帧反馈完成锚定。 */
+		[[nodiscard]] bool HasEstimate() const { return initialized_; }
 
 		/** @brief 返回上一次计算的输出 (异常返回零后也为零)。 */
 		[[nodiscard]] float Output() const { return output_; }
@@ -99,13 +119,27 @@ class LADRCInstance
 		/** @brief 上一周期的观测误差 e = z1 - y。 */
 		[[nodiscard]] float ObserverError() const { return observer_error_; }
 
+		/** @brief 跟踪微分器当前的平滑参考位置 r1。 */
+		[[nodiscard]] float TrackingTarget() const { return td_r1_; }
+
+		/** @brief 跟踪微分器当前的参考速度 r2。 */
+		[[nodiscard]] float TrackingVelocity() const { return td_r2_; }
+
+		/** @brief 按当前 TD 速度与最大减速度计算的零超调平滑刹车终点 r1 + r2*|r2|/(2*a)。 */
+		[[nodiscard]] float BrakingStopTarget() const;
+
 	private:
+		float StepObserverAndControl(float ref_pos, float ref_vel, float ref_accel, bool cap_pos_vel,
+									 float measurement, float dt_s, float feedforward, float gravity);
+
 		LADRC_Init_Config_s config_{};
 		float               beta1_{}, beta2_{}, beta3_{}; ///< LESO 增益。
 		float               kp_{},    kd_{};              ///< 控制律增益。
 		float               z1_{},    z2_{}, z3_{};       ///< 位置 / 速度 / 总扰动估计。
+		float               td_r1_{}, td_r2_{};           ///< 跟踪微分器平滑位置与参考速度。
 		float               u_previous_{};                ///< 上一周期实际施加的 (已限幅) 输出。
 		float               output_{};                    ///< 本周期输出。
+		float               position_output_{}, speed_output_{};
 		float               observer_error_{};            ///< 上一周期观测误差。
 		bool                configured_{};                ///<是否配置过
 		bool                initialized_{};               ///< 是否已用首帧反馈锚定观测器。
