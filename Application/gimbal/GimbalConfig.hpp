@@ -328,8 +328,8 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
 
 // yaw 配置；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
-    .k_angle            = 0.3F,
-    .k_speed            = 0.014F,
+    .k_angle            = 0.60F,
+    .k_speed            = 0.020F,
     .k_integral         = 0.1F,
     .q_angle            = 0.12F,
     .q_speed            = 0.000278F,
