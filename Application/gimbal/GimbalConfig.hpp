@@ -230,11 +230,13 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 /** @brief 云台控制周期及转矩限幅；Yaw/小 Pitch 使用 DM4310 协议峰值 ±10 N·m，大 Pitch 使用 DM4340 ±25 N·m（TMAX=28）。 */
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
-inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 短时峰值 / MIT 协议量程 ±10 N·m
-inline constexpr float kFoldingPitchTorqueLimitNm = 25.0F; // 大 Pitch DM4340 峰值限幅（驱动器 TMAX 已设为 ±28 N·m）
-inline constexpr float kFoldingPitchMitKd         = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
+inline constexpr float kAimPitchTorqueLimitNm       = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
+inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
+inline constexpr float kFoldingPitchTorqueLimitNm   = 25.0F; // 大 Pitch DM4340 峰值限幅（驱动器 TMAX 已设为 ±28 N·m）
+inline constexpr float kFoldingPitchMitKd           = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
 static_assert(kGimbalTorqueLimitNm > 0.0F && kGimbalTorqueLimitNm <= 10.0F &&
               kAimPitchTorqueLimitNm > 0.0F && kAimPitchTorqueLimitNm <= 10.0F &&
+              kAimPitchPresetTorqueLimitNm > 0.0F && kAimPitchPresetTorqueLimitNm <= kAimPitchTorqueLimitNm &&
               kFoldingPitchTorqueLimitNm > 0.0F && kFoldingPitchTorqueLimitNm <= 28.0F &&
               kFoldingPitchMitKd >= 0.0F && kFoldingPitchMitKd <= 5.0F);
 // 过障平台小 Pitch 的两项重力补偿（±28° IMU 全行程实测拟合：-0.60*cos + 0.36*sin N·m），均设为 0 关闭补偿。

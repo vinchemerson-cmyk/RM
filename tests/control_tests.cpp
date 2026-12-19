@@ -177,6 +177,51 @@ namespace
             const float reverseReference = gimbal::PitchArcReferenceDeg(midpoint, unfolded, unfoldedDeg, scale);
             Near(gimbal::PitchArcTargetDeg(midpoint, folded, reverseReference, scale), foldedDeg, 0.001F,
                  "Fold returns through the same arc to the original encoder turn");
+
+            // ResolvePitchArcReferenceDeg disambiguates 360 deg turns across the raw=2627 jump cut.
+            constexpr float kGear = 3.974F;
+            const int motorToPitchSign = direction > 0.0F ? +1 : -1;
+            const float signedGear = static_cast<float>(motorToPitchSign) * kGear;
+            // 1) Unfolded and manually aimed to -25 deg IMU (crosses raw=2627 cut by ~20 deg IMU).
+            const float pitchedDownDeg = unfoldedDeg - 25.0F * signedGear;
+            const uint16_t pitchedDownRaw = static_cast<uint16_t>(
+                (static_cast<int>(unfolded) - static_cast<int>(std::lround(25.0F * kGear / gimbal::kPitchCountToDeg)) +
+                 8192) % 8192);
+            const float resolvedDownRef = gimbal::ResolvePitchArcReferenceDeg(
+                folded, unfolded, pitchedDownRaw, pitchedDownDeg, scale,
+                false, true, true, -25.0F, 0.0F, motorToPitchSign, kGear);
+            Near(resolvedDownRef, reference, 0.001F,
+                 "Unfolded pitch-down across raw=2627 jump cut keeps the exact same preset turn");
+            Near(gimbal::PitchArcTargetDeg(midpoint, folded, resolvedDownRef, scale), foldedDeg, 0.001F,
+                 "Fold from -25 deg IMU unfolded aims for the true folded turn, not -360 deg");
+
+            // 2) Unfolded and manually aimed to +28 deg IMU.
+            const float pitchedUpDeg = unfoldedDeg + 28.0F * signedGear;
+            const uint16_t pitchedUpRaw = static_cast<uint16_t>(
+                (static_cast<int>(unfolded) + static_cast<int>(std::lround(28.0F * kGear / gimbal::kPitchCountToDeg))) %
+                8192);
+            Near(gimbal::ResolvePitchArcReferenceDeg(
+                     folded, unfolded, pitchedUpRaw, pitchedUpDeg, scale,
+                     false, true, true, +28.0F, 0.0F, motorToPitchSign, kGear),
+                 reference, 0.001F,
+                 "Unfolded pitch-up at +28 deg IMU keeps the exact same preset turn");
+
+            // 3) Folded endpoint slightly overshot past raw=2627 to raw=2800 (+630 counts = +27.7 deg).
+            const float foldedOvershootDeg = foldedDeg + 630.0F * scale;
+            const float resolvedFoldedRef = gimbal::ResolvePitchArcReferenceDeg(
+                folded, unfolded, 2800U, foldedOvershootDeg, scale,
+                true, false, false, 0.0F, 0.0F, motorToPitchSign, kGear);
+            Near(resolvedFoldedRef, reference, 0.001F,
+                 "Folded endpoint overshot past raw=2627 still snaps to the exact same preset turn");
+            Near(gimbal::PitchArcTargetDeg(midpoint, unfolded, resolvedFoldedRef, scale), unfoldedDeg, 0.001F,
+                 "Unfold from overshot folded pose aims for the true unfolded turn, not +360 deg");
+
+            // 4) Fallback without endpoint proximity matches PitchArcReferenceDeg.
+            Near(gimbal::ResolvePitchArcReferenceDeg(
+                     folded, unfolded, unfolded, unfoldedDeg, scale,
+                     false, false, false, 0.0F, 0.0F, motorToPitchSign, kGear),
+                 reverseReference, 0.001F,
+                 "ResolvePitchArcReferenceDeg falls back to PitchArcReferenceDeg when endpoint side is unknown");
         }
 
         gimbal::PlatformPitchTarget target;

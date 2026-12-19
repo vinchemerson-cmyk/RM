@@ -826,10 +826,13 @@ namespace
 
         static std::optional<bool> encoderFallbackActive;
         static std::optional<float> presetReferenceDeg;
+        static uint32_t presetReferenceEpoch = 0U;
         static bool presetActive = false;
         static bool manualStickActive = false;
         if (aimpitchMotor == nullptr)
         {
+            presetReferenceDeg.reset();
+            presetReferenceEpoch = 0U;
             taskENTER_CRITICAL();
             aimUnfoldedReference.Reset();
             taskEXIT_CRITICAL();
@@ -840,9 +843,13 @@ namespace
         const auto feedback = FeedbackSnapshot(motor);
         aimControlFeedback = feedback;
         aimControlTargetSpeedDps = 0.0F;
-        const auto stop = [&motor, command]()
+        const auto stop = [&motor, command](bool clearPresetReference)
         {
-            presetReferenceDeg.reset();
+            if (clearPresetReference)
+            {
+                presetReferenceDeg.reset();
+                presetReferenceEpoch = 0U;
+            }
             presetActive = false;
             manualStickActive = false;
             if (OutputRequested(motor))
@@ -879,7 +886,10 @@ namespace
         const bool gravityEnabled = InfantryInitialization::ENABLE_EXAMEN_IMU &&
                                     (horizGravityNm != 0.0F || sineGravityNm != 0.0F);
         const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled ||
-                                      unfoldedImuLimitActive || sysIdCfg.mode != 0U) &&
+                                      unfoldedImuLimitActive || sysIdCfg.mode != 0U ||
+                                      (InfantryInitialization::ENABLE_EXAMEN_IMU &&
+                                       (command == gimbal::FoldCommand::Fold ||
+                                        command == gimbal::FoldCommand::Unfold))) &&
                                      imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
         const float gravityNm = gimbal::PitchGravityNm(horizGravityNm, levelGravityDeg,
                                                        gravityEnabled && havePitchSample, sample.pitch_deg,
@@ -923,7 +933,8 @@ namespace
             !std::isfinite(feedback.total_angle_deg) || !std::isfinite(feedback.speed_dps) ||
             (!pitchOuterValid && kRequireExamenAttitude))
         {
-            stop();
+            // 仅在反馈丢失或电机故障时清空预设圈数基准，普通失能/SWB 过中位不丢基准。
+            stop(!feedbackFresh || !motorHealthy);
             return PlatformPitchStatus::Unavailable;
         }
 
@@ -933,20 +944,44 @@ namespace
             constexpr uint16_t arcMidpoint = gimbal::DecreasingPitchArcMidpoint(kAimPitchFoldedRaw,
                                                                                kAimPitchUnfoldedRaw);
             const float countToDeg = reverse ? -gimbal::kPitchCountToDeg : gimbal::kPitchCountToDeg;
-            const bool needReference = !presetReferenceDeg || aim_pitchTarget.Epoch() != feedback.angle_epoch;
-            if (!presetActive || !aim_pitchTarget.Ready() || needReference)
+            const bool needReference = !presetReferenceDeg || presetReferenceEpoch != feedback.angle_epoch;
+            if (!presetActive || !aim_pitchTarget.Ready() || aim_pitchTarget.Epoch() != feedback.angle_epoch ||
+                needReference)
             {
                 if (!aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
                                           feedback.angle_epoch, reverse))
                 {
-                    stop();
+                    stop(false);
                     return PlatformPitchStatus::Limited;
                 }
                 aim_pitchLqi.Reset();
                 platformPitchTarget.Invalidate(gimbal::FoldCommand::Neutral);
                 if (needReference)
-                    presetReferenceDeg = gimbal::PitchArcReferenceDeg(arcMidpoint, feedback.raw_angle,
-                                                                      feedback.total_angle_deg, countToDeg);
+                {
+                    bool nearFoldedEndpoint   = false;
+                    bool nearUnfoldedEndpoint = false;
+                    if (foldingpitchMotor != nullptr && kFoldingPitchFoldedRaw && kFoldingPitchUnfoldedRaw)
+                    {
+                        const auto foldFb = FeedbackSnapshot(*foldingpitchMotor);
+                        const bool foldFresh = foldFb.angle_initialized &&
+                                               osKernelGetTickCount() - foldFb.last_update_tick <=
+                                                   foldingpitchMotor->feedback_timeout_ms;
+                        if (foldFresh)
+                        {
+                            const int distFolded = std::abs(MotorEncoderDelta(*kFoldingPitchFoldedRaw, foldFb.raw_angle));
+                            const int distUnfolded = std::abs(MotorEncoderDelta(*kFoldingPitchUnfoldedRaw, foldFb.raw_angle));
+                            nearFoldedEndpoint   = distFolded < distUnfolded;
+                            nearUnfoldedEndpoint = distUnfolded <= distFolded;
+                        }
+                    }
+                    presetReferenceDeg = gimbal::ResolvePitchArcReferenceDeg(
+                        kAimPitchFoldedRaw, kAimPitchUnfoldedRaw,
+                        feedback.raw_angle, feedback.total_angle_deg, countToDeg,
+                        nearFoldedEndpoint, nearUnfoldedEndpoint,
+                        havePitchSample, sample.pitch_deg, levelGravityDeg,
+                        kPlatformMotorToPitchSign, kAimPitchMotorDegPerImuDeg);
+                    presetReferenceEpoch = feedback.angle_epoch;
+                }
                 presetActive = true;
             }
 
@@ -976,7 +1011,7 @@ namespace
             if (!aim_pitchTarget.Contains(limits, feedback.total_angle_deg) ||
                 !aim_pitchTarget.Contains(limits, destination))
             {
-                stop();
+                stop(false);
                 return PlatformPitchStatus::Limited;
             }
 
@@ -990,8 +1025,10 @@ namespace
             aimControlTargetSpeedDps = (target - previousTarget) / dt_s;
             DMMotorSetMITDamping(&motor, 0.0F);
             DMMotorSetMITSpeed(&motor, 0.0F);
-            DMMotorSetMITTorque(&motor, aim_pitchLqi.Update(target, feedback.total_angle_deg,
-                                                           feedback.speed_dps, dt_s, gravityNm));
+            const float presetTorqueNm = std::clamp(
+                aim_pitchLqi.Update(target, feedback.total_angle_deg, feedback.speed_dps, dt_s, gravityNm),
+                -kAimPitchPresetTorqueLimitNm, kAimPitchPresetTorqueLimitNm);
+            DMMotorSetMITTorque(&motor, presetTorqueNm);
             const float toleranceDeg = kPitchUnfoldedToleranceCounts * gimbal::kPitchCountToDeg;
             if (levelSettled && std::fabs(feedback.total_angle_deg - destination) <= toleranceDeg &&
                 std::fabs(feedback.speed_dps) <= kPitchSettledSpeedDps)
@@ -999,9 +1036,7 @@ namespace
             return PlatformPitchStatus::EncoderOnly;
         }
 
-        // SWB 保持展开时保留连续角基准，下次直接拨到折叠档仍使用同一圈的目标。
-        if (!resumeAimAfterUnfold)
-            presetReferenceDeg.reset();
+        // SWB 切档经过中位 Neutral 时保留连续角基准，避免跨 raw=2627 跳变点重算错一整圈 (±360°)。
         if (presetActive)
         {
             presetActive = false;
@@ -1091,18 +1126,18 @@ namespace
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
                            limitedStick, kAimPitchTargetRateDps, dt_s, true, gravityNm);
             else if (OutputRequested(motor) || aim_pitchTarget.Ready())
-                stop();
+                stop(false);
             return PlatformPitchStatus::Limited;
         }
 
         if (!aim_pitchTarget.Ready() || aim_pitchTarget.Epoch() != feedback.angle_epoch)
         {
             if (aim_pitchTarget.Ready())
-                stop();
+                stop(false);
             if (!aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
                                       feedback.angle_epoch, reverse))
             {
-                stop();
+                stop(false);
                 return PlatformPitchStatus::Unavailable;
             }
             aim_pitchLqi.Reset();
@@ -1110,7 +1145,7 @@ namespace
 
         if (!aim_pitchTarget.Contains(limits, feedback.total_angle_deg))
         {
-            stop();
+            stop(false);
             return PlatformPitchStatus::Limited;
         }
 

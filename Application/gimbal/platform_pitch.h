@@ -233,6 +233,43 @@ namespace gimbal
         return referenceDeg + (PitchArcRelativeCount(midpoint, target) + 0.5F) * signedCountToDeg;
     }
 
+    /**
+     * @brief 结合折叠轴当前位置（折叠侧/展开侧）与 IMU 俯仰角消除单圈 360° 歧义，解析小 Pitch 预设弧基准角。
+     * @note 小 Pitch 展开行程约 320°，原单圈跳变点 (raw=2627) 距展开/折叠端点均仅约 5° IMU。
+     *       展开侧使用 totalDeg - imuPitch*gear 还原真实展开零位再吸附整圈；折叠侧直接吸附到最近的 foldedRaw 整圈，
+     *       即使展开态低头超过 5° IMU 或折叠端微越界也不会错算一整圈 (±360°)。
+     */
+    inline float ResolvePitchArcReferenceDeg(uint16_t foldedRaw, uint16_t unfoldedRaw,
+                                             uint16_t raw, float totalDeg, float signedCountToDeg,
+                                             bool nearFoldedEndpoint, bool nearUnfoldedEndpoint,
+                                             bool imuValid, float imuPitchDeg, float levelImuDeg,
+                                             int motorToPitchSign, float motorDegPerImuDeg)
+    {
+        const uint16_t midpoint = DecreasingPitchArcMidpoint(foldedRaw, unfoldedRaw);
+        const float singleTurnReference = midpoint * signedCountToDeg;
+        const auto snapReferenceForAnchor = [&](float estAnchorDeg, uint16_t anchorRaw)
+        {
+            const float estReference =
+                estAnchorDeg - PitchArcRelativeCount(midpoint, anchorRaw) * signedCountToDeg;
+            return singleTurnReference +
+                   360.0F * std::round((estReference - singleTurnReference) / 360.0F);
+        };
+
+        if (nearUnfoldedEndpoint && imuValid && motorToPitchSign != 0 &&
+            std::isfinite(imuPitchDeg) && std::isfinite(levelImuDeg) &&
+            std::isfinite(motorDegPerImuDeg) && motorDegPerImuDeg > 0.0F)
+        {
+            const float signedGear = (motorToPitchSign > 0 ? 1.0F : -1.0F) * motorDegPerImuDeg;
+            const float estUnfoldedDeg = totalDeg - (imuPitchDeg - levelImuDeg) * signedGear;
+            return snapReferenceForAnchor(estUnfoldedDeg, unfoldedRaw);
+        }
+        if (nearFoldedEndpoint)
+        {
+            return snapReferenceForAnchor(totalDeg, foldedRaw);
+        }
+        return PitchArcReferenceDeg(midpoint, raw, totalDeg, signedCountToDeg);
+    }
+
     class PlatformPitchTarget
     {
     public:
