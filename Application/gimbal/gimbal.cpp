@@ -487,7 +487,8 @@ namespace
     void UpdateAxis(DMMotorInstance* motor, MotorAngleTarget&               target, LQIController& lqi,
                     bool             outputAllowed, const MotorAngleLimits& limits, float          stick,
                     float            targetRateDps, float                   dt_s, bool             positionMode = true,
-                    float            pitchGravityNm = 0.0F)
+                    float            pitchGravityNm = 0.0F,
+                    std::optional<gimbal::MotorTargetBounds> targetBounds = std::nullopt)
     {
         if (motor == nullptr)
             return;
@@ -598,9 +599,20 @@ namespace
             return;
         }
 
-        const float targetAngleDeg = target.Step(limits, stick, targetRateDps, dt_s);
+        float targetAngleDeg = target.Step(limits, stick, targetRateDps, dt_s);
+        bool targetClamped = false;
+        if (targetBounds.has_value())
+        {
+            const float clampedTarget = std::clamp(targetAngleDeg, targetBounds->min_deg, targetBounds->max_deg);
+            if (clampedTarget != targetAngleDeg)
+            {
+                (void)target.SetTarget(limits, clampedTarget);
+                targetAngleDeg = target.Target();
+                targetClamped = true;
+            }
+        }
         if (motor == aimpitchMotor)
-            aimControlTargetSpeedDps = stick * targetRateDps;
+            aimControlTargetSpeedDps = targetClamped ? 0.0F : stick * targetRateDps;
         if (motor == foldingpitchMotor)
             foldingControlTargetSpeedDps = stick * targetRateDps;
         if (motor == yawMotor && std::isfinite(stick) && std::isfinite(targetRateDps) &&
@@ -929,17 +941,27 @@ namespace
             }
             if (encoderFallback)
             {
+                const auto imuMotorTargetBounds = gimbal::ComputeMotorTargetBoundsForImuPitchLimit(
+                    unfoldedImuLimitActive, havePitchSample, feedback.total_angle_deg,
+                    sample.pitch_deg, levelGravityDeg, kAimPitchUnfoldedLimitCfg,
+                    kPlatformMotorToPitchSign, kAimPitchMotorDegPerImuDeg);
                 const bool usingAimLadrc = aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
                 if (stickReleased && aim_pitchTarget.Ready() &&
                     aim_pitchTarget.Epoch() == feedback.angle_epoch)
                 {
                     if (usingAimLadrc)
                     {
-                        // LADRC 带二阶 TD 时，松杆将目标落至当前平滑刹车终点，避免反向阶跃触发回拉与振铃；
-                        // 若因触及展开态 IMU 软限位归零，则停在当前目标不继续向外推进。
+                        // LADRC 带二阶 TD 时，松杆将目标落至当前平滑刹车终点（并受展开态 IMU 限位约束），
+                        // 避免反向阶跃触发回拉与振铃；若因触及展开态 IMU 软限位归零，则停在当前目标不继续向外推进。
                         const bool clampedByImuLimit = unfoldedImuLimitActive && stick != 0.0F;
                         if (!clampedByImuLimit && aim_pitchLadrc.HasEstimate())
-                            (void)aim_pitchTarget.SetTarget(limits, aim_pitchLadrc.BrakingStopTarget());
+                        {
+                            float stopTarget = aim_pitchLadrc.BrakingStopTarget();
+                            if (imuMotorTargetBounds.has_value())
+                                stopTarget = std::clamp(stopTarget, imuMotorTargetBounds->min_deg,
+                                                        imuMotorTargetBounds->max_deg);
+                            (void)aim_pitchTarget.SetTarget(limits, stopTarget);
+                        }
                     }
                     else
                     {
@@ -953,7 +975,8 @@ namespace
                 if (command == gimbal::FoldCommand::Neutral)
                     platformPitchTarget.Invalidate(command);
                 UpdateAxis(aimpitchMotor, aim_pitchTarget, aim_pitchLqi, outputAllowed, limits,
-                           limitedStick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode, gravityNm);
+                           limitedStick, kAimPitchTargetRateDps, dt_s, kAimPitchPositionMode, gravityNm,
+                           imuMotorTargetBounds);
                 if (!aim_pitchTarget.Ready())
                     return PlatformPitchStatus::Limited;
                 if (!OutputRequested(motor) || motor.enable_pending || aimControlFeedback.state != DM_STATE_ENABLE)

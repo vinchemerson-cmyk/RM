@@ -163,8 +163,17 @@ float LADRCInstance::Update(float target, float measurement, float dt_s, float f
 		return 0.0F;
 	}
 
-	const float u0 = kp_ * (td_r1_ - z1_) + kd_ * (td_r2_ - z2_) + tdAccel;
-	position_output_ = kp_ * (td_r1_ - z1_) / config_.b0;
+	// 启用 TD 时对位置误差等效回拉速度限幅（±min(450°/s, td_max_speed)）：
+	// 小误差段刚度与抗扰满转矩完全不变，大角度外力按偏释放时以受控速度平滑回位而不过冲弹飞。
+	float posTerm = kp_ * (td_r1_ - z1_);
+	if (useTd)
+	{
+		const float maxPosVel = std::fmin(450.0F, config_.td_max_speed);
+		const float posVel    = Clamp(0.5F * config_.omega_c_rad_s * (td_r1_ - z1_), -maxPosVel, maxPosVel);
+		posTerm               = kd_ * posVel;
+	}
+	const float u0   = posTerm + kd_ * (td_r2_ - z2_) + tdAccel;
+	position_output_ = posTerm / config_.b0;
 	speed_output_    = kd_ * (td_r2_ - z2_) / config_.b0;
 	float       u  = (u0 - z3_) / config_.b0 + feedforward + gravity;
 	if (!Finite(u) || !Finite(position_output_) || !Finite(speed_output_))

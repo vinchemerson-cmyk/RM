@@ -226,12 +226,29 @@ namespace
                  0.0F, 0.001F, "At +30 deg IMU pitch, outward stick is blocked");
             Near(gimbal::ClampStickForImuPitchLimit(true, true, 30.0F, 0.0F, unfoldedCfg, sign, -fSign * 0.5F, 540.0F),
                  -fSign * 0.5F, 0.001F, "At +30 deg IMU pitch, inward recovery stick remains allowed");
-            Check(gimbal::ClampStickForImuPitchLimit(true, true, 32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F) * fSign < 0.0F,
-                  "Above +30 deg IMU pitch, soft recovery pulls gently inward");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, 32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F),
+                 0.0F, 0.001F, "Above +30 deg IMU pitch, zero stick stays zero without integrating target away");
             Near(gimbal::ClampStickForImuPitchLimit(true, true, -30.0F, 0.0F, unfoldedCfg, sign, -fSign, 540.0F),
                  0.0F, 0.001F, "At -30 deg IMU pitch, outward downward stick is blocked");
-            Check(gimbal::ClampStickForImuPitchLimit(true, true, -32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F) * fSign > 0.0F,
-                  "Below -30 deg IMU pitch, soft recovery pulls gently back into range");
+            Near(gimbal::ClampStickForImuPitchLimit(true, true, -32.0F, 0.0F, unfoldedCfg, sign, 0.0F, 540.0F),
+                 0.0F, 0.001F, "Below -30 deg IMU pitch, zero stick stays zero without integrating target away");
+
+            // Hard motor-target clamp keeps target strictly inside ±30 deg IMU even when held past limit externally.
+            constexpr float kGear = 3.974F;
+            const float pushedMotorDeg = -35.0F * kGear * fSign;
+            const float maxMotorBound  = 30.0F * kGear;
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     true, true, pushedMotorDeg, 0.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 0.0F, 0.01F, "Target at 0 deg stays untouched when externally pushed to -35 deg IMU");
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     true, true, pushedMotorDeg, 200.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 maxMotorBound, 0.01F, "Out-of-range positive motor target clamps to +30 deg IMU bound");
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     true, true, pushedMotorDeg, -200.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 -maxMotorBound, 0.01F, "Out-of-range negative motor target clamps to -30 deg IMU bound");
+            Near(gimbal::ClampMotorTargetForImuPitchLimit(
+                     false, true, pushedMotorDeg, 200.0F, -35.0F, 0.0F, unfoldedCfg, sign, kGear),
+                 200.0F, 0.01F, "Inactive unfolded limit leaves motor target unclamped");
         }
 
         target.Invalidate(FoldCommand::Neutral);
@@ -1015,6 +1032,49 @@ namespace
         Check(minTdVel >= -1.0F, "Smooth braking stop does not reverse TD velocity");
         Check(maxTdPos <= stopTarget + 0.25F, "Smooth braking stop does not overshoot stopTarget");
         Near(brakeAngle, stopTarget, 0.25F, "Plant settles cleanly at BrakingStopTarget");
+
+        // Verify releasing from a prolonged large hand deflection (-80 deg motor) does not slingshot past 0 deg.
+        LADRCInstance holdLadrc;
+        Check(holdLadrc.Configure({
+                  .omega_o_rad_s     = 78.0F,
+                  .omega_c_rad_s     = 36.0F,
+                  .b0                = 2400.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -3.0F,
+                  .output_max        = 3.0F,
+                  .disturbance_limit = 7200.0F,
+                  .td_max_speed      = 850.0F,
+                  .td_max_accel      = 2600.0F,
+              }),
+              "Configure LADRC for prolonged external push release test");
+        float pushAngle = 0.0F, pushSpeed = 0.0F;
+        // Initialize at 0 deg, then hold externally deflected at -80 deg motor for 1.5 s.
+        (void)holdLadrc.Update(0.0F, 0.0F, 0.001F);
+        float holdTorque = 0.0F;
+        for (int i = 0; i < 1500; ++i)
+        {
+            pushAngle  = -80.0F;
+            pushSpeed  = 0.0F;
+            holdTorque = holdLadrc.Update(0.0F, pushAngle, 0.001F);
+        }
+        Near(holdTorque, 3.0F, 0.01F, "Prolonged external push saturates full holding torque");
+
+        // Release external push and verify bounded return speed and small overshoot (with MIT kd = 0.30).
+        constexpr float kMitKdNmPerDps = 0.30F * 0.01745329252F;
+        float maxOvershootDeg = -1e9F;
+        float peakReturnDps   = 0.0F;
+        for (int i = 0; i < 1000; ++i)
+        {
+            const float u = holdLadrc.Update(0.0F, pushAngle, 0.001F);
+            const float netTorque = u - kMitKdNmPerDps * pushSpeed;
+            pushSpeed += (2400.0F * netTorque - 3.0F * pushSpeed) * 0.001F;
+            pushAngle += pushSpeed * 0.001F;
+            maxOvershootDeg = std::max(maxOvershootDeg, pushAngle);
+            peakReturnDps   = std::max(peakReturnDps, pushSpeed);
+        }
+        Check(peakReturnDps < 600.0F, "Release from prolonged push keeps return speed bounded");
+        Check(maxOvershootDeg < 10.0F, "Release from -80 deg push does not slingshot past initial target");
+        Near(pushAngle, 0.0F, 0.25F, "Release from prolonged push settles cleanly at 0 deg");
     }
 }
 

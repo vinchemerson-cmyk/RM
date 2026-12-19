@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include "motor/target.h"
 
 namespace gimbal
@@ -69,15 +70,18 @@ namespace gimbal
         float max_deg{30.0F};
     };
 
+    struct MotorTargetBounds
+    {
+        float min_deg{};
+        float max_deg{};
+    };
+
     /**
-     * @brief 根据 EXAMEN IMU 真实俯仰角对展开态摇杆指令做软限位，防止超出 [min_deg, max_deg]。
-     * @note 仅阻断继续向外超限的方向；若因惯性或底盘俯仰短暂越界，平滑施加向内回拉速率而不断电。
+     * @brief 根据 EXAMEN IMU 真实俯仰角阻断继续向外超限的摇杆指令，不注入额外虚拟回拉摇杆以免目标角持续积分跑飞。
      */
     inline float ClampStickForImuPitchLimit(bool limitActive, bool imuValid, float imuPitchDeg,
                                             float levelImuDeg, const UnfoldedAngleLimitConfig& cfg,
-                                            int motorToPitchSign, float stick, float targetRateDps,
-                                            float recoveryGainMotorDpsPerDeg = 15.0F,
-                                            float maxRecoveryMotorDps = 90.0F)
+                                            int motorToPitchSign, float stick, float targetRateDps)
     {
         if (!limitActive || !cfg.enabled || !imuValid || motorToPitchSign == 0 ||
             !std::isfinite(imuPitchDeg) || !std::isfinite(levelImuDeg) ||
@@ -89,23 +93,52 @@ namespace gimbal
         const float pitch = imuPitchDeg - levelImuDeg;
         const float directedStick = clampedStick * sign;
 
-        if (pitch >= cfg.max_deg)
-        {
-            if (directedStick < 0.0F)
-                return clampedStick;
-            const float excess = pitch - cfg.max_deg;
-            const float recoveryDps = std::clamp(excess * recoveryGainMotorDpsPerDeg, 0.0F, maxRecoveryMotorDps);
-            return -sign * std::clamp(recoveryDps / targetRateDps, 0.0F, 1.0F);
-        }
-        if (pitch <= cfg.min_deg)
-        {
-            if (directedStick > 0.0F)
-                return clampedStick;
-            const float excess = cfg.min_deg - pitch;
-            const float recoveryDps = std::clamp(excess * recoveryGainMotorDpsPerDeg, 0.0F, maxRecoveryMotorDps);
-            return sign * std::clamp(recoveryDps / targetRateDps, 0.0F, 1.0F);
-        }
+        if (pitch >= cfg.max_deg && directedStick > 0.0F)
+            return 0.0F;
+        if (pitch <= cfg.min_deg && directedStick < 0.0F)
+            return 0.0F;
         return clampedStick;
+    }
+
+    /**
+     * @brief 将展开态 IMU [min_deg, max_deg] 软限位实时映射为当前电机连续角度坐标系下的允许目标区间。
+     */
+    inline std::optional<MotorTargetBounds> ComputeMotorTargetBoundsForImuPitchLimit(
+        bool limitActive, bool imuValid, float currentMotorDeg, float imuPitchDeg,
+        float levelImuDeg, const UnfoldedAngleLimitConfig& cfg,
+        int motorToPitchSign, float motorDegPerImuDeg)
+    {
+        if (!limitActive || !cfg.enabled || !imuValid || motorToPitchSign == 0 ||
+            !std::isfinite(currentMotorDeg) || !std::isfinite(imuPitchDeg) ||
+            !std::isfinite(levelImuDeg) || !std::isfinite(motorDegPerImuDeg) ||
+            motorDegPerImuDeg <= 0.0F || cfg.min_deg >= cfg.max_deg)
+            return std::nullopt;
+
+        const float signedGear = (motorToPitchSign > 0 ? 1.0F : -1.0F) * motorDegPerImuDeg;
+        const float pitch      = imuPitchDeg - levelImuDeg;
+        const float boundA     = currentMotorDeg + (cfg.min_deg - pitch) * signedGear;
+        const float boundB     = currentMotorDeg + (cfg.max_deg - pitch) * signedGear;
+        if (!std::isfinite(boundA) || !std::isfinite(boundB))
+            return std::nullopt;
+        return MotorTargetBounds{std::min(boundA, boundB), std::max(boundA, boundB)};
+    }
+
+    /**
+     * @brief 将电机连续角度目标硬钳位在展开态 IMU [min_deg, max_deg] 映射边界内。
+     */
+    inline float ClampMotorTargetForImuPitchLimit(
+        bool limitActive, bool imuValid, float currentMotorDeg, float targetMotorDeg,
+        float imuPitchDeg, float levelImuDeg, const UnfoldedAngleLimitConfig& cfg,
+        int motorToPitchSign, float motorDegPerImuDeg)
+    {
+        if (!std::isfinite(targetMotorDeg))
+            return targetMotorDeg;
+        const auto bounds = ComputeMotorTargetBoundsForImuPitchLimit(
+            limitActive, imuValid, currentMotorDeg, imuPitchDeg, levelImuDeg,
+            cfg, motorToPitchSign, motorDegPerImuDeg);
+        if (!bounds)
+            return targetMotorDeg;
+        return std::clamp(targetMotorDeg, bounds->min_deg, bounds->max_deg);
     }
 
     /**
