@@ -799,7 +799,7 @@ namespace
         const auto sysIdRes = aimSysIdHarness.Step(
             sysIdCfg, sysIdAllowed, feedbackFresh && motorHealthy, stick,
             feedback.total_angle_deg, feedback.speed_dps, feedback.torque_nm,
-            havePitchSample, sample.pitch_deg, osKernelGetTickCount(), dt_s, kGimbalTorqueLimitNm,
+            havePitchSample, sample.pitch_deg, osKernelGetTickCount(), dt_s, kAimPitchTorqueLimitNm,
             aim_pitchLqi, aim_pitchLadrc, aimSysIdTrace, gimbal::sysid::kTraceCapacity);
         aimSysIdStatus = aimSysIdHarness.CurrentStatus();
         if (sysIdRes.just_finished && feedbackFresh && motorHealthy)
@@ -1678,7 +1678,7 @@ void gimbal::Init()
     if constexpr (kEnableAimPitch)
     {
         InitializeLqi("aimpitch", kAimPitchLqiModel, kAimPitchLqiConfig, aim_pitchLqi, kAimPitchLqiGainSource);
-        (void)aimSysIdHarness.SyncLadrcConfig(ReadSysIdConfig(), kGimbalControlPeriodS, kGimbalTorqueLimitNm, aim_pitchLadrc);
+        (void)aimSysIdHarness.SyncLadrcConfig(ReadSysIdConfig(), kGimbalControlPeriodS, kAimPitchTorqueLimitNm, aim_pitchLadrc);
         aimSysIdStatus = aimSysIdHarness.CurrentStatus();
     }
     if constexpr (kEnableFoldingPitch)

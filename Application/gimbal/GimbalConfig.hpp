@@ -227,27 +227,29 @@ static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTarge
 inline constexpr float kYawSpeedTestMaxDps        = 60.0F;
 inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 
-/** @brief 云台控制周期及转矩限幅；DM4340 折叠轴独立使用更高转矩上限与电机端 MIT 阻尼。 */
+/** @brief 云台控制周期及转矩限幅；小 Pitch 单独放宽至 DM4310 协议峰值 ±10 N·m，Yaw 保持 ±3.0 N·m。 */
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
-inline constexpr float kGimbalTorqueLimitNm       = 3.0F; // DM4310 额定 3.5
-inline constexpr float kFoldingPitchTorqueLimitNm = 6.5F; // DM4340 额定 ~9 N·m，MIT 协议量程 ±10 N·m
+inline constexpr float kGimbalTorqueLimitNm       = 3.0F;  // Yaw DM4310 持续安全限幅
+inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 短时峰值 / MIT 协议量程 ±10 N·m
+inline constexpr float kFoldingPitchTorqueLimitNm = 6.5F;  // DM4340 额定 ~9 N·m，MIT 协议量程 ±10 N·m
 inline constexpr float kFoldingPitchMitKd         = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
-static_assert(kFoldingPitchTorqueLimitNm > 0.0F && kFoldingPitchTorqueLimitNm <= 10.0F &&
+static_assert(kAimPitchTorqueLimitNm > 0.0F && kAimPitchTorqueLimitNm <= 10.0F &&
+              kFoldingPitchTorqueLimitNm > 0.0F && kFoldingPitchTorqueLimitNm <= 10.0F &&
               kFoldingPitchMitKd >= 0.0F && kFoldingPitchMitKd <= 5.0F);
 // 过障平台小 Pitch 的两项重力补偿（±28° IMU 全行程实测拟合：-0.60*cos + 0.36*sin N·m），均设为 0 关闭补偿。
 inline constexpr float kAimPitchHorizontalTorqueNm  = -0.60F;
 inline constexpr float kAimPitchGravitySineTorqueNm = 0.36F;
-static_assert(kAimPitchHorizontalTorqueNm > -kGimbalTorqueLimitNm &&
-              kAimPitchHorizontalTorqueNm < kGimbalTorqueLimitNm &&
-              kAimPitchGravitySineTorqueNm > -kGimbalTorqueLimitNm &&
-              kAimPitchGravitySineTorqueNm < kGimbalTorqueLimitNm);
+static_assert(kAimPitchHorizontalTorqueNm > -kAimPitchTorqueLimitNm &&
+              kAimPitchHorizontalTorqueNm < kAimPitchTorqueLimitNm &&
+              kAimPitchGravitySineTorqueNm > -kAimPitchTorqueLimitNm &&
+              kAimPitchGravitySineTorqueNm < kAimPitchTorqueLimitNm);
 
-/** @brief 小 Pitch LADRC 默认参数（高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼：等效刚度 0.540 N·m/deg，全 3.0 N·m 抗扰）。 */
+/** @brief 小 Pitch LADRC 默认参数（高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼：等效刚度 0.540 N·m/deg，全 10.0 N·m 峰值抗扰）。 */
 inline constexpr bool  kAimPitchUseLadrcByDefault     = true;
 inline constexpr float kAimPitchLadrcOmegaCRadS       = 36.0F;
 inline constexpr float kAimPitchLadrcOmegaORadS       = 78.0F;
 inline constexpr float kAimPitchLadrcB0               = 2400.0F;
-inline constexpr float kAimPitchLadrcDisturbanceLimit = 7200.0F;
+inline constexpr float kAimPitchLadrcDisturbanceLimit = 24000.0F;
 inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 1300.0F;
 inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4500.0F;
 inline constexpr float kAimPitchLadrcMitKd             = 0.30F;
@@ -302,8 +304,8 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
     .q_integral         = 0.01F,
     .r_current          = 0.5F,
     .sample_period_s    = kGimbalControlPeriodS,
-    .output_min_a       = -kGimbalTorqueLimitNm,
-    .output_max_a       = kGimbalTorqueLimitNm,
+    .output_min_a       = -kAimPitchTorqueLimitNm,
+    .output_max_a       = kAimPitchTorqueLimitNm,
     .integral_min_deg_s = -10.0F,
     .integral_max_deg_s = 10.0F
 };

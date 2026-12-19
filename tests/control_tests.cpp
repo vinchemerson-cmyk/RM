@@ -1040,9 +1040,9 @@ namespace
                   .omega_c_rad_s     = 36.0F,
                   .b0                = 2400.0F,
                   .sample_period_s   = 0.001F,
-                  .output_min        = -3.0F,
-                  .output_max        = 3.0F,
-                  .disturbance_limit = 7200.0F,
+                  .output_min        = -10.0F,
+                  .output_max        = 10.0F,
+                  .disturbance_limit = 24000.0F,
                   .td_max_speed      = 1300.0F,
                   .td_max_accel      = 4500.0F,
               }),
@@ -1057,7 +1057,7 @@ namespace
             pushSpeed  = 0.0F;
             holdTorque = holdLadrc.Update(0.0F, pushAngle, 0.001F);
         }
-        Near(holdTorque, 3.0F, 0.01F, "Prolonged external push saturates full holding torque");
+        Near(holdTorque, 10.0F, 0.01F, "Prolonged external push saturates full holding torque");
 
         // Release external push and verify bounded return speed and small overshoot (with MIT kd = 0.30).
         constexpr float kMitKdNmPerDps = 0.30F * 0.01745329252F;
