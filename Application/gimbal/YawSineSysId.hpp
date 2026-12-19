@@ -66,16 +66,16 @@ namespace gimbal::yaw_sysid
     {
         std::uint32_t request_seq{0U};        ///< 递增该值以当前 mode 启动一次新实验。
         std::uint32_t mode{0U};               ///< 0=关闭, 1=MultiSine辨识, 2=StepTest, 3=SineTrack。
-        std::uint32_t use_ladrc{0U};          ///< 0=Yaw LQI+前馈, 1=Yaw LADRC+前馈。
+        std::uint32_t use_ladrc{1U};          ///< 0=Yaw LQI+前馈, 1=Yaw LADRC+前馈（实车正弦特调默认 LADRC）。
         std::uint32_t apply_ladrc_config{0U}; ///< 递增该值热更新 Yaw LADRC 参数。
 
-        float omega_c_rad_s{24.0F};
-        float omega_o_rad_s{60.0F};
-        float b0{400.0F};
-        float disturbance_limit{4000.0F};
+        float omega_c_rad_s{22.0F};
+        float omega_o_rad_s{54.0F};
+        float b0{640.0F};
+        float disturbance_limit{6000.0F};
         float td_max_speed_dps{600.0F};
         float td_max_accel_dps2{2500.0F};
-        float mit_kd{0.0F};                   ///< 可选电机端 20 kHz 误差阻尼 N·m/(rad/s)。
+        float mit_kd{0.25F};                  ///< 电机端 20 kHz 误差阻尼 N·m/(rad/s)。
 
         float max_travel_deg{35.0F};
         float max_speed_dps{450.0F};
@@ -94,9 +94,9 @@ namespace gimbal::yaw_sysid
         std::uint32_t sine_duration_ms{3000U};
         std::uint32_t sine_use_feedforward{1U};      ///< 1=速度/加速度/摩擦前馈, 0=纯位置闭环对照。
         std::uint32_t sine_simulate_100hz{0U};       ///< 1=模拟自瞄 0x10 100Hz (Yaw, YawSpeed) 下发+插值。
-        float         sine_inertia_nm_per_dps2{0.0F};///< LQI 惯量前馈 J (N·m/(°/s²))；<=0 时回退用 1/b0。
-        float         sine_viscous_nm_per_dps{0.002F};///< 粘滞摩擦速度前馈 (N·m/(°/s))。
-        float         sine_coulomb_nm{0.0F};         ///< 库仑静摩擦前馈 (N·m)。
+        float         sine_inertia_nm_per_dps2{0.00156F};///< LQI 惯量前馈 J (N·m/(°/s²))，对应实测 b0≈640。
+        float         sine_viscous_nm_per_dps{0.0040F};  ///< 粘滞摩擦速度前馈 (N·m/(°/s))。
+        float         sine_coulomb_nm{0.06F};            ///< 库仑静摩擦前馈 (N·m)。
         float         sine_accel_scale{1.0F};        ///< 加速度前馈缩放倍率。
     };
 

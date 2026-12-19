@@ -105,9 +105,9 @@ namespace gimbal::sysid
         std::uint32_t sine_use_feedforward{1U};        ///< 1=轨迹速度/加速度前馈(UpdateTrajectory), 0=纯位置(TD)。
         std::uint32_t sine_simulate_100hz{0U};         ///< 1=模拟自瞄 0x10 100Hz (位置+速度) 采样与插值, 0=连续 1kHz。
         float         sine_motor_per_imu{3.974F};      ///< 电机角 / IMU 俯仰角标定传动比。
-        float         sine_accel_scale{1.0F};          ///< 加速度前馈倍率（微调等效惯量 1/b0）。
-        float         sine_coulomb_nm{0.0F};           ///< 库仑摩擦前馈（N·m，抑制正弦波峰换向平顶）。
-        float         sine_viscous_nm_per_dps{0.0F};   ///< 附加粘滞速度前馈（N·m/(°/s)）。
+        float         sine_accel_scale{0.20F};         ///< 加速度前馈倍率（实车 0.5~2.5 Hz 正弦特调最优值）。
+        float         sine_coulomb_nm{0.04F};          ///< 库仑摩擦前馈（N·m，抑制正弦波峰换向平顶）。
+        float         sine_viscous_nm_per_dps{0.0015F};///< 附加粘滞速度前馈（N·m/(°/s)）。
     };
 
     struct Status

@@ -1156,6 +1156,9 @@ namespace
             cfg.sine_in_imu           = 1U;
             cfg.sine_use_feedforward  = useFf;
             cfg.sine_simulate_100hz   = sim100Hz;
+            cfg.sine_accel_scale      = 1.0F;
+            cfg.sine_coulomb_nm       = 0.0F;
+            cfg.sine_viscous_nm_per_dps = 0.0F;
 
             std::array<gimbal::sysid::Sample, 2100U> trace{};
             float angle = 0.0F, speed = 0.0F;
@@ -1246,6 +1249,8 @@ namespace
             c.sine_duration_ms        = 2000U;
             c.sine_use_feedforward    = 1U;
             c.sine_simulate_100hz     = sim100Hz;
+            c.sine_inertia_nm_per_dps2 = 0.0F;
+            c.sine_coulomb_nm         = 0.0F;
             c.sine_viscous_nm_per_dps = 0.00375F; // 1.5 / 400 matches plant viscous drag.
 
             float a = 0.0F, v = 0.0F;
