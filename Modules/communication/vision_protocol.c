@@ -1,6 +1,6 @@
 /**
  * @file vision_protocol.c
- * @brief 视觉上位机通信协议实现（步兵通讯协议 V3.5.0）。
+ * @brief 视觉上位机通信协议实现（步兵通讯协议 V4.0.0）。
  */
 
 #include "vision_protocol.h"
@@ -10,7 +10,8 @@
 
 _Static_assert(sizeof(Rx_Gimbal_Data_s) == 17U, "0x10 gimbal data must be 17 bytes");
 _Static_assert(sizeof(Rx_Enemy_Data_s) == 1U, "0x11 enemy data must be 1 byte");
-_Static_assert(sizeof(Tx_Real_Time_Data_s) == 16U, "0x60 realtime data must be 16 bytes");
+_Static_assert(sizeof(Tx_Real_Time_Data_s) == 24U, "0x60 realtime data must be 24 bytes");
+_Static_assert(sizeof(Tx_Real_Time_Data_s) + 3U == VISION_REALTIME_FRAME_LEN, "0x60 frame length mismatch");
 _Static_assert(sizeof(Tx_NonReal_Time_Data_s) == 5U, "0x61 non-realtime data must be 5 bytes");
 
 /** @brief 和校验：所有字节累加取低 8 位。 */

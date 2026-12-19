@@ -1,6 +1,6 @@
 /**
  * @file vision_protocol.h
- * @brief 视觉上位机通信协议（步兵通讯协议 V3.5.0，USB CDC 虚拟串口）。
+ * @brief 视觉上位机通信协议（步兵通讯协议 V4.0.0，USB CDC 虚拟串口）。
  *
  * 帧格式: 0x55 | TYPE | data... | SUMCRC
  * SUMCRC = 前面所有字节累加取低 8 位。
@@ -21,7 +21,7 @@ extern "C"
 #define VISION_SOF                   0x55U
 #define VISION_GIMBAL_FRAME_LEN      20U
 #define VISION_ENEMY_FRAME_LEN       4U
-#define VISION_REALTIME_FRAME_LEN    19U
+#define VISION_REALTIME_FRAME_LEN    27U
 #define VISION_NONREALTIME_FRAME_LEN 8U
 
     typedef enum
@@ -79,13 +79,15 @@ extern "C"
     } Vision_Recv_s;
 
 #pragma pack(1)
-    /** @brief 0x60 实时性数据（16 字节）。 */
+    /** @brief 0x60 实时性数据（24 字节）。 */
     typedef struct
     {
         float yaw;        // CloudYaw，弧度
         float pitch;      // CloudPitch，弧度
         float Velocity_X; // 世界系 x 轴速度，m/s
         float Velocity_Y; // 世界系 y 轴速度，m/s
+        float Acceleration_X; // data16..19，世界系 x 轴加速度，m/s²
+        float Acceleration_Y; // data20..23，世界系 y 轴加速度，m/s²
     } Tx_Real_Time_Data_s;
 
     /** @brief 0x61 非实时性数据（5 字节）。 */

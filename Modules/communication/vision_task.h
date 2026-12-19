@@ -19,6 +19,15 @@ namespace vision
     /** @brief 获取一份视觉接收数据快照（关中断拷贝）。 */
     Vision_Recv_s RecvSnapshot();
 
+    struct WorldMotion
+    {
+        float vx_mps{}, vy_mps{};
+        float ax_mps2{}, ay_mps2{};
+    };
+
+    /** @brief 更新 0x60 世界系平移量，未提供或超过 50 ms 时填零。 */
+    void SetWorldMotion(const WorldMotion& motion);
+
     /** @brief 更新 0x61 非实时数据；未设置时默认蓝方、常规自瞄、不追踪。 */
     void SetNonRealtimeData(const Tx_NonReal_Time_Data_s& data);
 } // namespace vision
