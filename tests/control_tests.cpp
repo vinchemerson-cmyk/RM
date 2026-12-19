@@ -223,17 +223,17 @@ namespace
                  reverseReference, 0.001F,
                  "ResolvePitchArcReferenceDeg falls back to PitchArcReferenceDeg when endpoint side is unknown");
 
-            // 5) Real 1:1 single-turn PMAX=pi endpoints (folded=4620, unfolded=2834, ~78.5 deg arc crossing 4096).
-            constexpr uint16_t realFolded = 4620U;
-            constexpr uint16_t realUnfolded = 2834U;
+            // 5) Real 1:1 single-turn PMAX=pi endpoints (folded=4580, unfolded=2760, ~80.0 deg arc crossing 4096).
+            constexpr uint16_t realFolded = 4580U;
+            constexpr uint16_t realUnfolded = 2760U;
             constexpr uint16_t realMidpoint = gimbal::DecreasingPitchArcMidpoint(realFolded, realUnfolded);
             const float realUnfoldedDeg = (realUnfolded + 0.5F) * scale;
             const float realRef = gimbal::ResolvePitchArcReferenceDeg(
                 realFolded, realUnfolded, realUnfolded, realUnfoldedDeg, scale,
                 false, true, true, 0.0F, 0.0F, motorToPitchSign, 1.0F);
             const float realFoldedDeg = gimbal::PitchArcTargetDeg(realMidpoint, realFolded, realRef, scale);
-            Near(realFoldedDeg - realUnfoldedDeg, 1786.0F * scale, 0.001F,
-                 "Real 1:1 fold arc advances +78.5 deg across 4096 (+/-pi)");
+            Near(realFoldedDeg - realUnfoldedDeg, 1820.0F * scale, 0.001F,
+                 "Real 1:1 fold arc advances +80.0 deg across 4096 (+/-pi)");
         }
 
         gimbal::PlatformPitchTarget target;

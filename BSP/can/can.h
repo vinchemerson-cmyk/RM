@@ -40,8 +40,9 @@ class CAN_
 
 	private:
 		using Table = std::array<Instance, canType::MAX_FILTER_AMOUNT>;
-		static inline std::array<Table, 3>   tables_{}; //实例表
-		static inline std::array<uint8_t, 3> counts_{}; //实例计数器
+		static inline std::array<Table, 3>    tables_{};           //实例表
+		static inline std::array<uint8_t, 3>  counts_{};           //实例计数器
+		static inline std::array<uint32_t, 3> busOffRecoveries_{}; //Bus-Off自动恢复触发次数（按FDCAN1..3）
 
 		//总线索引号,返回数组下标
 		static int BusIndex(bspCanHandleTypeDef* handle)
@@ -168,6 +169,19 @@ class CAN_
 			std::memcpy(payload.data(), input.tx_buffer.data(), input.tx_len);
 			const auto enqueue = [&]
 			{
+				const uint32_t psr = handle->Instance->PSR;
+				if ((psr & FDCAN_PSR_BO) != 0U)
+				{
+					// FDCAN 进入 Bus-Off 后硬件自动置位 CCCR.INIT 锁死总线；清掉卡在 FIFO 里的旧帧并清除 INIT 启动硬件 129×11 隐性位自恢复。
+					if ((handle->Instance->CCCR & FDCAN_CCCR_INIT) != 0U)
+					{
+						handle->Instance->TXBCR = handle->Instance->TXBRP;
+						CLEAR_BIT(handle->Instance->CCCR, FDCAN_CCCR_INIT);
+						const int bus = BusIndex(handle);
+						if (bus >= 0) ++busOffRecoveries_[bus];
+					}
+					return HAL_ERROR;
+				}
 				if (HAL_FDCAN_GetTxFifoFreeLevel(handle) <= instance.attribute.tx_reserved_slots)
 					return HAL_ERROR;
 				instance.tx_header = header;

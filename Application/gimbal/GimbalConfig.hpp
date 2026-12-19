@@ -83,7 +83,7 @@ inline constexpr bool kFoldingPitchPositionMode = true;
  *
  */
 inline constexpr int   kPlatformMotorToPitchSign        = +1;   //电机角度增大时对地俯仰的同/反向
-inline constexpr float kPlatformPitchKp                 = 1.0F; // 电机角度修正 / 对地俯仰误差
+inline constexpr float kPlatformPitchKp                 = 0.25F; // 电机角度修正 / 对地俯仰误差（真实 1:1 角度，避免 200 Hz IMU 相位滞后起振）
 inline constexpr float kPlatformMaxCorrectionDeg        = 10.0F;// 单次修正量限幅
 inline constexpr float kPlatformPitchToleranceDeg       = 0.5F;//容差
 inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;//
@@ -133,9 +133,9 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
 };
 // 小 Pitch DM4310 (CAN ID 0x3) 在达妙调试助手中设为 PMAX = 3.14159 (单圈 ±π)，须与协议解码严格同步。
 inline constexpr float    kAimPitchProtocolPmaxRad = 3.14159F;
-// 小 Pitch 展开沿编码器递减方向运行（真实行程约 78.5°，与大 Pitch 折叠角一致），折叠沿同一行程反向运行。
-inline constexpr uint16_t kAimPitchFoldedRaw       = 4620U;
-inline constexpr uint16_t kAimPitchUnfoldedRaw     = 2834U;
+// 小 Pitch 展开沿编码器递减方向运行（实测水平 0° 展开位 2760、折叠位 4580，行程约 80.0°），折叠沿同一行程反向运行。
+inline constexpr uint16_t kAimPitchFoldedRaw       = 4580U;
+inline constexpr uint16_t kAimPitchUnfoldedRaw     = 2760U;
 static_assert(kAimPitchProtocolPmaxRad > 0.0F && kAimPitchFoldedRaw < 8192U &&
               kAimPitchUnfoldedRaw < 8192U && kAimPitchFoldedRaw != kAimPitchUnfoldedRaw);
 
@@ -234,11 +234,13 @@ inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
 inline constexpr float kAimPitchTorqueLimitNm       = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
+inline constexpr float kAimPitchPresetMitKd         = 0.30F; // 小 Pitch 折叠/展开与端点调平电机端阻尼 N·m/(rad/s)
 inline constexpr float kFoldingPitchTorqueLimitNm   = 25.0F; // 大 Pitch DM4340 峰值限幅（驱动器 TMAX 已设为 ±28 N·m）
 inline constexpr float kFoldingPitchMitKd           = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
 static_assert(kGimbalTorqueLimitNm > 0.0F && kGimbalTorqueLimitNm <= 10.0F &&
               kAimPitchTorqueLimitNm > 0.0F && kAimPitchTorqueLimitNm <= 10.0F &&
               kAimPitchPresetTorqueLimitNm > 0.0F && kAimPitchPresetTorqueLimitNm <= kAimPitchTorqueLimitNm &&
+              kAimPitchPresetMitKd >= 0.0F && kAimPitchPresetMitKd <= 5.0F &&
               kFoldingPitchTorqueLimitNm > 0.0F && kFoldingPitchTorqueLimitNm <= 28.0F &&
               kFoldingPitchMitKd >= 0.0F && kFoldingPitchMitKd <= 5.0F);
 // 过障平台小 Pitch 的两项重力补偿（±28° IMU 全行程实测拟合：-0.60*cos + 0.36*sin N·m），均设为 0 关闭补偿。
@@ -299,11 +301,11 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
     output_min_a/max_a              转矩饱和，单位实际是 N·m。超过后输出被削平，条件积分抗饱和同时生效
     integral_min_deg_s/max_deg_s    积分状态的限幅，0 表示禁用积分；
 */
-//pitch 独立 LQI 增益（真实 1:1 角度单位）：位置项 N·m/度，速度项 N·m/(度/秒)。
+//pitch 独立 LQI 增益（真实 1:1 角度单位，ζ≈0.91 临界阻尼）：位置项 N·m/度，速度项 N·m/(度/秒)。
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
-    .k_angle            = 1.60F,
-    .k_speed            = 0.015F,
-    .k_integral         = 0.40F,
+    .k_angle            = 0.55F,
+    .k_speed            = 0.055F,
+    .k_integral         = 0.15F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,

@@ -1023,8 +1023,8 @@ namespace
             const float step = std::clamp(destination - previousTarget, -maxStep, maxStep);
             const float target = aim_pitchTarget.Step(limits, step / maxStep, kAimPitchPresetRateDps, dt_s);
             aimControlTargetSpeedDps = (target - previousTarget) / dt_s;
-            DMMotorSetMITDamping(&motor, 0.0F);
-            DMMotorSetMITSpeed(&motor, 0.0F);
+            DMMotorSetMITDamping(&motor, kAimPitchPresetMitKd);
+            DMMotorSetMITSpeed(&motor, aimControlTargetSpeedDps * angleMath::kDegToRad);
             const float presetTorqueNm = std::clamp(
                 aim_pitchLqi.Update(target, feedback.total_angle_deg, feedback.speed_dps, dt_s, gravityNm),
                 -kAimPitchPresetTorqueLimitNm, kAimPitchPresetTorqueLimitNm);
