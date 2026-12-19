@@ -32,10 +32,26 @@ namespace gimbal
         }
 
         bool Update(bool valid, float errorDeg, float speedDps, uint32_t tick, uint32_t dwellTicks,
-                    float toleranceDeg, float maxSpeedDps)
+                    float toleranceDeg, float maxSpeedDps, float abortErrorDeg = 8.0F)
         {
-            if (!locked || !valid || !std::isfinite(errorDeg) || !std::isfinite(speedDps) ||
-                std::fabs(errorDeg) > toleranceDeg || std::fabs(speedDps) > maxSpeedDps)
+            if (!locked || !valid || !std::isfinite(errorDeg) || !std::isfinite(speedDps))
+            {
+                aligned = settling = false;
+                return false;
+            }
+            // 放行折叠后锁存 aligned，忽略折叠臂反作用力矩带来的 Yaw 瞬时角速度抖动，
+            // 仅在 Yaw 被外力撞偏超过 abortErrorDeg 时才急停中断折叠。
+            if (aligned)
+            {
+                const float releaseLimit = std::max(toleranceDeg, abortErrorDeg);
+                if (std::fabs(errorDeg) > releaseLimit)
+                {
+                    aligned = settling = false;
+                    return false;
+                }
+                return true;
+            }
+            if (std::fabs(errorDeg) > toleranceDeg || std::fabs(speedDps) > maxSpeedDps)
             {
                 aligned = settling = false;
                 return false;

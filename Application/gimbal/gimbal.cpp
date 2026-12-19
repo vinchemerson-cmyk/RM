@@ -1647,7 +1647,7 @@ namespace
             const auto nearPreset = [&](std::optional<uint16_t> raw)
             {
                 return freshFold && raw &&
-                       std::abs(MotorEncoderDelta(*raw, folding.raw_angle)) <= kPitchUnfoldedToleranceCounts;
+                       std::abs(MotorEncoderDelta(*raw, folding.raw_angle)) <= kFoldUnlockToleranceCounts;
             };
             const bool wasLocked = foldAlignment.locked;
             foldAlignment.Select(foldCommand, nearPreset(kFoldingPitchFoldedRaw),
@@ -1675,7 +1675,7 @@ namespace
                 YawFoldHeadingErrorDeg(yawControlFeedback.raw_angle, kChassisGimbalFrameOffsetDeg,
                                        kChassisGimbalFrameYawSign),
                 yawControlFeedback.speed_dps, yawControlFeedback.last_update_tick,
-                dwellTicks, kFoldYawToleranceDeg, kFoldYawSettledDps);
+                dwellTicks, kFoldYawToleranceDeg, kFoldYawSettledDps, kFoldYawAbortDeg);
             const bool aimReady = aimStartup.Poll(yawStartupRetryTicks);
             const bool foldingReady = foldingStartup.Poll(yawStartupRetryTicks);
             if (aimReady || foldingReady)

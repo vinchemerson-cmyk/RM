@@ -195,10 +195,12 @@ inline constexpr float kAimPitchPresetRateDps        = 196.0F;
 inline constexpr float kAimPitchLevelRateDps         = 20.0F; // 端点 IMU 水平微调最大推进速率，避免阶跃起振。
 inline constexpr float kFoldingPitchTargetRateDps    = 230.0F;
 inline constexpr float kFoldingPitchRecoveryRateDps  = 120.0F; // 断电倒下后从行程外拉回展开/折叠端的柔和恢复速度。
-// 折叠前先将 Yaw 沿最短弧回正至车体正前方并停稳，再放行大小 Pitch 折叠。
-inline constexpr float    kFoldYawToleranceDeg = 1.5F;
-inline constexpr float    kFoldYawSettledDps   = 5.0F;
-inline constexpr uint32_t kFoldYawDwellMs      = 30U;
+// 折叠前先将 Yaw 沿最短弧回正至车体正前方并停稳，再放行大小 Pitch 折叠；放行后带迟滞锁存防反作用力抖动误急停。
+inline constexpr float    kFoldYawToleranceDeg        = 2.0F;
+inline constexpr float    kFoldYawSettledDps          = 8.0F;
+inline constexpr float    kFoldYawAbortDeg            = 8.0F;
+inline constexpr uint32_t kFoldYawDwellMs             = 30U;
+inline constexpr int      kFoldUnlockToleranceCounts  = 45; // 约 2.0°，避免大 Pitch 机械静摩擦阻止展开后解锁 Yaw。
 
 // 方向已经过 kYawMotorReverse 处理；+1 表示逻辑正转使平台在俯视图中逆时针转动。
 // 必须实测该符号以及 EXAMEN 的安装方向，两者使用同一右手坐标系。

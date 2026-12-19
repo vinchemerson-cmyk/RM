@@ -332,8 +332,12 @@ namespace
         Check(!align.Update(true, 0.4F, 1.0F, 120U, 30U, 1.5F, 5.0F), "First settled frame starts dwell");
         Check(!align.Update(true, 0.4F, 1.0F, 120U, 30U, 1.5F, 5.0F), "Repeated same tick cannot satisfy dwell");
         Check(!align.Update(true, 0.4F, 1.0F, 149U, 30U, 1.5F, 5.0F), "Just before dwell time remains unaligned");
-        Check(align.Update(true, 0.4F, 1.0F, 150U, 30U, 1.5F, 5.0F) && align.aligned,
+        Check(align.Update(true, 0.4F, 1.0F, 150U, 30U, 2.0F, 8.0F, 8.0F) && align.aligned,
               "Reaching dwell time with fresh ticks releases folding");
+        Check(align.Update(true, 0.5F, 70.0F, 160U, 30U, 2.0F, 8.0F, 8.0F) && align.aligned,
+              "Once aligned, folding reaction speed ripples do not interrupt folding");
+        Check(!align.Update(true, 9.0F, 20.0F, 170U, 30U, 2.0F, 8.0F, 8.0F) && !align.aligned,
+              "Large Yaw disturbance beyond abortErrorDeg revokes fold alignment");
         align.Select(FoldCommand::Neutral, true, false);
         Check(align.locked, "Neutral while folded keeps Yaw locked");
         align.Select(FoldCommand::Unfold, false, false);
