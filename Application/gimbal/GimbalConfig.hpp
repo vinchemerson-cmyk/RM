@@ -89,7 +89,7 @@ inline constexpr float kPlatformPitchToleranceDeg       = 0.5F;//容差
 inline constexpr float kPlatformMaxFoldingPitchErrorDeg = 4.0F;//
 inline constexpr bool  kAimPitchLevelWithExamen         = InfantryInitialization::ENABLE_EXAMEN_IMU;
 inline constexpr float kAimPitchLevelImuDeg             = 0.0F; // 平台水平时的 EXAMEN 俯仰读数。
-inline constexpr float kAimPitchLevelTrimDeg            = 10.0F; // 相对编码器预设的最大水平微调量。
+inline constexpr float kAimPitchLevelTrimDeg            = 5.0F; // 相对编码器预设的最大水平微调量（真实角度）。
 inline constexpr int   kPitchUnfoldedToleranceCounts    = 12;//展开的到位容差
 inline constexpr float kPitchSettledSpeedDps            = 2.0F;
 static_assert(kPlatformMotorToPitchSign >= -1 && kPlatformMotorToPitchSign <= 1);
@@ -131,17 +131,19 @@ inline constexpr MotorAngleLimits kAimPitchAngleLimits{
     .min_deg    = (kAimPitchMotorReverse ? -kAimPitchBottomDeg : kAimPitchTopDeg) + kAimPitchLimitMarginDeg,
     .max_deg    = (kAimPitchMotorReverse ? -kAimPitchTopDeg : kAimPitchBottomDeg) - kAimPitchLimitMarginDeg
 };
-// 小 Pitch 展开沿编码器递减方向跨过零点，折叠沿同一行程反向运行。
-inline constexpr uint16_t kAimPitchFoldedRaw   = 2170U;
-inline constexpr uint16_t kAimPitchUnfoldedRaw = 3083U;
-static_assert(kAimPitchFoldedRaw < 8192U && kAimPitchUnfoldedRaw < 8192U &&
-              kAimPitchFoldedRaw != kAimPitchUnfoldedRaw);
+// 小 Pitch DM4310 (CAN ID 0x3) 在达妙调试助手中设为 PMAX = 3.14159 (单圈 ±π)，须与协议解码严格同步。
+inline constexpr float    kAimPitchProtocolPmaxRad = 3.14159F;
+// 小 Pitch 展开沿编码器递减方向运行（真实行程约 78.5°，与大 Pitch 折叠角一致），折叠沿同一行程反向运行。
+inline constexpr uint16_t kAimPitchFoldedRaw       = 4620U;
+inline constexpr uint16_t kAimPitchUnfoldedRaw     = 2834U;
+static_assert(kAimPitchProtocolPmaxRad > 0.0F && kAimPitchFoldedRaw < 8192U &&
+              kAimPitchUnfoldedRaw < 8192U && kAimPitchFoldedRaw != kAimPitchUnfoldedRaw);
 
-/** @brief 展开态以展开到位角为 0° 基准，并以 EXAMEN IMU 真实俯仰角将手控俯仰限制在 ±30° 内。 */
+/** @brief 展开态以展开到位角为 0° 基准，并以 EXAMEN IMU 真实俯仰角将手控俯仰限制在 ±30° 内（1:1 直驱）。 */
 inline constexpr bool  kAimPitchUnfoldedLimitsEnabled = true;
 inline constexpr float kAimPitchUnfoldedMinDeg        = -30.0F;
 inline constexpr float kAimPitchUnfoldedMaxDeg        = 30.0F;
-inline constexpr float kAimPitchMotorDegPerImuDeg     = 3.974F;
+inline constexpr float kAimPitchMotorDegPerImuDeg     = 1.0F;
 static_assert(kAimPitchUnfoldedMinDeg < 0.0F && kAimPitchUnfoldedMaxDeg > 0.0F &&
               kAimPitchUnfoldedMinDeg > -85.0F && kAimPitchUnfoldedMaxDeg < 85.0F &&
               kAimPitchMotorDegPerImuDeg > 0.0F);
@@ -185,10 +187,10 @@ static_assert(!kEnableYaw || !kYawPositionMode || kYawAngleLimits.continuous ||
 
 /** @brief 位置模式下摇杆打满时目标角度的最大变化率，单位度每秒。 */
 inline constexpr float kYawTargetRateDps      = 360.0F; // 与 pitch 一致。
-inline constexpr float kAimPitchTargetRateDps = 1200.0F; // 约 302°/s IMU 跟随速度。
+inline constexpr float kAimPitchTargetRateDps = 300.0F; // 真实 1:1 俯仰角速度，300°/s。
 
-// 自动折叠/展开的目标推进限速。全行程的指令用时约 0.72 s，余量留给电机跟踪。
-inline constexpr float kAimPitchPresetRateDps        = 780.0F;
+// 自动折叠/展开的目标推进限速。全行程约 78.5°，指令用时约 0.40 s，余量留给电机跟踪。
+inline constexpr float kAimPitchPresetRateDps        = 196.0F;
 inline constexpr float kFoldingPitchTargetRateDps    = 230.0F;
 inline constexpr float kFoldingPitchRecoveryRateDps  = 120.0F; // 断电倒下后从行程外拉回展开/折叠端的柔和恢复速度。
 
@@ -247,14 +249,14 @@ static_assert(kAimPitchHorizontalTorqueNm > -kAimPitchTorqueLimitNm &&
               kAimPitchGravitySineTorqueNm > -kAimPitchTorqueLimitNm &&
               kAimPitchGravitySineTorqueNm < kAimPitchTorqueLimitNm);
 
-/** @brief 小 Pitch LADRC 默认参数（高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼：等效刚度 0.540 N·m/deg，全 10.0 N·m 峰值抗扰）。 */
+/** @brief 小 Pitch LADRC 默认参数（真实 1:1 角度单位：高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼，等效刚度 2.15 N·m/deg，全 10.0 N·m 峰值抗扰）。 */
 inline constexpr bool  kAimPitchUseLadrcByDefault     = true;
 inline constexpr float kAimPitchLadrcOmegaCRadS       = 36.0F;
 inline constexpr float kAimPitchLadrcOmegaORadS       = 64.0F;
-inline constexpr float kAimPitchLadrcB0               = 2400.0F;
-inline constexpr float kAimPitchLadrcDisturbanceLimit = 24000.0F;
-inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 1300.0F;
-inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 3600.0F;
+inline constexpr float kAimPitchLadrcB0               = 603.0F;
+inline constexpr float kAimPitchLadrcDisturbanceLimit = 6030.0F;
+inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 330.0F;
+inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 905.0F;
 inline constexpr float kAimPitchLadrcMitKd             = 0.45F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&
@@ -297,11 +299,11 @@ inline constexpr auto kYawLqiGainSource          = GimbalLqiGainSource::Manual;
     output_min_a/max_a              转矩饱和，单位实际是 N·m。超过后输出被削平，条件积分抗饱和同时生效
     integral_min_deg_s/max_deg_s    积分状态的限幅，0 表示禁用积分；
 */
-//pitch 独立 LQI 增益：位置项 N·m/度，速度项 N·m/(度/秒)；原数值仅作台架起点。
+//pitch 独立 LQI 增益（真实 1:1 角度单位）：位置项 N·m/度，速度项 N·m/(度/秒)。
 inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
-    .k_angle            = 0.4F,
+    .k_angle            = 1.60F,
     .k_speed            = 0.015F,
-    .k_integral         = 0.1F,
+    .k_integral         = 0.40F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
@@ -309,13 +311,13 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
     .sample_period_s    = kGimbalControlPeriodS,
     .output_min_a       = -kAimPitchTorqueLimitNm,
     .output_max_a       = kAimPitchTorqueLimitNm,
-    .integral_min_deg_s = -10.0F,
-    .integral_max_deg_s = 10.0F
+    .integral_min_deg_s = -2.5F,
+    .integral_max_deg_s = 2.5F
 };
 
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .k_angle            = 1.20F,
-    .k_speed            = 0.025F,
+    .k_speed            = 0.075F,
     .k_integral         = 0.40F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,

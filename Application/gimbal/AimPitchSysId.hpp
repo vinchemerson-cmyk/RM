@@ -75,8 +75,8 @@ namespace gimbal::sysid
 
         float omega_c_rad_s{18.0F};
         float omega_o_rad_s{54.0F};
-        float b0{1600.0F};
-        float disturbance_limit{3000.0F};
+        float b0{603.0F};
+        float disturbance_limit{6030.0F};
         float td_max_speed_dps{0.0F};
         float td_max_accel_dps2{0.0F};
         float mit_kd{0.0F};
@@ -104,10 +104,10 @@ namespace gimbal::sysid
         std::uint32_t sine_in_imu{1U};                 ///< 1=幅值按 IMU 俯仰角折算电机角, 0=直接按电机角。
         std::uint32_t sine_use_feedforward{1U};        ///< 1=轨迹速度/加速度前馈(UpdateTrajectory), 0=纯位置(TD)。
         std::uint32_t sine_simulate_100hz{0U};         ///< 1=模拟自瞄 0x10 100Hz (位置+速度) 采样与插值, 0=连续 1kHz。
-        float         sine_motor_per_imu{3.974F};      ///< 电机角 / IMU 俯仰角标定传动比。
+        float         sine_motor_per_imu{1.0F};        ///< 电机角 / IMU 俯仰角标定传动比（1:1 直驱）。
         float         sine_accel_scale{0.20F};         ///< 加速度前馈倍率（实车 0.5~2.5 Hz 正弦特调最优值）。
         float         sine_coulomb_nm{0.04F};          ///< 库仑摩擦前馈（N·m，抑制正弦波峰换向平顶）。
-        float         sine_viscous_nm_per_dps{0.0015F};///< 附加粘滞速度前馈（N·m/(°/s)）。
+        float         sine_viscous_nm_per_dps{0.0060F};///< 附加粘滞速度前馈（N·m/(°/s)）。
     };
 
     struct Status
@@ -354,9 +354,12 @@ namespace gimbal::sysid
                             {
                                 if (!imu_fresh)
                                     return Abort(AbortReason::Feedback, lqi, ladrc);
-                                // 按展开态标定连杆比 (3.974:1) 在分段切换沿一次性映射到电机目标。
-                                constexpr float kMotorPerImuDeg = 3.974F;
-                                step_target_deg_ = angle_deg + (desiredSegDeg - imu_pitch_deg) * kMotorPerImuDeg;
+                                // 按展开态标定传动比在分段切换沿一次性映射到电机目标。
+                                const float motorPerImuDeg =
+                                    (std::isfinite(cfg.sine_motor_per_imu) && cfg.sine_motor_per_imu > 0.0F)
+                                        ? cfg.sine_motor_per_imu
+                                        : 1.0F;
+                                step_target_deg_ = angle_deg + (desiredSegDeg - imu_pitch_deg) * motorPerImuDeg;
                             }
                             else
                             {

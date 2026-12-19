@@ -222,6 +222,18 @@ namespace
                      false, false, false, 0.0F, 0.0F, motorToPitchSign, kGear),
                  reverseReference, 0.001F,
                  "ResolvePitchArcReferenceDeg falls back to PitchArcReferenceDeg when endpoint side is unknown");
+
+            // 5) Real 1:1 single-turn PMAX=pi endpoints (folded=4620, unfolded=2834, ~78.5 deg arc crossing 4096).
+            constexpr uint16_t realFolded = 4620U;
+            constexpr uint16_t realUnfolded = 2834U;
+            constexpr uint16_t realMidpoint = gimbal::DecreasingPitchArcMidpoint(realFolded, realUnfolded);
+            const float realUnfoldedDeg = (realUnfolded + 0.5F) * scale;
+            const float realRef = gimbal::ResolvePitchArcReferenceDeg(
+                realFolded, realUnfolded, realUnfolded, realUnfoldedDeg, scale,
+                false, true, true, 0.0F, 0.0F, motorToPitchSign, 1.0F);
+            const float realFoldedDeg = gimbal::PitchArcTargetDeg(realMidpoint, realFolded, realRef, scale);
+            Near(realFoldedDeg - realUnfoldedDeg, 1786.0F * scale, 0.001F,
+                 "Real 1:1 fold arc advances +78.5 deg across 4096 (+/-pi)");
         }
 
         gimbal::PlatformPitchTarget target;
@@ -1011,10 +1023,11 @@ namespace
         cfg.apply_ladrc_config = 3U;
         cfg.omega_c_rad_s      = 22.0F;
         cfg.omega_o_rad_s      = 54.0F;
-        cfg.b0                 = 2400.0F;
+        cfg.b0                 = 603.0F;
+        cfg.disturbance_limit  = 6030.0F;
         cfg.td_max_speed_dps   = 300.0F;
-        cfg.td_max_accel_dps2  = 1800.0F;
-        cfg.max_travel_deg     = 135.0F;
+        cfg.td_max_accel_dps2  = 905.0F;
+        cfg.max_travel_deg     = 35.0F;
         cfg.max_speed_dps      = 450.0F;
         cfg.step_deg           = 28.0F;
         cfg.step_hold_ms       = 1000U;
@@ -1024,14 +1037,14 @@ namespace
         speed = 0.0F;
         for (std::uint32_t t = 9000U; t <= 16000U; ++t)
         {
-            const float imuDeg = angle / 3.974F;
+            const float imuDeg = angle;
             const auto res = harness.Step(cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuDeg, t, 0.001F, 3.0F,
                                           lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
             if (res.active)
             {
                 const float grav = gimbal::PitchGravityNm(cfg.gravity_horizontal_nm, cfg.gravity_level_deg, true,
                                                           imuDeg, cfg.gravity_sine_nm);
-                const float netAccel = 2400.0F * (res.torque_nm - grav) - 3.0F * speed;
+                const float netAccel = 603.0F * (res.torque_nm - grav) - 3.0F * speed;
                 speed += netAccel * 0.001F;
                 angle += speed * 0.001F;
             }
@@ -1186,15 +1199,15 @@ namespace
             cfg.apply_ladrc_config    = 1U;
             cfg.omega_c_rad_s         = 36.0F;
             cfg.omega_o_rad_s         = 64.0F;
-            cfg.b0                    = 2400.0F;
-            cfg.disturbance_limit     = 24000.0F;
-            cfg.td_max_speed_dps      = 1300.0F;
-            cfg.td_max_accel_dps2     = 3600.0F;
+            cfg.b0                    = 603.0F;
+            cfg.disturbance_limit     = 6030.0F;
+            cfg.td_max_speed_dps      = 330.0F;
+            cfg.td_max_accel_dps2     = 905.0F;
             cfg.mit_kd                = 0.45F;
             cfg.gravity_horizontal_nm = -0.60F;
             cfg.gravity_sine_nm       = 0.36F;
-            cfg.max_travel_deg        = 60.0F;
-            cfg.max_speed_dps         = 800.0F;
+            cfg.max_travel_deg        = 20.0F;
+            cfg.max_speed_dps         = 300.0F;
             cfg.sine_amp_deg          = 5.0F;
             cfg.sine_freq_hz          = 2.0F;
             cfg.sine_duration_ms      = 2000U;
@@ -1210,7 +1223,7 @@ namespace
             constexpr float kMitKdNmPerDps = 0.45F * 0.01745329252F;
             for (std::uint32_t t = 0U; t <= 2050U; ++t)
             {
-                const float imuDeg = angle / 3.974F;
+                const float imuDeg = angle;
                 const auto res = harness.Step(
                     cfg, true, true, 0.0F, angle, speed, 0.0F, true, imuDeg, t, 0.001F, 10.0F,
                     lqi, ladrc, trace.data(), static_cast<std::uint32_t>(trace.size()));
@@ -1220,7 +1233,7 @@ namespace
                                                               imuDeg, cfg.gravity_sine_nm);
                     const float mitDamp = kMitKdNmPerDps * (res.target_vel_dps - speed);
                     const float netTorque = res.torque_nm + mitDamp - grav;
-                    speed += (2400.0F * netTorque - 3.0F * speed) * 0.001F;
+                    speed += (603.0F * netTorque - 3.0F * speed) * 0.001F;
                     angle += speed * 0.001F;
                 }
                 if (res.just_finished) break;

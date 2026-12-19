@@ -1783,6 +1783,8 @@ void gimbal::Init()
     MIT_Init_Config_s aimpitchConfig = MakeMotorConfig(
         kPitchCanHandle, dm4310, kAimPitchMotorMasterId, kAimPitchMotorFeedbackId,
         kAimPitchMotorReverse);
+    aimpitchConfig.protocol_limits.position_min = -kAimPitchProtocolPmaxRad;
+    aimpitchConfig.protocol_limits.position_max = kAimPitchProtocolPmaxRad;
     aimpitchConfig.wait_for_initial_feedback = true;
     MIT_Init_Config_s foldingpitchConfig = MakeMotorConfig(
         kPitchCanHandle, dm4340, kFoldingPitchMotorMasterId,

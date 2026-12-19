@@ -76,10 +76,11 @@ struct MIT_Init_Config_s
 /**
  * @brief 取某型号电机的 MIT 协议量程。
  * @return 对应量程；型号为 NONE 时返回不合法值，MITMotorInit() 会据此拒绝注册。
- * @note 4310 保持出厂预设 (Pos ±12.5 / Vel ±30 / Torque ±10, KP 0~500, KD 0~5)；
- *       4340 已在达妙调试助手中将 TMAX 改为 ±28 N·m (Pos ±12.5 / Vel ±30 / Torque ±28)。
+ * @note 4310 默认出厂预设 (Pos ±12.5 / Vel ±30 / Torque ±10, KP 0~500, KD 0~5)，
+ *       若个别 4310 在调试助手中改过 PMAX（如小 Pitch 设为 ±3.14159），须在实例化处单独覆盖；
+ *       4340 已在达妙调试助手中设为 Pos ±12.5 / Vel ±10 / Torque ±28。
  * @note 量程是"驱动器内设定值"，不是电机铭牌参数：若在达妙调试助手里改过 Pos/Vel/Torque
- *       范围，必须在此按型号覆盖，否则下发命令会等比例失真（力矩可偏小数倍且无报错）。
+ *       范围，必须在此按型号或实例覆盖，否则下发命令与反馈会等比例失真且无报错。
  */
 inline dmProtocol::Limits LimitsFor(DMMotor_Type_e motor_type)
 {
@@ -88,7 +89,8 @@ inline dmProtocol::Limits LimitsFor(DMMotor_Type_e motor_type)
 	if (motor_type == dm4340)
 	{
 		dmProtocol::Limits limits{};
-		limits.torque_max = 28.0F; // 同步达妙调试助手中 4340 的 TMAX = 28 设定。
+		limits.velocity_max = 10.0F; // 同步达妙调试助手中 4340 的 VMAX = 10 设定。
+		limits.torque_max   = 28.0F; // 同步达妙调试助手中 4340 的 TMAX = 28 设定。
 		return limits;
 	}
 	// 非法型号：返回 Valid() 必然拒绝的量程，避免用默认值静默发帧。
