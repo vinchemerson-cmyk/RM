@@ -103,7 +103,7 @@ inline constexpr uint16_t kAimPitchZeroRaw     = 893U;
 inline constexpr uint16_t kFoldingPitchZeroRaw = 0U;
 inline constexpr uint16_t kPitchTopRaw         = 120U;
 inline constexpr uint16_t kPitchBottomRaw      = 1490U;
-inline constexpr uint16_t kYawZeroRaw          = 3097U; // 配合 180° 安装偏角使跟随正前方对应 raw = 7193。
+inline constexpr uint16_t kYawZeroRaw          = 4392U; // 配合 180° 安装偏角使跟随正前方对应 raw = 296。
 
 /** @brief 上、下实测顶点各向行程内留 7° 保护区；保护区内仅允许向水平零位方向运动。
  * @todo 等装车
