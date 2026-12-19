@@ -118,6 +118,9 @@ class LADRCInstance
 		/** @brief 跟踪微分器当前的参考速度 r2。 */
 		[[nodiscard]] float TrackingVelocity() const { return td_r2_; }
 
+		/** @brief 按当前 TD 速度与最大减速度计算的零超调平滑刹车终点 r1 + r2*|r2|/(2*a)。 */
+		[[nodiscard]] float BrakingStopTarget() const;
+
 	private:
 		LADRC_Init_Config_s config_{};
 		float               beta1_{}, beta2_{}, beta3_{}; ///< LESO 增益。

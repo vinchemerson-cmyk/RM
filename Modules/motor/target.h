@@ -251,6 +251,21 @@ class MotorAngleTarget
 			return target_deg_;
 		}
 
+		/** @brief 直接更新连续角度目标（非连续轴按行程边界钳位）；调用前必须成功 Sync()。 */
+		bool SetTarget(const MotorAngleLimits& limits, float desired_deg)
+		{
+			if (!ready_ || !std::isfinite(desired_deg))
+				return false;
+			if (!limits.continuous)
+			{
+				const float lower = zero_offset_deg_ + limits.min_deg;
+				const float upper = zero_offset_deg_ + limits.max_deg;
+				desired_deg       = std::clamp(desired_deg, lower, upper);
+			}
+			target_deg_ = desired_deg;
+			return true;
+		}
+
 		/** @brief 将限位轴的单圈编码器目标转换为连续角度，并按最大速率推进。 */
 		[[nodiscard]] bool StepToRaw(const MotorAngleLimits& limits, uint16_t raw, bool feedback_reverse,
 									 float max_rate_dps, float dt_s)

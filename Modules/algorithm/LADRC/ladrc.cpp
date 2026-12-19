@@ -98,6 +98,18 @@ void LADRCInstance::Disable()
 	Reset();
 }
 
+float LADRCInstance::BrakingStopTarget() const
+{
+	if (!initialized_)
+		return 0.0F;
+	if (config_.td_max_speed > 0.0F && config_.td_max_accel > 0.0F)
+	{
+		const float h0 = std::fmax(4.0F * config_.sample_period_s, 0.012F);
+		return td_r1_ + (td_r2_ * std::fabs(td_r2_)) / (2.0F * config_.td_max_accel) + 1.5F * h0 * td_r2_;
+	}
+	return td_r1_;
+}
+
 float LADRCInstance::Update(float target, float measurement, float dt_s, float feedforward, float gravity)
 {
 	const bool inputsValid = configured_ && Finite(target) && Finite(measurement) &&

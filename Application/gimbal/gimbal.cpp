@@ -918,13 +918,25 @@ namespace
             }
             if (encoderFallback)
             {
+                const bool usingAimLadrc = aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
                 if (stickReleased && aim_pitchTarget.Ready() &&
                     aim_pitchTarget.Epoch() == feedback.angle_epoch)
                 {
-                    // 松杆时只锁存一次实测位置，清除上一段运动的积分。
-                    (void)aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
-                                               feedback.angle_epoch, reverse);
-                    aim_pitchLqi.Reset();
+                    if (usingAimLadrc)
+                    {
+                        // LADRC 带二阶 TD 时，松杆将目标落至当前平滑刹车终点，避免反向阶跃触发回拉与振铃；
+                        // 若因触及展开态 IMU 软限位归零，则停在当前目标不继续向外推进。
+                        const bool clampedByImuLimit = unfoldedImuLimitActive && stick != 0.0F;
+                        if (!clampedByImuLimit && aim_pitchLadrc.HasEstimate())
+                            (void)aim_pitchTarget.SetTarget(limits, aim_pitchLadrc.BrakingStopTarget());
+                    }
+                    else
+                    {
+                        // 松杆时只锁存一次实测位置，清除上一段运动的积分。
+                        (void)aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                                                   feedback.angle_epoch, reverse);
+                        aim_pitchLqi.Reset();
+                    }
                 }
                 // 回中可以解除中断运动后的锁定，无姿态时只闭环电机相对角度。
                 if (command == gimbal::FoldCommand::Neutral)

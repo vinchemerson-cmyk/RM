@@ -977,6 +977,44 @@ namespace
         Check(harness.CurrentStatus().phase == static_cast<std::uint32_t>(Phase::Done) &&
               harness.CurrentStatus().sample_count == 1500U,
               "MultiStep executes 6-segment IMU step sequence with TD");
+
+        // Verify BrakingStopTarget stops a manual ramp monotonically without pullback/reversal.
+        LADRCInstance brakeLadrc;
+        Check(brakeLadrc.Configure({
+                  .omega_o_rad_s     = 78.0F,
+                  .omega_c_rad_s     = 36.0F,
+                  .b0                = 2400.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -3.0F,
+                  .output_max        = 3.0F,
+                  .disturbance_limit = 7200.0F,
+                  .td_max_speed      = 850.0F,
+                  .td_max_accel      = 2600.0F,
+              }),
+              "Configure LADRC for stick-release braking test");
+        float brakeAngle = 0.0F, brakeSpeed = 0.0F, rampTarget = 0.0F;
+        for (int i = 0; i < 200; ++i)
+        {
+            rampTarget += 400.0F * 0.001F;
+            const float u = brakeLadrc.Update(rampTarget, brakeAngle, 0.001F);
+            brakeSpeed += (2400.0F * u - 3.0F * brakeSpeed) * 0.001F;
+            brakeAngle += brakeSpeed * 0.001F;
+        }
+        const float stopTarget = brakeLadrc.BrakingStopTarget();
+        Check(stopTarget > brakeLadrc.TrackingTarget() + 20.0F, "BrakingStopTarget leads current TD position");
+        float minTdVel = 1e9F;
+        float maxTdPos = brakeLadrc.TrackingTarget();
+        for (int i = 0; i < 400; ++i)
+        {
+            const float u = brakeLadrc.Update(stopTarget, brakeAngle, 0.001F);
+            brakeSpeed += (2400.0F * u - 3.0F * brakeSpeed) * 0.001F;
+            brakeAngle += brakeSpeed * 0.001F;
+            minTdVel = std::min(minTdVel, brakeLadrc.TrackingVelocity());
+            maxTdPos = std::max(maxTdPos, brakeLadrc.TrackingTarget());
+        }
+        Check(minTdVel >= -1.0F, "Smooth braking stop does not reverse TD velocity");
+        Check(maxTdPos <= stopTarget + 0.25F, "Smooth braking stop does not overshoot stopTarget");
+        Near(brakeAngle, stopTarget, 0.25F, "Plant settles cleanly at BrakingStopTarget");
     }
 }
 
