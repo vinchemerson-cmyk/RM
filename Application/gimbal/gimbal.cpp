@@ -402,7 +402,7 @@ namespace
     }
 
     /** @brief 遥控允许输出后先请求使能；收到新应答后才运行 Yaw 位置环。 */
-    void UpdateYawPosition(bool outputAllowed, chassis::Mode mode, float stick, float dtS)
+    void UpdateYawPosition(bool outputAllowed, chassis::Mode mode, bool visionAimAllowed, float stick, float dtS)
     {
         yawStabilizing           = yawControlRequested = false;
         yawControlTargetSpeedDps = 0.0F;
@@ -413,10 +413,11 @@ namespace
         const bool homing          = foldAlignment.locked;
         const bool spinMode        = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::Spin;
         const bool gimbalFrameMode = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::GimbalFrame;
+        const bool worldFrameMode  = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::WorldFrame;
         const bool compensateChassisYaw = spinMode || gimbalFrameMode;
         imu::examen::EulerSample euler{};
         const bool wantExamenAttitude = (kYawUseExamenDuringSpin && spinMode) ||
-                                        (kYawUseExamenInGimbalFrame && gimbalFrameMode);
+                                        (kYawUseExamenInGimbalFrame && (gimbalFrameMode || worldFrameMode));
         const bool attitudeAvailable  = wantExamenAttitude && imu::examen::LatestEuler(euler);
         if (attitudeAvailable)
         {
@@ -564,7 +565,7 @@ namespace
         yawOdometryEpoch = odometryEpoch;
         yawFeedbackSource = source;
         const float headingStick = (worldFeedback ? CommandDeadband(stick) : stick) * kYawStickToHeadingSign * frameSign;
-        const auto visionState = (kEnableVisionGimbalControl && visionAimEnabled && !homing && useInertial)
+        const auto visionState = (visionAimAllowed && !homing && useInertial)
                                      ? vision::LatestAimState()
                                      : vision::AimState{};
         const bool useVisionYaw = visionState.track_active;
@@ -923,7 +924,7 @@ namespace
 
     PlatformPitchStatus UpdatePlatformPitch(bool outputAllowed, gimbal::FoldCommand command,
                                             bool unfoldedEndpointReady, bool resumeAimAfterUnfold,
-                                            bool levelAtEndpoint, float stick, float dt_s)
+                                            bool levelAtEndpoint, bool visionAimAllowed, float stick, float dt_s)
     {
         const gimbal::FoldCommand requestedCommand = command;
         if (resumeAimAfterUnfold)
@@ -1188,8 +1189,7 @@ namespace
                     sample.pitch_deg, levelGravityDeg, kAimPitchUnfoldedLimitCfg,
                     kPlatformMotorToPitchSign, kAimPitchMotorDegPerImuDeg);
                 const bool usingAimLadrc = aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
-                const auto visionState = (kEnableVisionGimbalControl && visionAimEnabled && !foldAlignment.locked &&
-                                          havePitchSample && usingAimLadrc)
+                const auto visionState = (visionAimAllowed && havePitchSample && usingAimLadrc)
                                              ? vision::LatestAimState()
                                              : vision::AimState{};
                 const bool useVisionPitch = visionState.track_active;
@@ -1382,7 +1382,8 @@ namespace
         }
     }
 
-    void UpdatePitchAxes(gimbal::FoldCommand command, bool outputAllowed, float stick, float dt_s)
+    void UpdatePitchAxes(gimbal::FoldCommand command, bool outputAllowed, bool visionAimAllowed,
+                         float stick, float dt_s)
     {
         static gimbal::PitchPresetHandoff presetHandoff;
         static bool holdingForYaw = false;
@@ -1428,12 +1429,12 @@ namespace
         }
         holdingForYaw = false;
 
-        const bool visionDemand = kEnableVisionGimbalControl && visionAimEnabled && !foldAlignment.locked &&
-                                  vision::LatestAimState().track_active;
+        const bool visionDemand = visionAimAllowed && vision::LatestAimState().track_active;
         presetHandoff.Select(command, outputAllowed && (stick != 0.0F || visionDemand));
         const bool manualAim = presetHandoff.ManualAim();
         const auto status = UpdatePlatformPitch(outputAllowed && kEnableAimPitch, command, presetHandoff.Ready(),
-                                                manualAim, presetHandoff.LevelAtEndpoint(), stick, dt_s);
+                                                manualAim, presetHandoff.LevelAtEndpoint(), visionAimAllowed, stick,
+                                                dt_s);
         const bool foldRequested = command == gimbal::FoldCommand::Fold || command == gimbal::FoldCommand::Unfold;
         const bool aimBlocked = status == PlatformPitchStatus::Unavailable || status == PlatformPitchStatus::Limited;
         if (foldRequested && !manualAim && aimBlocked)
@@ -1848,11 +1849,13 @@ namespace
                                      std::fabs(folding.speed_dps) <= kPitchSettledSpeedDps);
             if (wasLocked != foldAlignment.locked)
                 yawPositionTarget.Reset();
+            const bool visionAimAllowed = kEnableVisionGimbalControl && visionAimEnabled && !foldAlignment.locked &&
+                                          remote.CH9_SWC_e == rc::CH_SW_Status_c::MIDDLE;
             const bool yawReady = yawStartup.Poll(yawStartupRetryTicks);
             if (yawReady)
             {
                 if constexpr (kYawPositionMode)
-                    UpdateYawPosition(yawOutputAllowed, chassisMode, yawStick, dt_s);
+                    UpdateYawPosition(yawOutputAllowed, chassisMode, visionAimAllowed, yawStick, dt_s);
             }
             else
             {
@@ -1874,7 +1877,8 @@ namespace
             const bool aimReady = aimStartup.Poll(yawStartupRetryTicks);
             const bool foldingReady = foldingStartup.Poll(yawStartupRetryTicks);
             if (aimReady || foldingReady)
-                UpdatePitchAxes(foldCommand, outputAllowed && safety::ShouldOutput(), pitchStick, dt_s);
+                UpdatePitchAxes(foldCommand, outputAllowed && safety::ShouldOutput(), visionAimAllowed, pitchStick,
+                                dt_s);
             else
             {
                 aimSysIdActive = false;
