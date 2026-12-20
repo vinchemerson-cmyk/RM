@@ -267,7 +267,7 @@ namespace
 
     constexpr osThreadAttr_t taskAttrs = {
         .name       = "GimbalTask",
-        .stack_size = 2048U,
+        .stack_size = 4096U,
         .priority   = osPriorityHigh,
     };
 

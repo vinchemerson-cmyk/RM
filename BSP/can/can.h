@@ -40,9 +40,14 @@ class CAN_
 
 	private:
 		using Table = std::array<Instance, canType::MAX_FILTER_AMOUNT>;
-		static inline std::array<Table, 3>    tables_{};           //实例表
-		static inline std::array<uint8_t, 3>  counts_{};           //实例计数器
-		static inline std::array<uint32_t, 3> busOffRecoveries_{}; //Bus-Off自动恢复触发次数（按FDCAN1..3）
+		static constexpr uint32_t             kTxStallTimeoutMs = 50U; // 总线无节点ACK导致FIFO停滞超时
+		static inline std::array<Table, 3>    tables_{};               //实例表
+		static inline std::array<uint8_t, 3>  counts_{};               //实例计数器
+		static inline std::array<uint32_t, 3> busOffRecoveries_{};     //Bus-Off自动恢复触发次数（按FDCAN1..3）
+		static inline std::array<uint32_t, 3> txStallRecoveries_{};    //TX FIFO无ACK滞留清理次数（按FDCAN1..3）
+		static inline std::array<uint32_t, 3> txPendingSinceTick_{};   //TX FIFO队首停滞起始时刻
+		static inline std::array<uint8_t, 3>  txPendingGetIndex_{};    //上次观测的TX FIFO Get Index
+		static inline std::array<bool, 3>     txPendingTracking_{};    //是否正在监测TX FIFO队首停滞
 
 		//总线索引号,返回数组下标
 		static int BusIndex(bspCanHandleTypeDef* handle)
@@ -169,6 +174,7 @@ class CAN_
 			std::memcpy(payload.data(), input.tx_buffer.data(), input.tx_len);
 			const auto enqueue = [&]
 			{
+				const int      bus = BusIndex(handle);
 				const uint32_t psr = handle->Instance->PSR;
 				if ((psr & FDCAN_PSR_BO) != 0U)
 				{
@@ -177,10 +183,42 @@ class CAN_
 					{
 						handle->Instance->TXBCR = handle->Instance->TXBRP;
 						CLEAR_BIT(handle->Instance->CCCR, FDCAN_CCCR_INIT);
-						const int bus = BusIndex(handle);
-						if (bus >= 0) ++busOffRecoveries_[bus];
+						if (bus >= 0)
+						{
+							txPendingTracking_[bus] = false;
+							++busOffRecoveries_[bus];
+						}
 					}
 					return HAL_ERROR;
+				}
+				if (bus >= 0 && osKernelGetState() == osKernelRunning)
+				{
+					// 当总线无节点上电/无ACK时，FDCAN 停在 Error Passive 不会进 Bus-Off；
+					// 若 TX FIFO 队首连续 50 ms 未推进，则取消所有滞留重发帧，防止 24V 后上电时队列堵死。
+					const uint32_t txbrp = handle->Instance->TXBRP;
+					if (txbrp == 0U)
+					{
+						txPendingTracking_[bus] = false;
+					}
+					else
+					{
+						const uint8_t getIndex = static_cast<uint8_t>(
+							(handle->Instance->TXFQS & FDCAN_TXFQS_TFGI) >> FDCAN_TXFQS_TFGI_Pos);
+						const uint32_t now = osKernelGetTickCount();
+						if (!txPendingTracking_[bus] || txPendingGetIndex_[bus] != getIndex)
+						{
+							txPendingTracking_[bus]  = true;
+							txPendingGetIndex_[bus]  = getIndex;
+							txPendingSinceTick_[bus] = now;
+						}
+						else if (now - txPendingSinceTick_[bus] >= kTxStallTimeoutMs)
+						{
+							handle->Instance->TXBCR = txbrp;
+							txPendingTracking_[bus] = false;
+							++txStallRecoveries_[bus];
+							return HAL_ERROR;
+						}
+					}
 				}
 				if (HAL_FDCAN_GetTxFifoFreeLevel(handle) <= instance.attribute.tx_reserved_slots)
 					return HAL_ERROR;

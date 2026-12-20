@@ -19,7 +19,7 @@ namespace
                                               (InfantryInitialization::ENABLE_VISION_COMM ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_EXAMEN_IMU ? 1536U : 0U) +
                                               (InfantryInitialization::ENABLE_SAFETY ? 1024U : 0U) +
-                                              (InfantryInitialization::ENABLE_GIMBAL ? 2048U : 0U) +
+                                              (InfantryInitialization::ENABLE_GIMBAL ? 4096U : 0U) +
                                               (InfantryInitialization::ENABLE_SHOOT ? 3072U : 0U) +
                                               (InfantryInitialization::ENABLE_INTERBOARD ? 2048U : 0U) +
                                               (InfantryInitialization::ENABLE_ENCODER_UART7 ? 2048U : 0U) +

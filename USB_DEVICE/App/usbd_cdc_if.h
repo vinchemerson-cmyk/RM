@@ -112,6 +112,10 @@ uint8_t CDC_Transmit_HS(uint8_t* Buf, uint16_t Len);
 /* USER CODE BEGIN EXPORTED_FUNCTIONS */
 /** @brief 注册 USB CDC 接收回调；传 NULL 取消注册。 */
 void CDC_SetRxCallback(CDC_RxCallback callback);
+/** @brief 冲刷滞留的 USB CDC IN 端点并清零发送忙状态（用于热插拔或上位机未打开串口超时恢复）。 */
+void CDC_ResetTx_HS(void);
+/** @brief 每次 USB 重配置或收到 SET_CONTROL_LINE_STATE 时递增，用于通知上层刷新首帧。 */
+uint32_t CDC_GetLineStateSeq(void);
 /* USER CODE END EXPORTED_FUNCTIONS */
 
 /**

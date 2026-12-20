@@ -24,10 +24,11 @@ extern "C" USBD_HandleTypeDef hUsbDeviceHS;
 
 namespace
 {
-    constexpr uint32_t kOnlineTimeoutTicks = 50U;  // 50 ms 无合法 0x10 帧判定离线
-    constexpr uint32_t kEnemyTimeoutTicks  = 300U; // 10 Hz 0x11 允许连续丢 2 帧
-    constexpr float    kDegToRad           = 0.017453292519943295F;
-    constexpr float    kRadToDeg           = 57.29577951308232F;
+    constexpr uint32_t kOnlineTimeoutTicks  = 50U;  // 50 ms 无合法 0x10 帧判定离线
+    constexpr uint32_t kEnemyTimeoutTicks   = 300U; // 10 Hz 0x11 允许连续丢 2 帧
+    constexpr uint32_t kTxStallTimeoutTicks = 50U;  // USB IN 端点滞留超过 50 ms 自动冲刷恢复
+    constexpr float    kDegToRad            = 0.017453292519943295F;
+    constexpr float    kRadToDeg            = 57.29577951308232F;
 
     osThreadId_t taskHandle = nullptr;
 
@@ -54,6 +55,10 @@ namespace
     uint32_t               rxParseFails        = 0U;
     uint32_t               txRealtimeFrames    = 0U;
     uint32_t               txNonRealtimeFrames = 0U;
+    uint32_t               txStallResets       = 0U;
+    uint32_t               txBusySinceTick     = 0U;
+    uint32_t               lastLineStateSeq    = 0U;
+    bool                   txBusyTracked       = false;
     bool                   everValid           = false;
     bool                   everGimbalValid     = false;
     bool                   everEnemyValid      = false;
@@ -171,6 +176,8 @@ namespace
         const uint16_t frameLen = vision_build(&message, txBuffer, sizeof(txBuffer));
         if (frameLen > 0U && CDC_Transmit_HS(txBuffer, frameLen) == USBD_OK)
         {
+            txBusyTracked   = true;
+            txBusySinceTick = osKernelGetTickCount();
             ++txRealtimeFrames;
         }
     }
@@ -195,8 +202,47 @@ namespace
         const uint16_t frameLen = vision_build(&message, txBuffer, sizeof(txBuffer));
         if (frameLen > 0U && CDC_Transmit_HS(txBuffer, frameLen) == USBD_OK)
         {
+            txBusyTracked   = true;
+            txBusySinceTick = osKernelGetTickCount();
             ++txNonRealtimeFrames;
         }
+    }
+
+    /** @brief 监控 USB CDC 发送通道：端口重连或 IN 端点滞留超时时主动冲刷，防止 TxState 永久卡死。 */
+    bool MaintainUsbTx(uint32_t now)
+    {
+        const uint32_t lineSeq = CDC_GetLineStateSeq();
+        if (lineSeq != lastLineStateSeq)
+        {
+            lastLineStateSeq = lineSeq;
+            if (!TxIdle())
+            {
+                CDC_ResetTx_HS();
+                ++txStallResets;
+            }
+            txBusyTracked = false;
+            return true;
+        }
+
+        if (!TxIdle())
+        {
+            if (!txBusyTracked)
+            {
+                txBusyTracked   = true;
+                txBusySinceTick = now;
+            }
+            else if (now - txBusySinceTick >= kTxStallTimeoutTicks)
+            {
+                CDC_ResetTx_HS();
+                ++txStallResets;
+                txBusyTracked = false;
+            }
+        }
+        else
+        {
+            txBusyTracked = false;
+        }
+        return false;
     }
 
     void Task(void* argument)
@@ -207,9 +253,11 @@ namespace
         {
             if (UsbReady())
             {
+                const uint32_t now             = osKernelGetTickCount();
+                const bool     hostReconnected = MaintainUsbTx(now);
                 // 1 kHz 任务：0x60 每 10 周期发 4 帧（400 Hz），0x61 每 10 周期 1 帧（100 Hz）。
                 const uint32_t phase = count % 10U;
-                if (phase == 0U || phase == 2U || phase == 5U || phase == 7U)
+                if (hostReconnected || phase == 0U || phase == 2U || phase == 5U || phase == 7U)
                 {
                     SendRealtime();
                 }
@@ -217,6 +265,10 @@ namespace
                 {
                     SendNonRealtime();
                 }
+            }
+            else
+            {
+                txBusyTracked = false;
             }
             ++count;
             osDelay(1U);

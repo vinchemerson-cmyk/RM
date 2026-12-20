@@ -96,6 +96,14 @@ uint8_t UserTxBufferHS[APP_TX_DATA_SIZE];
 
 /* USER CODE BEGIN PRIVATE_VARIABLES */
 static CDC_RxCallback rxCallback = 0;
+static volatile uint32_t cdcLineStateSeq = 0U;
+static volatile uint8_t cdcDtrActive = 0U;
+static uint8_t cdcLineCoding[7] = {
+	0x00U, 0xC2U, 0x01U, 0x00U, /* 115200 bps */
+	0x00U,                      /* 1 stop bit */
+	0x00U,                      /* no parity */
+	0x08U                       /* 8 data bits */
+};
 /* USER CODE END PRIVATE_VARIABLES */
 
 /**
@@ -157,6 +165,7 @@ static int8_t CDC_Init_HS(void)
 	/* Set Application Buffers */
 	USBD_CDC_SetTxBuffer(&hUsbDeviceHS, UserTxBufferHS, 0);
 	USBD_CDC_SetRxBuffer(&hUsbDeviceHS, UserRxBufferHS);
+	++cdcLineStateSeq;
 	return (USBD_OK);
   /* USER CODE END 8 */
 }
@@ -223,15 +232,26 @@ static int8_t CDC_Control_HS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 		/* 6      | bDataBits  |   1   | Number Data bits (5, 6, 7, 8 or 16).          */
 		/*******************************************************************************/
 		case CDC_SET_LINE_CODING:
-
+			if (pbuf != NULL && length >= sizeof(cdcLineCoding))
+			{
+				memcpy(cdcLineCoding, pbuf, sizeof(cdcLineCoding));
+			}
 			break;
 
 		case CDC_GET_LINE_CODING:
-
+			if (pbuf != NULL && length >= sizeof(cdcLineCoding))
+			{
+				memcpy(pbuf, cdcLineCoding, sizeof(cdcLineCoding));
+			}
 			break;
 
 		case CDC_SET_CONTROL_LINE_STATE:
-
+			if (pbuf != NULL)
+			{
+				const USBD_SetupReqTypedef* req = (const USBD_SetupReqTypedef*)pbuf;
+				cdcDtrActive = (req->wValue & 0x0001U) != 0U ? 1U : 0U;
+			}
+			++cdcLineStateSeq;
 			break;
 
 		case CDC_SEND_BREAK:
@@ -264,13 +284,12 @@ static int8_t CDC_Control_HS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_HS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 11 */
-	USBD_CDC_SetRxBuffer(&hUsbDeviceHS, &Buf[0]);
-	USBD_CDC_ReceivePacket(&hUsbDeviceHS);
-
 	if (rxCallback != 0)
 	{
 		rxCallback(Buf, *Len);
 	}
+	USBD_CDC_SetRxBuffer(&hUsbDeviceHS, &Buf[0]);
+	USBD_CDC_ReceivePacket(&hUsbDeviceHS);
 	return (USBD_OK);
   /* USER CODE END 11 */
 }
@@ -328,6 +347,42 @@ static int8_t CDC_TransmitCplt_HS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
 void CDC_SetRxCallback(CDC_RxCallback callback)
 {
 	rxCallback = callback;
+}
+
+uint32_t CDC_GetLineStateSeq(void)
+{
+	return cdcLineStateSeq;
+}
+
+void CDC_ResetTx_HS(void)
+{
+	if (hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED ||
+	    hUsbDeviceHS.pClassData == NULL ||
+	    hUsbDeviceHS.pData == NULL)
+	{
+		return;
+	}
+
+	HAL_NVIC_DisableIRQ(OTG_HS_IRQn);
+	__DSB();
+	__ISB();
+
+	USBD_CDC_HandleTypeDef* hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceHS.pClassData;
+	PCD_HandleTypeDef*      hpcd = (PCD_HandleTypeDef*)hUsbDeviceHS.pData;
+	if (hcdc != NULL && hpcd != NULL && hcdc->TxState != 0U)
+	{
+		const uint8_t epNum = CDC_IN_EP & 0x7FU;
+		USB_OTG_DeviceTypeDef* usbDev =
+			(USB_OTG_DeviceTypeDef*)((uint32_t)hpcd->Instance + USB_OTG_DEVICE_BASE);
+		usbDev->DIEPEMPMSK &= ~(1UL << epNum);
+		(void)HAL_PCD_EP_Abort(hpcd, CDC_IN_EP);
+		(void)HAL_PCD_EP_Flush(hpcd, CDC_IN_EP);
+		hpcd->IN_ep[epNum].xfer_len   = 0U;
+		hpcd->IN_ep[epNum].xfer_count = 0U;
+		hcdc->TxState                 = 0U;
+	}
+
+	HAL_NVIC_EnableIRQ(OTG_HS_IRQn);
 }
 /* USER CODE END PRIVATE_FUNCTIONS_IMPLEMENTATION */
 
