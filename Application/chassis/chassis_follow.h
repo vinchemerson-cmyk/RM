@@ -78,7 +78,11 @@ namespace chassis
                                    float measuredYawRateDps)
     {
         const float error = angleMath::Wrap180(targetDeg - headingDeg);
-        const float positionRate = std::fabs(error) > config.deadband_deg ? config.angle_gain_per_s * error : 0.0F;
+        // 连续死区：跨过 ±deadband_deg 从 0 平滑起坡，避免边界阶跃触发底盘极限环抖动。
+        const float effectiveError = std::fabs(error) > config.deadband_deg
+                                         ? error - std::copysign(config.deadband_deg, error)
+                                         : 0.0F;
+        const float positionRate = config.angle_gain_per_s * effectiveError;
         // 进入航向死区后仍抑制残余转速，静止附近忽略轮速估算的微小抖动。
         constexpr float kYawRateDeadbandDps = 1.0F;
         const float dampingRate = std::fabs(measuredYawRateDps) > kYawRateDeadbandDps

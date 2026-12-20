@@ -546,15 +546,20 @@ namespace
             Check(worldTarget.Update(halfway.heading_deg, 1, 0, 360, 30, 0.01F), "Hold through body rotation");
             Near(worldTarget.Target(), targetHeading, 0.001F, "Compensation preserves the chassis target");
             Near(chassis::HeadingFollowRate(config, worldTarget.Target(), bodyHeading, 0.0F),
-                 sign * std::min(config.max_yaw_dps, 15.0F * config.angle_gain_per_s), 0.001F,
+                 sign * std::min(config.max_yaw_dps, (15.0F - config.deadband_deg) * config.angle_gain_per_s), 0.001F,
                  "The base continues turning after the gimbal starts compensating");
+            Near(chassis::HeadingFollowRate(config, sign * (config.deadband_deg + 0.05F), 0.0F, 0.0F),
+                 sign * (0.05F * config.angle_gain_per_s), 0.001F,
+                 "Continuous deadband avoids step jump at the deadband boundary");
             Near(chassis::HeadingFollowRate(config, worldTarget.Target(), targetHeading, sign * 0.5F), 0, 0,
                  "The base stops when both headings match");
             Near(chassis::HeadingFollowRate(config, sign * 20.0F, 0.0F, sign * 40.0F),
-                 sign * (20.0F * config.angle_gain_per_s - 40.0F * config.rate_feedback_gain), 0.001F,
+                 sign * ((20.0F - config.deadband_deg) * config.angle_gain_per_s - 40.0F * config.rate_feedback_gain),
+                 0.001F,
                  "Measured yaw damping slows rotation toward the target");
             Near(chassis::HeadingFollowRate(config, sign * 20.0F, 0.0F, -sign * 40.0F),
-                 sign * (20.0F * config.angle_gain_per_s + 40.0F * config.rate_feedback_gain), 0.001F,
+                 sign * ((20.0F - config.deadband_deg) * config.angle_gain_per_s + 40.0F * config.rate_feedback_gain),
+                 0.001F,
                  "Measured yaw damping opposes rotation away from the target");
             Near(chassis::HeadingFollowRate(config, targetHeading, targetHeading, sign * 40.0F),
                  -sign * 40.0F * config.rate_feedback_gain, 0.001F,
