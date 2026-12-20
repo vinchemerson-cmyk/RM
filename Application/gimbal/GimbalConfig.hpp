@@ -76,6 +76,12 @@ inline constexpr bool kYawPositionMode          = true;  // 与 pitch 一样使�
 inline constexpr bool kGimbalUseExamenFeedback  = false; // 小 Pitch 手动模式使用编码器闭环。
 inline constexpr bool kYawUseExamenDuringSpin    = InfantryInitialization::ENABLE_EXAMEN_IMU;
 inline constexpr bool kYawUseExamenInGimbalFrame = InfantryInitialization::ENABLE_EXAMEN_IMU;
+// 视觉自瞄 0x10 接管云台 Yaw / 小 Pitch 跟踪总开关（不影响摩擦轮/发射机构）。
+inline constexpr bool  kEnableVisionGimbalControl          = InfantryInitialization::ENABLE_VISION_COMM;
+inline constexpr float kYawVisionAccelFeedforwardNmPerDps2 = 0.0010F;
+inline constexpr float kAimPitchVisionAccelScale           = 0.20F;
+inline constexpr float kAimPitchVisionCoulombNm            = 0.04F;
+inline constexpr float kAimPitchVisionViscousNmPerDps      = 0.0060F;
 inline constexpr bool kAimPitchPositionMode     = true;  // 当前使用 LQI 位置目标；松杆保持。
 inline constexpr bool kFoldingPitchPositionMode = true;
 

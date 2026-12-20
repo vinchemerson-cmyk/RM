@@ -34,12 +34,14 @@
 #include "RobotCommand.hpp"
 #include "RobotConfig.hpp"
 #include "AimPitchSysId.hpp"
+#include "SineTracking.hpp"
 #include "YawSineSysId.hpp"
 #include "platform_pitch.h"
 #include "yaw_control.h"
 #include "algorithm/LADRC/ladrc.h"
 #include "chassis/ChassisConfig.h"
 #include "communication/interboard.h"
+#include "communication/vision_task.h"
 #include "imu/ExamenPitch.h"
 #include "message_center/message_center.h"
 #include "motor/target.h"
@@ -167,6 +169,16 @@ namespace
     gimbal::yaw_sysid::Harness     yawSysIdHarness{};
     bool                           yawSysIdActive{};
     float                          yawSysIdTargetDeg{};
+    // 视觉自瞄 0x10 跟踪运行状态与 100 Hz -> 1 kHz 插值器（可在 EmberProbe 在线开关 visionAimEnabled）。
+    volatile bool                        visionAimEnabled{kEnableVisionGimbalControl};
+    bool                                 visionAimActiveYaw{};
+    bool                                 visionAimActivePitch{};
+    gimbal::sine::VisionTargetInterpolator yawVisionInterp{};
+    uint32_t                             lastVisionYawSeq{};
+    uint32_t                             lastVisionYawTick{};
+    gimbal::sine::VisionTargetInterpolator pitchVisionInterp{};
+    uint32_t                             lastVisionPitchSeq{};
+    uint32_t                             lastVisionPitchTick{};
 
     gimbal::sysid::Config ReadSysIdConfig()
     {
@@ -448,6 +460,9 @@ namespace
             yawLadrc.Reset();
             yawSysIdActive = false;
             yawManualStickActive = false;
+            visionAimActiveYaw = false;
+            yawVisionInterp.Reset();
+            lastVisionYawSeq = 0U;
             DMMotorSetMITDamping(yawMotor, 0.0F);
             DMMotorSetMITSpeed(yawMotor, 0.0F);
             if (OutputRequested(*yawMotor))
@@ -540,6 +555,8 @@ namespace
         {
             yawPositionTarget.Reset();
             yawManualStickActive = false;
+            yawVisionInterp.Reset();
+            lastVisionYawSeq = 0U;
         }
         if (!yawPositionTarget.Ready())
             yawLqi.Reset();
@@ -547,19 +564,56 @@ namespace
         yawOdometryEpoch = odometryEpoch;
         yawFeedbackSource = source;
         const float headingStick = (worldFeedback ? CommandDeadband(stick) : stick) * kYawStickToHeadingSign * frameSign;
-        const bool yawStickReleased = !homing && yawManualStickActive && headingStick == 0.0F;
-        yawManualStickActive = !homing && headingStick != 0.0F;
-        if (yawStickReleased &&
-            yawPositionTarget.AnchorBrake(angle, speed, epoch, kYawBrakeAccelDps2, kYawMaxTargetLeadDeg))
+        const auto visionState = (kEnableVisionGimbalControl && visionAimEnabled && !homing && useInertial)
+                                     ? vision::LatestAimState()
+                                     : vision::AimState{};
+        const bool useVisionYaw = visionState.track_active;
+        visionAimActiveYaw = useVisionYaw;
+        float visionYawAccelFfNm = 0.0F;
+        bool targetValid = false;
+        if (useVisionYaw)
         {
-            yawLqi.Reset();
+            yawManualStickActive = false;
+            if (visionState.gimbal_seq != lastVisionYawSeq)
+            {
+                const float dtPktS = (lastVisionYawSeq != 0U && frequency > 0U)
+                                         ? static_cast<float>(visionState.gimbal_tick - lastVisionYawTick) /
+                                               static_cast<float>(frequency)
+                                         : 0.01F;
+                lastVisionYawSeq  = visionState.gimbal_seq;
+                lastVisionYawTick = visionState.gimbal_tick;
+                const float desiredWorldDeg =
+                    angle + angleMath::Wrap180(kExamenYawToHeadingSign * visionState.yaw_deg - angle);
+                const float desiredVelDps = std::clamp(kExamenYawToHeadingSign * visionState.yaw_speed_dps,
+                                                       -kYawTargetRateDps, kYawTargetRateDps);
+                yawVisionInterp.PushPacket(desiredWorldDeg, desiredVelDps, dtPktS, 0.005F, 6000.0F);
+            }
+            const auto traj = yawVisionInterp.Sample(dtS, false, 0.025F);
+            targetValid = yawPositionTarget.TrackExternal(angle, traj.pos_deg, traj.vel_dps, epoch,
+                                                          kYawTargetRateDps, kYawMaxTargetLeadDeg);
+            visionYawAccelFfNm = std::clamp(kYawVisionAccelFeedforwardNmPerDps2 * traj.accel_dps2, -4.0F, 4.0F);
         }
-        const bool targetValid = homing
-            ? yawPositionTarget.Home(
-                  angle,
-                  YawFoldHeadingErrorDeg(feedback.raw_angle, kChassisGimbalFrameOffsetDeg, kChassisGimbalFrameYawSign),
-                  epoch, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS)
-            : yawPositionTarget.Update(angle, epoch, headingStick, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS);
+        else
+        {
+            if (lastVisionYawSeq != 0U)
+            {
+                yawVisionInterp.Reset();
+                lastVisionYawSeq = 0U;
+            }
+            const bool yawStickReleased = !homing && yawManualStickActive && headingStick == 0.0F;
+            yawManualStickActive = !homing && headingStick != 0.0F;
+            if (yawStickReleased &&
+                yawPositionTarget.AnchorBrake(angle, speed, epoch, kYawBrakeAccelDps2, kYawMaxTargetLeadDeg))
+            {
+                yawLqi.Reset();
+            }
+            targetValid = homing
+                ? yawPositionTarget.Home(
+                      angle,
+                      YawFoldHeadingErrorDeg(feedback.raw_angle, kChassisGimbalFrameOffsetDeg, kChassisGimbalFrameYawSign),
+                      epoch, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS)
+                : yawPositionTarget.Update(angle, epoch, headingStick, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS);
+        }
         if (!targetValid)
         {
             stop();
@@ -577,7 +631,8 @@ namespace
         const float extraInertialDampingNm = -(effectiveSpeedGain - kYawLqiConfig.k_speed) * speed;
         const float yawFeedforwardNm = extraInertialDampingNm +
                                        effectiveSpeedGain * yawControlTargetSpeedDps +
-                                       kYawTargetSpeedFeedforwardNmPerDps * motorRateRefDps;
+                                       kYawTargetSpeedFeedforwardNmPerDps * motorRateRefDps +
+                                       visionYawAccelFfNm;
         const float headingTorque = yawLqi.Update(yawPositionTarget.Target(), angle, speed, dtS, yawFeedforwardNm);
         const float motorTorque = headingTorque * motorToHeadingSign;
         if (!kYawAngleLimits.AllowsSpeed(feedback.raw_angle,
@@ -893,6 +948,7 @@ namespace
         const auto feedback = FeedbackSnapshot(motor);
         aimControlFeedback = feedback;
         aimControlTargetSpeedDps = 0.0F;
+        visionAimActivePitch = false;
         const auto stop = [&motor, command](bool clearPresetReference)
         {
             if (clearPresetReference)
@@ -902,6 +958,8 @@ namespace
             }
             presetActive = false;
             manualStickActive = false;
+            pitchVisionInterp.Reset();
+            lastVisionPitchSeq = 0U;
             if (OutputRequested(motor))
                 StopAxis(motor, aim_pitchTarget, aim_pitchLqi);
             else
@@ -1130,6 +1188,89 @@ namespace
                     sample.pitch_deg, levelGravityDeg, kAimPitchUnfoldedLimitCfg,
                     kPlatformMotorToPitchSign, kAimPitchMotorDegPerImuDeg);
                 const bool usingAimLadrc = aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
+                const auto visionState = (kEnableVisionGimbalControl && visionAimEnabled && !foldAlignment.locked &&
+                                          havePitchSample && usingAimLadrc)
+                                             ? vision::LatestAimState()
+                                             : vision::AimState{};
+                const bool useVisionPitch = visionState.track_active;
+                visionAimActivePitch = useVisionPitch;
+                if (useVisionPitch)
+                {
+                    manualStickActive = false;
+                    if (!aim_pitchTarget.Ready() || aim_pitchTarget.Epoch() != feedback.angle_epoch)
+                    {
+                        if (!aim_pitchTarget.Sync(limits, feedback.total_angle_deg, feedback.raw_angle,
+                                                  feedback.angle_epoch, reverse))
+                        {
+                            stop(false);
+                            return PlatformPitchStatus::Limited;
+                        }
+                        aim_pitchLqi.Reset();
+                    }
+                    if (!aim_pitchTarget.Contains(limits, feedback.total_angle_deg))
+                    {
+                        stop(false);
+                        return PlatformPitchStatus::Limited;
+                    }
+                    const uint32_t tickFreq = osKernelGetTickFreq();
+                    if (visionState.gimbal_seq != lastVisionPitchSeq)
+                    {
+                        const float dtPktS = (lastVisionPitchSeq != 0U && tickFreq > 0U)
+                                                 ? static_cast<float>(visionState.gimbal_tick - lastVisionPitchTick) /
+                                                       static_cast<float>(tickFreq)
+                                                 : 0.01F;
+                        lastVisionPitchSeq  = visionState.gimbal_seq;
+                        lastVisionPitchTick = visionState.gimbal_tick;
+                        const float minImu = unfoldedImuLimitActive
+                                                 ? (levelGravityDeg + kAimPitchUnfoldedMinDeg)
+                                                 : -30.0F;
+                        const float maxImu = unfoldedImuLimitActive
+                                                 ? (levelGravityDeg + kAimPitchUnfoldedMaxDeg)
+                                                 : 30.0F;
+                        const float clampedImuDeg = std::clamp(visionState.pitch_deg, minImu, maxImu);
+                        float desiredMotorDeg = feedback.total_angle_deg +
+                                                (clampedImuDeg - sample.pitch_deg) *
+                                                    static_cast<float>(kPlatformMotorToPitchSign) *
+                                                    kAimPitchMotorDegPerImuDeg;
+                        if (imuMotorTargetBounds.has_value())
+                            desiredMotorDeg = std::clamp(desiredMotorDeg, imuMotorTargetBounds->min_deg,
+                                                         imuMotorTargetBounds->max_deg);
+                        const float desiredMotorVelDps = std::clamp(
+                            visionState.pitch_speed_dps * static_cast<float>(kPlatformMotorToPitchSign) *
+                                kAimPitchMotorDegPerImuDeg,
+                            -kAimPitchTargetRateDps, kAimPitchTargetRateDps);
+                        pitchVisionInterp.PushPacket(desiredMotorDeg, desiredMotorVelDps, dtPktS, 0.005F, 6000.0F);
+                    }
+                    const auto traj = pitchVisionInterp.Sample(dt_s, false, 0.025F);
+                    float targetMotorDeg = traj.pos_deg;
+                    if (imuMotorTargetBounds.has_value())
+                        targetMotorDeg = std::clamp(targetMotorDeg, imuMotorTargetBounds->min_deg,
+                                                    imuMotorTargetBounds->max_deg);
+                    if (!aim_pitchTarget.SetTarget(limits, targetMotorDeg))
+                    {
+                        stop(false);
+                        return PlatformPitchStatus::Limited;
+                    }
+                    aimControlTargetSpeedDps = traj.vel_dps;
+                    const float frictionFfNm = gimbal::sine::FrictionFeedforwardNm(
+                        traj.vel_dps, kAimPitchVisionCoulombNm, kAimPitchVisionViscousNmPerDps);
+                    const float torqueNm = aim_pitchLadrc.UpdateTrajectory(
+                        aim_pitchTarget.Target(), traj.vel_dps, traj.accel_dps2 * kAimPitchVisionAccelScale,
+                        feedback.total_angle_deg, dt_s, frictionFfNm, gravityNm);
+                    const float mitKd = std::fmax(0.0F, ReadSysIdConfig().mit_kd);
+                    DMMotorSetMITDamping(&motor, mitKd);
+                    DMMotorSetMITSpeed(&motor, traj.vel_dps * angleMath::kDegToRad);
+                    DMMotorSetMITTorque(&motor, torqueNm);
+                    EnableAxis(&motor);
+                    if (!OutputRequested(motor) || motor.enable_pending || aimControlFeedback.state != DM_STATE_ENABLE)
+                        return PlatformPitchStatus::Enabling;
+                    return PlatformPitchStatus::EncoderOnly;
+                }
+                if (lastVisionPitchSeq != 0U)
+                {
+                    pitchVisionInterp.Reset();
+                    lastVisionPitchSeq = 0U;
+                }
                 if (stickReleased && aim_pitchTarget.Ready() &&
                     aim_pitchTarget.Epoch() == feedback.angle_epoch)
                 {
@@ -1287,7 +1428,9 @@ namespace
         }
         holdingForYaw = false;
 
-        presetHandoff.Select(command, outputAllowed && stick != 0.0F);
+        const bool visionDemand = kEnableVisionGimbalControl && visionAimEnabled && !foldAlignment.locked &&
+                                  vision::LatestAimState().track_active;
+        presetHandoff.Select(command, outputAllowed && (stick != 0.0F || visionDemand));
         const bool manualAim = presetHandoff.ManualAim();
         const auto status = UpdatePlatformPitch(outputAllowed && kEnableAimPitch, command, presetHandoff.Ready(),
                                                 manualAim, presetHandoff.LevelAtEndpoint(), stick, dt_s);

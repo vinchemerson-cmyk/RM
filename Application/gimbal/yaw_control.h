@@ -71,6 +71,26 @@ namespace gimbal
             [[nodiscard]] float Target() const { return target_deg_; }
             [[nodiscard]] float Rate() const { return rate_dps_; }
 
+            /** @brief 跟踪外部给定世界系航向目标与角速度前馈（如视觉自瞄 0x10），沿最短弧限幅防跳变。 */
+            bool TrackExternal(float headingDeg, float desiredTargetDeg, float desiredRateDps,
+                               uint32_t referenceEpoch, float maxRateDps, float maxLeadDeg)
+            {
+                if (!std::isfinite(headingDeg) || !std::isfinite(desiredTargetDeg) ||
+                    !std::isfinite(desiredRateDps) || !std::isfinite(maxRateDps) ||
+                    !std::isfinite(maxLeadDeg) || referenceEpoch == 0U ||
+                    maxRateDps < 0.0F || maxLeadDeg <= 0.0F || maxLeadDeg >= 180.0F)
+                {
+                    Reset();
+                    return false;
+                }
+                const float error = angleMath::Wrap180(desiredTargetDeg - headingDeg);
+                target_deg_       = headingDeg + std::clamp(error, -maxLeadDeg, maxLeadDeg);
+                rate_dps_         = std::clamp(desiredRateDps, -maxRateDps, maxRateDps);
+                epoch_            = referenceEpoch;
+                ready_            = true;
+                return true;
+            }
+
             /** @brief 松杆瞬时按给定减速度将目标收紧至短距刹车终点，清除转动残留超前量。 */
             bool AnchorBrake(float headingDeg, float speedDps, uint32_t referenceEpoch,
                              float brakeAccelDps2, float maxLeadDeg)

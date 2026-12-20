@@ -593,6 +593,20 @@ namespace
             Check(!brakeTarget.AnchorBrake(12.0F, 100.0F, 1U, 0.0F, 45.0F), "AnchorBrake rejects non-positive accel");
         }
 
+        // Vision 0x10 external Yaw tracking: shortest-arc wrap, lead clamp, rate clamp, NaN rejection.
+        {
+            gimbal::InertialYawTarget extTarget;
+            Check(extTarget.TrackExternal(175.0F, -175.0F, 120.0F, 3U, 360.0F, 45.0F), "TrackExternal wraps +-180");
+            Near(extTarget.Target(), 185.0F, 0.001F, "TrackExternal takes +10 deg shortest arc across +-180");
+            Near(extTarget.Rate(), 120.0F, 0.001F, "TrackExternal preserves valid rate feedforward");
+            Check(extTarget.TrackExternal(10.0F, 100.0F, 900.0F, 3U, 360.0F, 45.0F), "TrackExternal clamps large jump");
+            Near(extTarget.Target(), 55.0F, 0.001F, "TrackExternal clamps target lead to +-maxLeadDeg");
+            Near(extTarget.Rate(), 360.0F, 0.001F, "TrackExternal clamps rate to maxRateDps");
+            Check(!extTarget.TrackExternal(10.0F, std::numeric_limits<float>::quiet_NaN(), 0.0F, 3U, 360.0F, 45.0F),
+                  "TrackExternal rejects NaN target");
+            Check(!extTarget.Ready(), "Invalid TrackExternal resets readiness");
+        }
+
         chassis::YawOdometry odometry{.heading_cdeg = -18000, .epoch = 3, .version = chassis::kYawOdometryVersion};
         Check(chassis::YawOdometryValid(odometry), "Wheel odometry has a valid heading reference");
         chassis::YawFollowState goal{.flags = chassis::kYawFollowHeadingTargetValid,
