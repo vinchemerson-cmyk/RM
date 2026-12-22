@@ -70,7 +70,7 @@ namespace chassis
     // 云台提供实测状态，底盘板自行计算跟随角速度和四轮运动学。
     struct YawFollowState
     {
-        std::int16_t  relative_yaw_cdeg{};   // 枪口相对底盘前方，逆时针正，0.01°。
+        std::int16_t  relative_yaw_cdeg{};   // 上板编码器坐标，使用前需应用安装方向和偏角，0.01°。
         std::int16_t  world_yaw_rate_ddps{}; // 枪口实测惯性航向角速度，0.1°/s。
         std::uint16_t encoder_age_ms{};      // 发布时传感器年龄，不传跨板时钟。
         std::uint16_t imu_age_ms{};         // 姿态数据年龄（当前为 EXAMEN）
@@ -78,10 +78,12 @@ namespace chassis
         std::uint8_t  flags{};
         std::uint8_t  version{};
         std::int16_t  target_world_yaw_cdeg{}; // 云台保持的对地目标航向，0.01°。
-        std::uint16_t odometry_epoch{};        // 目标所用的下板里程计参考。
+        std::uint16_t odometry_epoch{};        // 里程计目标的参考代号，惯性目标为 0。
+        std::int16_t  world_yaw_cdeg{};        // EXAMEN 实测航向，0.01°。
+        std::int16_t  relative_rate_ddps{};    // 已转换至底盘正方向的云台相对转速，0.1°/s。
     };
 
-    static_assert(sizeof(YawFollowState) == 16U);
+    static_assert(sizeof(YawFollowState) == 20U);
     static_assert(std::is_trivially_copyable_v<YawFollowState>);
     inline constexpr std::uint8_t kYawFollowEncoderValid  = 1U << 0U;
     inline constexpr std::uint8_t kYawFollowInertialValid = 1U << 1U;
@@ -89,7 +91,8 @@ namespace chassis
     inline constexpr std::uint8_t kYawFollowRequiredFlags =
         kYawFollowEncoderValid | kYawFollowInertialValid | kYawFollowStabilized;
     inline constexpr std::uint8_t  kYawFollowHeadingTargetValid = 1U << 3U;
-    inline constexpr std::uint8_t  kYawFollowVersion           = 2U;
+    inline constexpr std::uint8_t  kYawFollowInertialTarget    = 1U << 4U;
+    inline constexpr std::uint8_t  kYawFollowVersion           = 3U;
     inline constexpr std::uint8_t  kYawFollowTopicId           = 3U;
     inline char                    kYawFollowTopicName[]       = "gimbal/yaw_follow";
     inline constexpr std::uint32_t kYawFollowTimeoutMs         = 30U;

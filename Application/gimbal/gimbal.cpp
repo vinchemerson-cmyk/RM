@@ -1711,7 +1711,19 @@ namespace
                 OutputRequested(*yawMotor) && !yawMotor->enable_pending &&
                 FeedbackSnapshot(*yawMotor).state == DM_STATE_ENABLE)
                 state.flags |= chassis::kYawFollowStabilized;
-            if (mode == chassis::Mode::GimbalFrame && yawFollowOdometryEpoch != 0U &&
+            const float relativeRate = yawControlFeedback.speed_dps * kYawMotorToHeadingSign *
+                                       kChassisGimbalFrameYawSign;
+            if (mode == chassis::Mode::GimbalFrame && yawControlRequested && yawPositionTarget.Ready() &&
+                (state.flags & chassis::kYawFollowRequiredFlags) == chassis::kYawFollowRequiredFlags &&
+                std::isfinite(yawControlAttitude.heading_deg) && std::fabs(relativeRate) <= 3276.7F)
+            {
+                // 同一帧携带惯性实测和惯性目标，避免把轮速积分的零点混入 IMU 坐标。
+                state.world_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(yawControlAttitude.heading_deg), 100.0F);
+                state.relative_rate_ddps = QuantizeCommand(relativeRate, 10.0F);
+                state.target_world_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(yawPositionTarget.Target()), 100.0F);
+                state.flags |= chassis::kYawFollowInertialTarget;
+            }
+            else if (mode == chassis::Mode::GimbalFrame && yawFollowOdometryEpoch != 0U &&
                 yawControlRequested && yawPositionTarget.Ready())
             {
                 state.target_world_yaw_cdeg = QuantizeCommand(angleMath::Wrap180(yawFollowTargetDeg), 100.0F);

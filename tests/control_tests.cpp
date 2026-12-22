@@ -633,6 +633,40 @@ namespace
 
     void Freshness()
     {
+        chassis::InertialFollow estimate{};
+        chassis::YawFollowState imu{};
+        imu.flags = chassis::kYawFollowRequiredFlags | chassis::kYawFollowInertialTarget;
+        imu.version = chassis::kYawFollowVersion;
+        auto update = [&](float wheelRate, unsigned age = 0) {
+            return estimate.Update(imu, age, -1, 180, {}, 0.001F, true, wheelRate);
+        };
+        for (int sign : {-1, 1})
+        {
+            imu.relative_yaw_cdeg = sign * 15000;
+            imu.world_yaw_cdeg = -sign * 17000;
+            imu.target_world_yaw_cdeg = imu.world_yaw_cdeg;
+            imu.world_yaw_rate_ddps = sign * 150;
+            imu.relative_rate_ddps = -sign * 850;
+            Check(update(sign * 100), "Inertial target works without chassis IMU or wheel epoch");
+            Near(estimate.heading_deg, sign * 160, 0.001F, "Mounted encoder and IMU cross the heading wrap");
+            Near(estimate.rate_dps, sign * 100, 0.001F, "Relative motion is removed from world rate");
+            Check(estimate.yaw_request_dps * sign > 0, "Shortest turn across wrap");
+            imu.target_world_yaw_cdeg = -sign * 11000;
+            Check(update(sign * 100), "Fresh target at 90 degrees remaining");
+            Near(estimate.yaw_request_dps, sign * std::sqrt(2.0F * 576.0F * 89.0F), 0.01F,
+                 "Stopping distance bounds high-speed yaw");
+        }
+        for (int i = 0; i < 500; ++i) Check(update(260), "Sustained wheel disagreement");
+        Near(estimate.translation_scale, 0.75F, 0.001F, "Limit translation on sustained disagreement");
+        Check(!update(260, 20) && !estimate.valid && estimate.translation_scale == 1.0F,
+              "Stale frame clears slip history and inertial output");
+        imu.flags |= chassis::kYawFollowHeadingTargetValid;
+        imu.odometry_epoch = 1;
+        Check(!update(0) && !chassis::HeadingTargetMatchesOdometry(imu, 1), "Reject mixed reference frames");
+        imu.flags = chassis::kYawFollowRequiredFlags | chassis::kYawFollowInertialTarget;
+        imu.odometry_epoch = 0;
+        imu.relative_rate_ddps = -30000;
+        Check(!update(0), "Reject implausible body rate");
         chassis::YawFollowState state{};
         state.flags = chassis::kYawFollowRequiredFlags;
         state.version = chassis::kYawFollowVersion;
@@ -682,14 +716,17 @@ namespace
         state.flags |= chassis::kYawFollowHeadingTargetValid;
         state.target_world_yaw_cdeg = -13500;
         state.odometry_epoch = 7;
+        state.world_yaw_cdeg = 12345;
+        state.relative_rate_ddps = -1234;
         const auto* bytes = reinterpret_cast<const uint8_t*>(&state);
         interboard::wire::Frame frame{};
         interboard::wire::PayloadView view{};
         Check(interboard::wire::EncodeFd(chassis::kYawFollowTopicId, 5, bytes, sizeof(state), frame) &&
-              frame.length == 20 && interboard::wire::DecodeFd(frame, view), "Follow payload fits a 20-byte FD frame");
+              frame.length == 24 && interboard::wire::DecodeFd(frame, view), "Follow payload fits a 24-byte FD frame");
         chassis::YawFollowState decoded{};
         std::memcpy(&decoded, view.bytes, sizeof(decoded));
-        Check(decoded.relative_yaw_cdeg == -4500 && decoded.target_world_yaw_cdeg == -13500 &&
+        Check(decoded.world_yaw_cdeg == 12345 && decoded.relative_rate_ddps == -1234 &&
+              decoded.relative_yaw_cdeg == -4500 && decoded.target_world_yaw_cdeg == -13500 &&
               chassis::FollowFeedbackFresh(decoded, 0) && chassis::HeadingTargetMatchesOdometry(decoded, 7),
               "Follow heading and reference survive the FD wire codec");
         interboard::wire::ClassicAssembly assembly;
@@ -700,11 +737,15 @@ namespace
         interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 1, bytes + 6, 6, frame);
         frame.received_tick = 102;
         Check(assembly.Accept(frame, sizeof(state), 5, complete) && !complete, "Classic second fragment accepted");
-        interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 2, bytes + 12, 4, frame);
+        interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 2, bytes + 12, 6, frame);
         frame.received_tick = 104;
+        Check(assembly.Accept(frame, sizeof(state), 5, complete) && !complete, "Classic third fragment accepted");
+        interboard::wire::EncodeClassic(chassis::kYawFollowTopicId, 5, 3, bytes + 18, 2, frame);
+        frame.received_tick = 106;
         Check(assembly.Accept(frame, sizeof(state), 5, complete) && complete, "Classic follow payload assembles");
         std::memcpy(&decoded, assembly.bytes.data(), sizeof(decoded));
         Check(decoded.relative_yaw_cdeg == -4500 && decoded.target_world_yaw_cdeg == -13500 &&
+              decoded.world_yaw_cdeg == 12345 && decoded.relative_rate_ddps == -1234 &&
               chassis::HeadingTargetMatchesOdometry(decoded, 7), "Classic fragments retain signed headings");
 
         const chassis::YawOdometry odometry{.heading_cdeg = -17000, .rate_ddps = -400,
@@ -858,6 +899,14 @@ namespace
         const chassis::MotionLimits followLimits{5.0F, 90.0F, 3.0F, 45.0F};
         Check(stationaryFollow.Configure(geometry, followLimits), "Configure stationary follow planner");
         std::array<float, chassis::kWheelCount> followWheels{};
+        Check(stationaryFollow.Update(0.03F, 0, 0, 0.02F, followWheels), "Seed forward motion");
+        const auto straight = followWheels;
+        stationaryFollow.ReframeTranslation(90);
+        Check(stationaryFollow.Update(0, -0.03F, 0, 0.001F, followWheels), "Keep ground heading after body turn");
+        for (unsigned i = 0; i < 4; ++i)
+            Near(followWheels[i], (i == 0 || i == 3) ? straight[i] : -straight[i], 0.001F,
+                 "Body rotation must not consume ground acceleration budget");
+        stationaryFollow.Reset();
         constexpr float requestedYaw = 10.0F;
         Check(stationaryFollow.Update(0.0F, 0.0F, requestedYaw, 0.25F, followWheels),
               "Reach the requested yaw rate during stationary follow");

@@ -160,6 +160,16 @@ namespace chassis
 
             void ResetTranslation() { vx_ = vy_ = 0.0F; }
 
+            // 将上一周期的平移矢量换算到当前车体坐标，再对地面速度变化限加速度。
+            void ReframeTranslation(float bodyDeltaDeg)
+            {
+                const float radians = bodyDeltaDeg * kDegToRad;
+                const float c = std::cos(radians), s = std::sin(radians);
+                const float oldX = vx_;
+                vx_ = c * oldX + s * vy_;
+                vy_ = c * vy_ - s * oldX;
+            }
+
             /** @brief 清零斜坡目标，使下次从静止起步；保留已验证的几何配置，不直接停硬件。 */
             void Reset()
             {

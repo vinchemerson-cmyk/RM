@@ -68,7 +68,7 @@ namespace chassis
     inline bool HeadingTargetMatchesOdometry(const YawFollowState& state, uint16_t epoch)
     {
         return epoch != 0U && state.odometry_epoch == epoch &&
-               (state.flags & kYawFollowHeadingTargetValid) != 0U &&
+               (state.flags & (kYawFollowHeadingTargetValid | kYawFollowInertialTarget)) == kYawFollowHeadingTargetValid &&
                state.target_world_yaw_cdeg >= -18000 && state.target_world_yaw_cdeg <= 18000;
     }
     
@@ -89,6 +89,62 @@ namespace chassis
                                       : 0.0F;
         return std::clamp(positionRate - dampingRate, -config.max_yaw_dps, config.max_yaw_dps);
     }
+
+    // 仅用于 GimbalFrame。反馈与目标共用上板惯性零点，不向轮速里程计注入航向。
+    struct InertialFollow
+    {
+        bool valid{};
+        float heading_deg{};
+        float rate_dps{};
+        float rate_error_dps{};
+        float translation_scale{1.0F};
+        float yaw_request_dps{};
+
+        bool Update(const YawFollowState& frame, uint32_t ageMs, float sign, float offsetDeg,
+                    const FollowConfig& config, float dt, bool wheelsValid, float wheelRateDps)
+        {
+            if (!FollowFeedbackFresh(frame, ageMs) ||
+                (frame.flags & (kYawFollowInertialTarget | kYawFollowHeadingTargetValid)) != kYawFollowInertialTarget ||
+                frame.odometry_epoch != 0U || std::abs(int(frame.world_yaw_cdeg)) > 18000 ||
+                std::abs(int(frame.target_world_yaw_cdeg)) > 18000 ||
+                !std::isfinite(dt) || dt <= 0.0F || dt > 0.05F)
+            {
+                *this = {};
+                return false;
+            }
+            const float relative = sign * frame.relative_yaw_cdeg * 0.01F + offsetDeg;
+            heading_deg = angleMath::Wrap180(frame.world_yaw_cdeg * 0.01F - relative);
+            rate_dps = (int(frame.world_yaw_rate_ddps) - int(frame.relative_rate_ddps)) * 0.1F;
+            // 拒绝明显超出底盘运动范围的速率，避免错误反馈推动平移矢量持续旋转。
+            if (std::fabs(rate_dps) > 2.0F * config.max_yaw_dps)
+            {
+                *this = {};
+                return false;
+            }
+            valid = true;
+            // 低通滤掉不同采样时刻的短暂偏差。偏航不一致只能作为打滑迹象。
+            constexpr float kFilterS = 0.08F;
+            constexpr float kStartDps = 45.0F, kFullDps = 120.0F;
+            if (wheelsValid && std::isfinite(wheelRateDps))
+                rate_error_dps += dt / (kFilterS + dt) * (wheelRateDps - rate_dps - rate_error_dps);
+            else
+                rate_error_dps = 0.0F;
+            translation_scale = 1.0F - 0.25F * std::clamp((std::fabs(rate_error_dps) - kStartDps) /
+                                                         (kFullDps - kStartDps), 0.0F, 1.0F);
+
+            const float target = frame.target_world_yaw_cdeg * 0.01F;
+            const float error = angleMath::Wrap180(target - heading_deg);
+            const float remaining = std::max(0.0F, std::fabs(error) - config.deadband_deg);
+            yaw_request_dps = HeadingFollowRate(config, target, heading_deg, rate_dps);
+            // 只限制沿误差方向的指令，保留反向阻尼。留 20% 减速裕量。
+            if (yaw_request_dps * error > 0.0F)
+            {
+                const float cap = std::sqrt(2.0F * 0.8F * config.acceleration_dps2 * remaining);
+                yaw_request_dps = std::clamp(yaw_request_dps, -cap, cap);
+            }
+            return true;
+        }
+    };
 
     class YawFollower
     {

@@ -33,6 +33,7 @@ namespace
     chassis::ExternalMotionSample externalMotion{};
     bool externalMotionSeen{};
     chassis::YawFollower                                 yawFollower{};
+    chassis::InertialFollow                              inertialFollow{};
     Publisher_t*                                         yawOdometryPublisher{};
     feeder::Controller                                   feederController{kFeederControlConfig};
     osThreadId_t                                         taskHandle{};            // RTOS任务句柄，不是电机指针；非空表示创建任务成功。
@@ -569,12 +570,24 @@ namespace
                     const bool headingTargetFresh = followSeen && lastFollow.version == chassis::kYawFollowVersion &&
                         static_cast<uint32_t>(followAge) + chassis::kYawFollowTransportMarginMs <
                         chassis::kYawFollowEncoderTimeoutMs;
-                    if (allowed && gimbalAngleFollow && worldHeadingReady && headingTargetFresh &&
+                    float measuredYawRateDps{};
+                    const bool wheelRateReady = allowed && gimbalAngleFollow &&
+                        planner.EstimateYawRate(wheelRates, measuredYawRateDps, onlineWheels);
+                    if (allowed && gimbalAngleFollow && followSeen &&
+                        inertialFollow.Update(lastFollow, followAge, kChassisGimbalFrameYawSign,
+                                              kChassisGimbalFrameOffsetDeg, kChassisFollowConfig, dt,
+                                              wheelRateReady && onlineWheels == chassis::kAllWheelsMask,
+                                              measuredYawRateDps))
+                    {
+                        yaw = inertialFollow.yaw_request_dps;
+                        vx *= inertialFollow.translation_scale;
+                        vy *= inertialFollow.translation_scale;
+                        planner.ReframeTranslation(inertialFollow.rate_dps * dt);
+                    }
+                    else if (allowed && gimbalAngleFollow && worldHeadingReady && headingTargetFresh &&
                         chassis::HeadingTargetMatchesOdometry(lastFollow, yawOdometryEpoch))
                     {
                         const float targetDeg = static_cast<float>(lastFollow.target_world_yaw_cdeg) / 100.0F;
-                        float measuredYawRateDps{};
-                        planner.EstimateYawRate(wheelRates, measuredYawRateDps, onlineWheels);
                         yaw = chassis::HeadingFollowRate(kChassisFollowConfig, targetDeg, worldHeadingDeg,
                                                          measuredYawRateDps);
                     }
@@ -598,6 +611,8 @@ namespace
             }
 
             // 云台跟随始终推进偏航斜坡，航向目标暂时失效时也按斜坡减速。
+            if (!allowed || !gimbalAngleFollow || !followSeen)
+                inertialFollow = {};
             bool braking = allowed && translationIdle && !spinMode && !gimbalAngleFollow &&
                            (kChassisWheelTestEnabled || lastCommand.com_yaw_ddps == 0);
             std::array<float, chassis::kWheelCount> target{};
