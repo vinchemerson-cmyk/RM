@@ -51,9 +51,11 @@ struct ChassisWheelHardware
     uint32_t          feedback_id{};              // MCU接收电机反馈的标准帧ID；M3508/M2006通常为0x201..0x208，0表示未填。
     bool              reverse{};                  // true统一反转该电机的反馈和输出，使逻辑正轮速符合drive_direction_deg。
     float             gear_ratio{};               // 转子速度/输出轴速度；例如19:1填写19，不能把轮径或拨盘槽数填在这里。
+    float             current_gain{1.0F};           // 限幅前的电流指令倍率，包含速度 PI 和电流前馈。
     PID_Init_Config_s speed_pi{};                  // 转子速度 °/s 输入，输出为电调电流指令码。
 };
 
+inline constexpr float kChassisWheelCurrentLimitRaw = 6000.0F;
 inline constexpr float kChassisMotorSpeedLimitRpm = 7882.35F; // 由原轮轴 500 rpm 上限换算的转子限速。
 inline constexpr float kChassisDriveReduction = 268.0F / 17.0F;
 inline constexpr float kChassisWheelRadiusM = 0.0765F;
@@ -76,7 +78,7 @@ kChassisWheels{
             .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
                 .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
-                .output_min = -8000.0F, .output_max = 8000.0F,
+                .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
@@ -88,7 +90,7 @@ kChassisWheels{
             .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
                 .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
-                .output_min = -6000.0F, .output_max = 6000.0F,
+                .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
@@ -98,9 +100,10 @@ kChassisWheels{
             .feedback_id = 0x202,
             .reverse     = true,
             .gear_ratio  = kChassisDriveReduction,
+            .current_gain = 1.5F,
             .speed_pi    = {
-                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
-                .output_min = -6000.0F, .output_max = 6000.0F,
+                .kp = 2.0F, .ki = 1.5F, .kd = 0.0F,
+                .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         },
@@ -111,8 +114,8 @@ kChassisWheels{
             .reverse     = false,
             .gear_ratio  = kChassisDriveReduction,
             .speed_pi    = {
-                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
-                .output_min = -6000.0F, .output_max = 6000.0F,
+                .kp = 1.2F, .ki = 0.9F, .kd = 0.0F,
+                .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
         }

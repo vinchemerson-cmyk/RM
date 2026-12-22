@@ -168,6 +168,12 @@ namespace
         DJI::Motor_Init_Config_s config{}; // 值初始化：未使用的角度/电流PID及外部反馈指针保持零配置。
         config.motor_type = hardware.type;
         config.controller_param_init_config.speed_PID = hardware.speed_pi;
+        // 在 PI 内部限幅前等效放大，保持抗积分饱和判定与最终电流指令一致。
+        auto& pi = config.controller_param_init_config.speed_PID;
+        pi.kp *= hardware.current_gain;
+        pi.ki *= hardware.current_gain;
+        pi.integral_min *= hardware.current_gain;
+        pi.integral_max *= hardware.current_gain;
         auto& setting = config.controller_setting_init_config;
         setting.close_loop_type = SPEED_AND_CURRENT_LOOP; // MCU速度PI算电流指令，电调内部闭合电流环。
         setting.outer_loop_type = SPEED_LOOP; // 记录外层控制目标为速度，不要求车轮保持累计转角。
@@ -639,7 +645,8 @@ namespace
                     const bool useCurrentFeedforward = kChassisWheels[i].type == DJI::M3508 &&
                         std::fabs(target[i]) > kChassisWheelCurrentFeedforwardMinDps;
                     motor.motor_settings.current = useCurrentFeedforward
-                        ? std::copysign(kChassisWheelCurrentFeedforwardA * kC620CurrentCommandPerAmp, target[i])
+                        ? std::copysign(kChassisWheelCurrentFeedforwardA * kC620CurrentCommandPerAmp *
+                                            kChassisWheels[i].current_gain, target[i])
                         : 0.0F;
                 }
             }
@@ -739,6 +746,7 @@ namespace
             }
             if ((hardware.type != DJI::M3508 && hardware.type != DJI::M2006) ||
                 hardware.feedback_id < 0x201U || hardware.feedback_id > 0x208U ||
+                !std::isfinite(hardware.current_gain) || hardware.current_gain <= 0.0F ||
                 !std::isfinite(hardware.gear_ratio) || hardware.gear_ratio <= 0.0F)
                 return false;
             if constexpr (kChassisWheelTestEnabled)
