@@ -190,7 +190,7 @@ kChassisMotionLimits{
 // 连续自旋：yaw = kSpinBiasDps + kSpinAmplitudeDps * sin(2π f t)。
 // 自旋和平移合成后，运动规划器按轮速上限统一缩放四轮目标。
 inline constexpr float kSpinAmplitudeDps = 150.0F;
-inline constexpr float kSpinBiasDps      = 450.0F;
+inline constexpr float kSpinBiasDps      = 350.0F;
 inline constexpr float kSpinFrequencyHz  = 0.4F;
 
 static_assert(kSpinAmplitudeDps >= 0.0F, "Spin amplitude must be non-negative");
