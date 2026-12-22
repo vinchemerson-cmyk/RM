@@ -55,7 +55,7 @@ struct ChassisWheelHardware
     PID_Init_Config_s speed_pi{};                  // 转子速度 °/s 输入，输出为电调电流指令码。
 };
 
-inline constexpr float kChassisWheelCurrentLimitRaw = 6000.0F;
+inline constexpr float kChassisWheelCurrentLimitRaw = 8192.0F; // C620 转矩电流指令限幅 ±10 A。
 inline constexpr float kChassisMotorSpeedLimitRpm = 7882.35F; // 由原轮轴 500 rpm 上限换算的转子限速。
 inline constexpr float kChassisDriveReduction = 268.0F / 17.0F;
 inline constexpr float kChassisWheelRadiusM = 0.0765F;
@@ -100,9 +100,9 @@ kChassisWheels{
             .feedback_id = 0x202,
             .reverse     = true,
             .gear_ratio  = kChassisDriveReduction,
-            .current_gain = 1.5F,
+            .current_gain = 1.0F,
             .speed_pi    = {
-                .kp = 2.0F, .ki = 1.5F, .kd = 0.0F,
+                .kp = 1.2F, .ki = 1.0F, .kd = 0.0F,
                 .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
                 .integral_min = -2000.0F, .integral_max = 2000.0F,
             },
