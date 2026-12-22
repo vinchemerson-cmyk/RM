@@ -85,7 +85,7 @@ namespace
         {
             return;
         }
-        const uint16_t totalLen = static_cast<uint16_t>(len);
+        const auto totalLen = static_cast<uint16_t>(len);
         uint16_t offset = 0U;
         while (offset + 3U <= totalLen)
         {

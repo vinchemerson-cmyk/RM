@@ -1,4 +1,7 @@
-/** @file shoot_control.h @brief 云台板摩擦轮爬升与就绪控制。 */
+/** @file shoot_control.h
+ *  @brief 云台板摩擦轮爬升与就绪控制。
+ *  @todo 摩擦轮震动对IMU的影响
+ */
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -10,10 +13,10 @@ namespace shoot
     {
         //摩擦轮参数
         //todo:待解决:魔数
-        float    wheel_speed_dps{};         //todo: 转子目标转速 6000 RPM
-        float    wheel_acceleration_dps2{}; //转子加速度
+        float    wheel_speed_dps{};           //todo: 转子目标转速 6000 RPM
+        float    wheel_acceleration_dps2{};   //转子加速度
         float    wheel_ready_tolerance_dps{}; //转子与目标速度容忍误差
-        uint32_t wheel_ready_hold_ms{200U};         //就绪容忍时长
+        uint32_t wheel_ready_hold_ms{200U};   //就绪容忍时长
     };
 
     struct ControlInput

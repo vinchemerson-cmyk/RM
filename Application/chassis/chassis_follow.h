@@ -71,8 +71,7 @@ namespace chassis
                (state.flags & kYawFollowHeadingTargetValid) != 0U &&
                state.target_world_yaw_cdeg >= -18000 && state.target_world_yaw_cdeg <= 18000;
     }
-
-    // TODO: 根据剩余航向误差和实测偏航速度估算制动距离，接近目标时提前减速。
+    
     // 原地实测 30° 和 90° 转向，记录超调量与稳定时间。
     inline float HeadingFollowRate(const FollowConfig& config, float targetDeg, float headingDeg,
                                    float measuredYawRateDps)
