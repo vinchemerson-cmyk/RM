@@ -55,7 +55,7 @@ struct ChassisWheelHardware
     PID_Init_Config_s speed_pi{};                  // 转子速度 °/s 输入，输出为电调电流指令码。
 };
 
-inline constexpr float kChassisWheelCurrentLimitRaw = 8192.0F; // C620 转矩电流指令限幅 ±10 A。
+inline constexpr float kChassisWheelCurrentLimitRaw = 12288.0F; // C620 转矩电流指令限幅 ±15 A（释放重载左后轮加速裕量）。
 inline constexpr float kChassisMotorSpeedLimitRpm = 7882.35F; // 由原轮轴 500 rpm 上限换算的转子限速。
 inline constexpr float kChassisDriveReduction = 268.0F / 17.0F;
 inline constexpr float kChassisWheelRadiusM = 0.0765F;
@@ -76,10 +76,11 @@ kChassisWheels{
             .feedback_id = 0x201,
             .reverse     = true,
             .gear_ratio  = kChassisDriveReduction,
+            .current_gain = 1.00F,
             .speed_pi    = {
-                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 2.0F, .ki = 3.5F, .kd = 0.0F,
                 .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
-                .integral_min = -2000.0F, .integral_max = 2000.0F,
+                .integral_min = -4500.0F, .integral_max = 4500.0F,
             },
         },
         {
@@ -88,10 +89,11 @@ kChassisWheels{
             .feedback_id = 0x204,
             .reverse     = false,
             .gear_ratio  = kChassisDriveReduction,
+            .current_gain = 1.15F,
             .speed_pi    = {
-                .kp = 1.0F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 2.0F, .ki = 3.5F, .kd = 0.0F,
                 .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
-                .integral_min = -2000.0F, .integral_max = 2000.0F,
+                .integral_min = -4500.0F, .integral_max = 4500.0F,
             },
         },
         {
@@ -100,11 +102,11 @@ kChassisWheels{
             .feedback_id = 0x202,
             .reverse     = true,
             .gear_ratio  = kChassisDriveReduction,
-            .current_gain = 1.0F,
+            .current_gain = 1.55F,
             .speed_pi    = {
-                .kp = 1.2F, .ki = 1.0F, .kd = 0.0F,
+                .kp = 2.0F, .ki = 3.5F, .kd = 0.0F,
                 .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
-                .integral_min = -2000.0F, .integral_max = 2000.0F,
+                .integral_min = -4500.0F, .integral_max = 4500.0F,
             },
         },
         {
@@ -113,10 +115,11 @@ kChassisWheels{
             .feedback_id = 0x203,
             .reverse     = false,
             .gear_ratio  = kChassisDriveReduction,
+            .current_gain = 1.10F,
             .speed_pi    = {
-                .kp = 1.2F, .ki = 0.9F, .kd = 0.0F,
+                .kp = 2.0F, .ki = 3.5F, .kd = 0.0F,
                 .output_min = -kChassisWheelCurrentLimitRaw, .output_max = kChassisWheelCurrentLimitRaw,
-                .integral_min = -2000.0F, .integral_max = 2000.0F,
+                .integral_min = -4500.0F, .integral_max = 4500.0F,
             },
         }
     },
@@ -180,7 +183,7 @@ kChassisMotionLimits{
     // 轮缘线速度作为各方向共用的平移合速度上限。
     .max_translation_mps           = kChassisWheelRadiusM * kChassisWheelSpeedLimitDps * angleMath::kDegToRad,
     .max_yaw_dps                   = 720,
-    .translation_acceleration_mps2 = 30,
+    .translation_acceleration_mps2 = 4.5F,
     .yaw_acceleration_dps2         = 720
 };
 
