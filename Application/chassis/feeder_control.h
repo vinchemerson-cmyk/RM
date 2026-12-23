@@ -26,11 +26,11 @@ namespace feeder
     inline constexpr float kRotorDegPerSlot = 360.0F * kRotorPerDialRev / kDialSlots; // 约 4002.4
     inline constexpr float kRpmToDegPerSec  = 6.0F;                                   // 1 RPM = 6 转子°/s
     inline constexpr float kSlotRpm         = kRotorDegPerSlot / kRpmToDegPerSec;     // 约 667 RPM/(槽/秒)
-    // 转子 °/s -> 电流指令码。积分为零时，P 项在约 1333 RPM 误差处达到限幅。
+    // 转子 °/s -> 电流指令码。C610 满量程 ±10000 对应 ±10 A；约 667 RPM 速度误差即可输出满电流破除压弹静摩擦。
     inline constexpr PID_Init_Config_s kSpeedPid{
-        .kp = 1.0F, .ki = 0.5F, .kd = 0.0F,
-        .output_min = -8000.0F, .output_max = 8000.0F,
-        .integral_min = -3000.0F, .integral_max = 3000.0F,
+        .kp = 2.5F, .ki = 5.0F, .kd = 0.0F,
+        .output_min = -10000.0F, .output_max = 10000.0F,
+        .integral_min = -4000.0F, .integral_max = 4000.0F,
     };
     static_assert(kDialSlots > 0.0F && kRotorPerDialRev > 0.0F, "Feeder gearing must be positive");
 
@@ -43,11 +43,12 @@ namespace feeder
         float         done_tolerance_deg{50.0F};             // 到位角度容差 (约 0.0125 槽)
         float         done_speed_rpm{33.4F};                 // 到位速度容差 (约 0.05 槽/秒)
         float         stall_speed_rpm{333.5F};               // 堵转判据的速度上限 (约 0.5 槽/秒)
-        std::int16_t  stall_current_raw{5000};
-        std::uint32_t stall_hold_ms{100U};
-        float         reverse_speed_rpm{933.9F};             // 反转退弹速度 (约 1.4 槽/秒)
+        std::int16_t  stall_current_raw{7500};               // 7.5 A 以上低速才计入堵转，避开正常压弹启动阻力
+        std::uint32_t stall_hold_ms{180U};                   // 持续堵转判定时长
+        float         reverse_speed_rpm{9330.9F};             // 反转退弹速度 (约 1.4 槽/秒)
         std::uint32_t reverse_duration_ms{100U};
-        float         ramp_s{0.20F};     // 从静止到巡航的最短时间。
+        std::uint8_t  max_stall_retries{2U};                 // 连发卡弹自动退弹重试上限；超限后停机待 SWA 回 UP
+        float         ramp_s{0.15F};                         // 从静止到巡航的最短时间。
     };
 
     struct Feedback
@@ -80,7 +81,9 @@ namespace feeder
                 resume_state_     = State::Idle;
                 previous_trigger_ = Trigger::Stop;
                 fire_armed_       = false;
+                ready_armed_      = false;
                 stall_tracking_   = false;
+                stall_retries_    = 0U;
                 target_angle_     = 0.0F;
                 target_speed_     = 0.0F;
                 epoch_valid_      = false;
@@ -128,26 +131,46 @@ namespace feeder
                 if (trigger == Trigger::Ready)
                 {
                     Reset();
-                    fire_armed_ = true;
+                    ready_armed_      = true;
                     previous_trigger_ = Trigger::Ready;
                     return output;
                 }
+                if (state_ == State::Reversing && resume_state_ == State::Continuous && trigger != Trigger::Run)
+                {
+                    Reset();
+                    return output;
+                }
+                if (state_ == State::Reversing && now - reverse_since_ >= config_.reverse_duration_ms)
+                {
+                    state_          = resume_state_;
+                    stall_tracking_ = false;
+                }
                 if (trigger == Trigger::Run)
                 {
-                    if (state_ != State::Continuous &&
-                        !(fire_armed_ && previous_trigger_ == Trigger::Ready && state_ == State::Idle))
+                    if (state_ == State::Idle)
+                    {
+                        if (!ready_armed_ || !(config_.ramp_s > 0.0F) || !std::isfinite(speed_dps) || speed_dps <= 0.0F)
+                        {
+                            Reset();
+                            return output;
+                        }
+                        state_         = State::Continuous;
+                        ready_armed_   = false;
+                        stall_retries_ = 0U;
+                        target_speed_  = 0.0F;
+                    }
+                    else if (state_ != State::Continuous &&
+                             !(state_ == State::Reversing && resume_state_ == State::Continuous))
                     {
                         Reset();
                         return output;
                     }
-                    if (!(config_.ramp_s > 0.0F) || !std::isfinite(speed_dps) || speed_dps <= 0.0F)
+                    if (state_ == State::Continuous)
                     {
-                        Reset();
-                        return output;
+                        target_speed_ = std::fmin(speed_dps, target_speed_ + speed_dps * dt_s / config_.ramp_s);
+                        if (std::fabs(feedback.speed_dps) >= 2.0F * stall_speed_dps)
+                            stall_retries_ = 0U;
                     }
-                    state_ = State::Continuous;
-                    fire_armed_ = false;
-                    target_speed_ = std::fmin(speed_dps, target_speed_ + speed_dps * dt_s / config_.ramp_s);
                 }
                 else if (state_ == State::Continuous)
                 {
@@ -156,22 +179,18 @@ namespace feeder
                 }
                 else if (trigger == Trigger::Stop)
                 {
-                    fire_armed_ = true;
+                    ready_armed_ = false;
+                    fire_armed_  = true;
                     if (state_ != State::Single)
                     {
-                        state_ = State::Idle;
+                        state_          = State::Idle;
                         stall_tracking_ = false;
                     }
                 }
                 else if (state_ == State::Idle && fire_armed_ && previous_trigger_ != Trigger::Single)
                 {
-                    target_angle_ = feedback.angle_deg + config_.shot_angle_deg;
-                    state_ = State::Single;
-                    stall_tracking_ = false;
-                }
-                if (state_ == State::Reversing && now - reverse_since_ >= config_.reverse_duration_ms)
-                {
-                    state_ = resume_state_;
+                    target_angle_   = feedback.angle_deg + config_.shot_angle_deg;
+                    state_          = State::Single;
                     stall_tracking_ = false;
                 }
                 previous_trigger_ = trigger;
@@ -202,8 +221,13 @@ namespace feeder
                 {
                     if (state_ == State::Continuous)
                     {
-                        Reset();
-                        return output;
+                        if (stall_retries_ >= config_.max_stall_retries)
+                        {
+                            Reset();
+                            return output;
+                        }
+                        ++stall_retries_;
+                        target_speed_ = 0.0F;
                     }
                     stall_tracking_ = false;
                     resume_state_   = state_;
@@ -230,7 +254,8 @@ namespace feeder
             float         target_speed_{};
             std::uint32_t epoch_{};
             std::uint32_t stall_since_{}, reverse_since_{};
-            bool          epoch_valid_{}, fire_armed_{}, stall_tracking_{};
+            std::uint8_t  stall_retries_{};
+            bool          epoch_valid_{}, fire_armed_{}, ready_armed_{}, stall_tracking_{};
             Trigger       previous_trigger_{Trigger::Stop};
             State         state_{State::Idle}, resume_state_{State::Idle};
     };

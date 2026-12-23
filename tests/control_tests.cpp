@@ -672,13 +672,17 @@ namespace
         Check(!wheels.Update(input, 2513, 0.001F).feed_permitted, "Wheel restart requires qualification");
         shoot::FeederRequest request;
         Check(request.Update(true, false, Switch::DOWN) == Trigger::Stop &&
+              request.Update(true, true, Switch::MIDDLE) == Trigger::Stop &&
               request.Update(true, true, Switch::DOWN) == Trigger::Stop, "No queued startup");
         Check(request.Update(true, true, Switch::UP) == Trigger::Ready &&
+              request.Update(true, true, Switch::MIDDLE) == Trigger::Ready &&
               request.Update(true, true, Switch::DOWN) == Trigger::Run &&
+              request.Update(true, true, Switch::MIDDLE) == Trigger::Run &&
               request.Update(true, dip.feed_permitted, Switch::DOWN) == Trigger::Run,
-              "DOWN runs through a qualified wheel dip");
+              "SWA hysteresis preserves arming and run across transitional MIDDLE frames");
         Check(request.Update(true, true, Switch::UP) == Trigger::Ready &&
               request.Update(false, true, Switch::DOWN) == Trigger::Stop &&
+              request.Update(true, true, Switch::MIDDLE) == Trigger::Stop &&
               request.Update(true, true, Switch::DOWN) == Trigger::Stop, "Recovery needs UP");
 
         feeder::Controller controller;
@@ -692,37 +696,50 @@ namespace
             Check(out.enabled && !out.position_mode && out.speed_dps > 0, "Run uses speed loop");
         };
         Check(!step(Trigger::Run, 0).enabled, "Startup with trigger high cannot fire");
+        Check(!step(Trigger::Stop, 1).enabled && !step(Trigger::Run, 2).enabled, "Stop cannot arm Run without Ready");
         start(10);
         constexpr float cruise = feeder::Config{}.speed_rpm * feeder::kRpmToDegPerSec;
         PIDInstance pi;
         Check(pi.Configure(feeder::kSpeedPid), "Production feeder PI configures");
-        Near(pi.Update(60, 0, 0.001F), 60.03F, 0.01F, "10 RPM error with feeder PI 1/0.5");
-        Near(pi.Update(600, 0, 0.001F), 600.33F, 0.01F, "100 RPM error with accumulated integral");
+        Near(pi.Update(60, 0, 0.001F), 150.30F, 0.01F, "10 RPM error with feeder PI 2.5/5.0");
+        Near(pi.Update(600, 0, 0.001F), 1503.30F, 0.01F, "100 RPM error with accumulated integral");
         pi.Reset();
-        for (unsigned ms = 2; ms <= 201; ++ms)
+        for (unsigned ms = 2; ms <= 151; ++ms)
         {
             const auto ramp = step(Trigger::Run, 10 + ms);
-            Near(ramp.speed_dps, cruise * std::min(1.0F, ms / 200.0F), 0.2F, "Bounded speed ramp");
-            if (ms == 2)
-                Near(pi.Update(ramp.speed_dps, 0, 0.001F), ramp.speed_dps * 1.0005F, 0.01F, "Second ramp tick with V1 PI");
+            Near(ramp.speed_dps, cruise * std::min(1.0F, ms / 150.0F), 0.2F, "Bounded 150 ms speed ramp");
         }
         fb.angle_deg += 100 * feeder::kRotorDegPerSlot;
         Near(step(Trigger::Run, 10010).speed_dps, cruise, 0.1F, "No slot or time cutoff");
-        Check(!step(Trigger::Ready, 10011).enabled && step(Trigger::Run, 10012).enabled, "UP stops and rearms");
-        Check(!step(Trigger::Run, 10013, false).enabled && !step(Trigger::Run, 10014).enabled,
+        Check(!step(Trigger::Ready, 10011).enabled && !step(Trigger::Ready, 10012).enabled &&
+              step(Trigger::Run, 10013).enabled, "UP stops and multi-frame Ready stays armed");
+        Check(!step(Trigger::Run, 10014, false).enabled && !step(Trigger::Run, 10015).enabled,
               "No automatic restart after lost permission");
         start(10100);
         ++fb.angle_epoch;
         Check(!step(Trigger::Run, 10102).enabled && !step(Trigger::Run, 10103).enabled, "Encoder reset stops");
         start(10200);
-        fb.current_raw = 6000;
-        Check(step(Trigger::Run, 10202).enabled && !step(Trigger::Run, 10302).enabled &&
-              !step(Trigger::Run, 10303).enabled, "Stall stops until UP");
+        fb.current_raw = 8000;
+        Check(step(Trigger::Run, 10202).speed_dps > 0.0F, "Initial stall starts timer");
+        const auto rev1 = step(Trigger::Run, 10382);
+        Check(rev1.enabled && rev1.state == feeder::State::Reversing && rev1.speed_dps < 0.0F,
+              "Stall triggers automatic reverse unjam #1");
+        const auto res1 = step(Trigger::Run, 10482);
+        Check(res1.enabled && res1.state == feeder::State::Continuous && res1.speed_dps > 0.0F,
+              "Reverse #1 automatically resumes continuous feed");
+        const auto rev2 = step(Trigger::Run, 10662);
+        Check(rev2.enabled && rev2.state == feeder::State::Reversing && rev2.speed_dps < 0.0F,
+              "Persistent jam triggers reverse unjam #2");
+        const auto res2 = step(Trigger::Run, 10762);
+        Check(res2.enabled && res2.state == feeder::State::Continuous && res2.speed_dps > 0.0F,
+              "Reverse #2 resumes continuous feed for final attempt");
+        Check(!step(Trigger::Run, 10942).enabled && !step(Trigger::Run, 10943).enabled,
+              "Third consecutive hard stall fails closed until UP");
         fb.current_raw = 0;
         for (auto old : {Trigger::Continuous, Trigger::Burst50, Trigger::BurstHold, Trigger::Stop})
         {
-            start(10400);
-            Check(!step(old, 10402).enabled && !step(Trigger::Run, 10403).enabled, "Fail closed");
+            start(11000);
+            Check(!step(old, 11002).enabled && !step(Trigger::Run, 11003).enabled, "Fail closed");
         }
     }
 

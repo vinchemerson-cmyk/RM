@@ -92,9 +92,11 @@ namespace
     class MotorCanRecovery
     {
     public:
-        bool Poll(uint32_t now)
+        bool Poll(FDCAN_HandleTypeDef* handle, uint32_t now)
         {
-            auto& can = *kChassisCanHandle->Instance;
+            if (handle == nullptr || handle->Instance == nullptr)
+                return false;
+            auto& can = *handle->Instance;
             const uint32_t control = can.CCCR;
             if ((control & FDCAN_CCCR_INIT) == 0U)
             {
@@ -380,15 +382,13 @@ namespace
     {
         uint32_t     lastTick = osKernelGetTickCount(); // 用实际两次采样时刻计算dt，不把标称周期当成实测值。
         uint32_t     wakeTick = lastTick;               // 绝对调度时间，与lastTick用途不同。
-        bool         txFault  = false;                  // CAN入队失败或总线暂停时锁存。
+        bool         txFault  = false;                  // 底盘四轮 CAN1 入队失败或总线暂停时锁存。
         MotorCanRecovery motorCanRecovery{};
+        MotorCanRecovery feederCanRecovery{};
         // Task只会在四轮注册完成后创建，故这里取得的是有效指针，不是启动时复制的四个nullptr。
-        DJI_Motor_s* motors[chassis::kWheelCount + 1U]{};
+        DJI_Motor_s* wheelMotors[chassis::kWheelCount]{};
         for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-            motors[i] = wheels[i].motor;
-        motors[chassis::kWheelCount] = feederMotor;
-        // 拨弹注册失败时 feederMotor 为空，数组仍保留槽位但不得参与遍历与发送。
-        const unsigned motorCount = chassis::kWheelCount + (feederMotor != nullptr ? 1U : 0U);
+            wheelMotors[i] = wheels[i].motor;
 
         chassis::Command        lastCommand{};
         chassis::SafetyState    lastSafety{};
@@ -500,7 +500,10 @@ namespace
                                             (lastSafety.flags & kForbiddenSafety) == 0U;
 
             // CAN 恢复后须先释放运行请求再进入，避免持续置位的旧请求让电机续转。
-            const bool motorCanReady = motorCanRecovery.Poll(now);
+            const bool motorCanReady = motorCanRecovery.Poll(kChassisCanHandle, now);
+            const bool feederCanReady = (kFeederCanHandle == kChassisCanHandle)
+                                            ? motorCanReady
+                                            : feederCanRecovery.Poll(kFeederCanHandle, now);
             if (!motorCanReady)
                 txFault = true;
             else if (safetyFresh && !(lastSafety.flags & chassis::kSafetyRunRequested))
@@ -657,7 +660,7 @@ namespace
             {
                 for (unsigned i = 0; i < chassis::kWheelCount; ++i)
                 {
-                    auto& motor = *motors[i];
+                    auto& motor = *wheelMotors[i];
                     if ((onlineWheels & (1U << i)) == 0U)
                     {
                         if (motor.enabled)
@@ -690,7 +693,8 @@ namespace
                 };
                 const auto feederOutput = feederController.Update(
                     feederCommandFresh ? lastFeederCommand.trigger : feeder::Trigger::Stop,
-                    timingValid && !txFault && feederSafetyAllows && feederCommandFresh && FeederFeedbackReady(feedbackNow),
+                    timingValid && feederCanReady && feederSafetyAllows && feederCommandFresh &&
+                        FeederFeedbackReady(feedbackNow),
                     feederFeedback, now, timingValid ? dt : kChassisControlPeriodS);
                 feederMotor->motor_settings.close_loop_type = feederOutput.position_mode
                                                                   ? ANGLE_AND_SPEED_LOOP
@@ -707,32 +711,54 @@ namespace
                 else if (feederMotor->enabled)
                     DJI_Motor_Disable(feederMotor);
             }
+            const float controlDt = timingValid ? dt : kChassisControlPeriodS;
+            constexpr bool kSharedFeederBus = (kFeederCanHandle == kChassisCanHandle);
             if (motorCanReady)
             {
-                // 比较本轮发送前后的累计计数，判断是否有控制帧入队失败。
-                uint32_t failures[chassis::kWheelCount + 1U]{};
-                for (unsigned i = 0; i < motorCount; ++i)
-                    failures[i] = motors[i]->tx_enqueue_failures;
+                uint32_t failures[chassis::kWheelCount]{};
+                for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                    failures[i] = wheelMotors[i]->tx_enqueue_failures;
+                const uint32_t feederFailuresBefore =
+                    (kSharedFeederBus && feederMotor != nullptr) ? feederMotor->tx_enqueue_failures : 0U;
 
-                DJI_Motor_Control(motors, motorCount, timingValid ? dt : kChassisControlPeriodS);
-                // 四轮与拨弹分属不同物理总线，故障必须隔离：CAN3 上的拨弹发送失败不应让四轮停机。
+                if constexpr (kSharedFeederBus)
+                {
+                    DJI_Motor_s* allMotors[chassis::kWheelCount + 1U]{};
+                    for (unsigned i = 0; i < chassis::kWheelCount; ++i)
+                        allMotors[i] = wheelMotors[i];
+                    allMotors[chassis::kWheelCount] = feederMotor;
+                    const unsigned count = chassis::kWheelCount + (feederMotor != nullptr ? 1U : 0U);
+                    DJI_Motor_Control(allMotors, count, controlDt);
+                }
+                else
+                {
+                    DJI_Motor_Control(wheelMotors, chassis::kWheelCount, controlDt);
+                }
+
                 bool wheelEnqueueFailed = false;
                 for (unsigned i = 0; i < chassis::kWheelCount; ++i)
-                    wheelEnqueueFailed |= motors[i]->tx_enqueue_failures != failures[i];
-                const bool feederEnqueueFailed = feederMotor != nullptr &&
-                                                 feederMotor->tx_enqueue_failures != failures[chassis::kWheelCount];
+                    wheelEnqueueFailed |= wheelMotors[i]->tx_enqueue_failures != failures[i];
 
                 if (wheelEnqueueFailed)
                 {
                     txFault = true;
                     StopWheels();
-                    StopFeeder();
-                    // 入队失败时最多补发一次零指令。
-                    DJI_Motor_Control(motors, motorCount, kChassisControlPeriodS);
+                    if constexpr (kSharedFeederBus)
+                        StopFeeder();
+                    DJI_Motor_Control(wheelMotors, chassis::kWheelCount, kChassisControlPeriodS);
                 }
-                else if (feederEnqueueFailed)
+                else if (kSharedFeederBus && feederMotor != nullptr &&
+                         feederMotor->tx_enqueue_failures != feederFailuresBefore)
                 {
-                    // 拨弹单点故障：只停拨弹，四轮输出保持不变。限频打印，避免 1 kHz 刷屏。
+                    StopFeeder();
+                }
+            }
+            if (!kSharedFeederBus && feederCanReady && feederMotor != nullptr)
+            {
+                const uint32_t feederFailuresBefore = feederMotor->tx_enqueue_failures;
+                DJI_Motor_Control(&feederMotor, 1U, controlDt);
+                if (feederMotor->tx_enqueue_failures != feederFailuresBefore)
+                {
                     static bool feederFaultReported = false;
                     if (!feederFaultReported)
                     {
