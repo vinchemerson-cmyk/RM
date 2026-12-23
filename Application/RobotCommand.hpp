@@ -149,6 +149,8 @@ namespace feeder
         Stop = 0,
         Single,
         Continuous,
+        Burst50,   // SWA 边沿请求，重复帧不累计。
+        BurstHold, // 仅维持已启动的定量拨弹，不能启动电机。
     };
 
     struct Command

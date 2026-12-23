@@ -47,6 +47,7 @@
 #include "motor/target.h"
 #include "motor/dm/dmmotor.h"
 #include "shoot/shoot.h"
+#include "shoot/feeder_request.h"
 
 gimbal::sysid::Config aimSysIdConfig{
     .use_ladrc             = kAimPitchUseLadrcByDefault ? 1U : 0U,
@@ -87,14 +88,7 @@ namespace
     uint16_t     yawFollowSequence       = 0U;
     uint32_t     lastChassisPublishTick  = 0U;
 
-    // SWA 单发边沿检测状态；只在 PublishChassisState 内更新。
-    auto previousSwaState    = rc::CH_SW_Status_c::UP;//初始化时SWa为UP
-    bool               swaStateInitialized = false;
-    bool               feederPulseActive   = false;
-    uint32_t           feederPulseStartTick = 0U;
-    constexpr uint32_t kFeederSinglePulseMs = 50U;
-
-
+    shoot::FeederRequest feederRequest{};
 
     /** @brief 与底盘原有摇杆映射一致的连续死区。 */
     float CommandDeadband(float stick)
@@ -1639,49 +1633,10 @@ namespace
         }
         if (feederCommandPublisher != nullptr)
         {
-            // CH5 高于低位阈值作为射击系统总激活；摩擦轮起转和拨弹许可共用该条件。
-            const bool rollerActive  = rc::AboveLowPosition(remote.channels[4]);//使能拨弹盘摩擦轮许可
-            // 拨弹已与摩擦轮转速解耦：不再要求 shoot::WheelsReady()，只要求射击系统被命令激活。
-            // 恢复耦合只需在此处加回 && shoot::WheelsReady()。
-            // 注意：摩擦轮未达工作转速时拨弹会推送无初速弹丸，联调时须拆下枪管或朝下。
-            const bool feederAllowed = outputAllowed && rollerActive;
-
-            // VRB 偏离零位即请求连发；回中位立即停止，不做锁存。
-            // 锁存会让 CH6 推离后无法用 CH6 自身停火，且单发脉冲会被随后的连发覆盖。
-            const bool VRB_isZero            = rc::Normalize(remote.channels[5]) == 0.0F;
-            const bool feederContinueActive  = feederAllowed && !VRB_isZero;
-
-            // SWA 任意档位变化触发一次单发；50ms 脉冲可容忍一帧板间消息丢失。
-            const auto swa        = remote.CH7_SWA_e;
-            const bool swaChanged = swaStateInitialized && swa != previousSwaState;
-            previousSwaState      = swa;
-            swaStateInitialized   = true;
-
-            if (!feederAllowed)
-                feederPulseActive = false;
-            else if (swaChanged)
-            {
-                feederPulseStartTick = now;
-                feederPulseActive    = true;
-            }
-            if (feederPulseActive &&
-                !angleMath::Fresh(now, feederPulseStartTick, kFeederSinglePulseMs, frequency))
-                feederPulseActive = false;
-
-            feeder::Command feederCommand;
-            if (feederAllowed && feederPulseActive)
-            {
-                feederCommand.trigger = feeder::Trigger::Single;
-            }
-            else if (feederAllowed && feederContinueActive)
-            {
-                feederCommand.trigger = feeder::Trigger::Continuous;
-            }
-            else feederCommand.trigger = feeder::Trigger::Stop;
-
-            // feederCommand.trigger = feederAllowed && feederPulseActive
-            //                             ? feeder::Trigger::Single
-            //                             : feeder::Trigger::Stop;
+            const bool allowed = outputEnabled && rc::AboveLowPosition(remote.channels[4]);
+            const bool vrbActive = rc::Normalize(remote.channels[5]) != 0.0F;
+            feeder::Command feederCommand{
+                feederRequest.Update(allowed, shoot::WheelsReady(), vrbActive, remote.CH7_SWA_e, now, frequency)};
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);//发送开火命令
         }
         if (yawFollowPublisher != nullptr)

@@ -24,6 +24,7 @@ namespace shoot
         bool  allowed{};                           //是否允许输入
         bool  wheels_requested{};                  //是否开启摩擦轮
         float left_speed_dps{}, right_speed_dps{}; //摩擦轮转子反馈
+        bool  feedback_fresh{};
     };
 
     struct ControlOutput
@@ -67,7 +68,7 @@ namespace shoot
                 output.wheel_speed_dps = wheel_speed_;
 
                 //速度是否达标
-                const bool speedReached = wheel_speed_ >= config_.wheel_speed_dps &&
+                const bool speedReached = input.feedback_fresh && wheel_speed_ >= config_.wheel_speed_dps &&
                                           std::fabs(input.left_speed_dps - config_.wheel_speed_dps) <= config_.
                                           wheel_ready_tolerance_dps &&
                                           std::fabs(input.right_speed_dps - config_.wheel_speed_dps) <= config_.

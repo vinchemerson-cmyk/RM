@@ -12,6 +12,9 @@
 #include "algorithm/PID/pid.h"
 #include "chassis/chassis_control.h"
 #include "chassis/chassis_follow.h"
+#include "chassis/feeder_control.h"
+#include "shoot/feeder_request.h"
+#include "shoot/shoot_control.h"
 #include "gimbal/yaw_control.h"
 #include "gimbal/platform_pitch.h"
 #include "gimbal/AimPitchSysId.hpp"
@@ -629,6 +632,81 @@ namespace
         Near(vy, 1, 0.00001F, "Gun forward at 90 deg moves chassis left");
         chassis::GimbalToChassis(-90, 0, 1, vx, vy);
         Near(vx, 1, 0.00001F, "Gun left at -90 deg moves chassis forward");
+    }
+
+    void FeederBurst()
+    {
+        using feeder::Trigger;
+        using Switch = rc::CH_SW_Status_c;
+        shoot::Controller wheels({6000, 6000, 300, 200});
+        shoot::ControlInput input{true, true, 6000, 6000, true};
+        for (unsigned ms = 0; ms < 1250; ++ms) wheels.Update(input, ms, 0.001F);
+        Check(wheels.Update(input, 1250, 0.001F).wheels_ready, "Both wheels have settled");
+        input.feedback_fresh = false;
+        Check(!wheels.Update(input, 1251, 0.001F).wheels_ready, "Stale speed invalidates readiness");
+        input.feedback_fresh = true;
+        Check(!wheels.Update(input, 1252, 0.001F).wheels_ready &&
+              wheels.Update(input, 1452, 0.001F).wheels_ready, "Feedback must settle again after dropout");
+        shoot::FeederRequest request;
+        Check(request.Update(true, false, false, Switch::DOWN, 0, 1000) == Trigger::Stop,
+              "No burst while wheels spin up");
+        Check(request.Update(true, true, false, Switch::UP, 10, 1000) == Trigger::BurstHold,
+              "No startup or queued shot on readiness");
+        Check(request.Update(true, true, false, Switch::DOWN, 20, 1000) == Trigger::Burst50 &&
+              request.Update(true, true, false, Switch::DOWN, 60, 1000) == Trigger::Burst50 &&
+              request.Update(true, true, false, Switch::DOWN, 70, 1000) == Trigger::BurstHold,
+              "One SWA edge sends one 50 ms request window");
+        Check(request.Update(true, true, false, Switch::UP, 80, 1000) == Trigger::Burst50 &&
+              request.Update(true, false, false, Switch::UP, 90, 1000) == Trigger::Stop &&
+              request.Update(true, true, false, Switch::UP, 100, 1000) == Trigger::BurstHold,
+              "Reverse edge works, readiness loss cancels and recovery cannot resume");
+        Check(request.Update(true, true, true, Switch::DOWN, 110, 1000) == Trigger::Continuous &&
+              request.Update(false, true, true, Switch::DOWN, 120, 1000) == Trigger::Stop,
+              "VRB manual mode and disable");
+
+        feeder::Controller controller;
+        feeder::Feedback fb{.angle_deg = -1345.0F};
+        auto step = [&](Trigger trigger, uint32_t ms, bool allowed = true) {
+            return controller.Update(trigger, allowed, fb, ms, 0.001F);
+        };
+        auto start = [&](uint32_t ms) {
+            Check(!step(Trigger::BurstHold, ms).enabled, "Hold cannot start motion");
+            const auto out = step(Trigger::Burst50, ms + 1);
+            Check(out.enabled && !out.position_mode && out.speed_dps > 0, "Burst uses speed loop");
+            Near(out.angle_deg, fb.angle_deg + 50 * feeder::kRotorDegPerSlot, 0.05F, "Exactly 50 slots");
+            return out.angle_deg;
+        };
+        Check(!step(Trigger::Burst50, 0).enabled, "Startup with trigger high cannot fire");
+        const float end = start(10);
+        fb.angle_deg += 10 * feeder::kRotorDegPerSlot;
+        Check(step(Trigger::BurstHold, 1000).enabled && step(Trigger::Burst50, 1010).angle_deg == end,
+              "SWA while running cannot extend burst");
+        fb.angle_deg = end - 0.5F * feeder::kRotorDegPerSlot;
+        const auto last = step(Trigger::BurstHold, 5000);
+        Check(last.enabled && last.speed_dps > 0 && last.speed_dps < 0.6F * feeder::Config{}.speed_rpm * 6,
+              "Slow down within last slot");
+        fb.angle_deg = end;
+        Check(!step(Trigger::Burst50, 5100).enabled && !step(Trigger::Burst50, 5110).enabled,
+              "Stop at target even with repeated start frames");
+        start(5200);
+        Check(!step(Trigger::Stop, 5300).enabled && !step(Trigger::BurstHold, 5310).enabled,
+              "Stop cancels immediately");
+        start(5400);
+        Check(!step(Trigger::BurstHold, 5410, false).enabled && !step(Trigger::Burst50, 5420).enabled,
+              "Lost permission disarms burst");
+        start(5500);
+        ++fb.angle_epoch;
+        Check(!step(Trigger::BurstHold, 5510).enabled, "Encoder reference change cancels burst");
+        start(5600);
+        fb.current_raw = 5100;
+        Check(step(Trigger::BurstHold, 5610).enabled && !step(Trigger::BurstHold, 5710).enabled,
+              "Stall aborts without automatic retry");
+        fb.current_raw = 0;
+        start(5800);
+        Check(!step(Trigger::BurstHold, 5801 + feeder::kBurstTimeoutMs).enabled, "Bound stalled encoder duration");
+        step(Trigger::Stop, 14000);
+        Check(step(Trigger::Continuous, 14010).enabled && !step(Trigger::BurstHold, 14020).enabled,
+              "VRB return to center stops manual feed");
     }
 
     void Freshness()
@@ -1513,6 +1591,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "target") == 0) Target();
     else if (std::strcmp(argv[1], "follow") == 0) Follow();
     else if (std::strcmp(argv[1], "freshness") == 0) Freshness();
+    else if (std::strcmp(argv[1], "feeder_burst") == 0) FeederBurst();
     else if (std::strcmp(argv[1], "remote") == 0) Remote();
     else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
     else if (std::strcmp(argv[1], "cardinal") == 0) CardinalWheelTest();

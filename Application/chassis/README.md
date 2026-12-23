@@ -1,7 +1,6 @@
 # 底盘控制（已实现）
 
-底盘模块只在底盘板装配（`INFANTRY_BOARD_GIMBAL=0`），使用 FDCAN1（经典 CAN）控制四台 M3508 和一台 M2006 拨弹电机。
-当前板间链路在编译期关闭（`ENABLE_INTERBOARD=false`），底盘板收不到命令，轮子保持停止。板间协议见
+底盘板使用 FDCAN1 控制四台 M3508，FDCAN3 控制 M2006 拨弹电机。板间链路已启用。板间协议见
 [docs/dual-board-isolation.md](../../docs/dual-board-isolation.md)。
 
 ## 当前配置（`ChassisConfig.h`）
@@ -12,7 +11,7 @@
 - 轮速环 PI 按轮位独立配置（`kChassisWheels[].speed_pi`）。四轮初值为 `kp = 0.1`、`ki = 0.05`、`kd = 0`，输出限幅 ±4000。
 - 自旋：偏置 6 °/s、幅值 3 °/s、频率 0.2 Hz。
 - 跟随：死区 1°，角度增益 1.5/s，角速度修正增益 0.2，限速 8 °/s，加速度 15 °/s²。
-- 拨弹 M2006：反馈 ID `0x205`，控制帧 `0x1FF` 的第一个槽位；速度环 `kp = 20`、`ki = 5`，角度环 `kp = 0.2`、`ki = 0.5`。
+- 拨弹 M2006 使用 FDCAN3，反馈 ID `0x203`，控制帧 `0x200` 的第三个槽位。
 
 ## 指令与安全
 
@@ -21,7 +20,7 @@
 - 话题 1 `chassis/command`（10 字节）：`vx`、`vy`（mm/s）、`yaw`（0.1 °/s）、模式、保留字节、序号；
 - 话题 2 `chassis/safety`（4 字节）：输出许可、遥控在线、急停、`SWD` 在 DOWN、运行请求五个标志位；
 - 话题 3 `gimbal/yaw_follow`（12 字节）：云台相对偏角和枪口航向角速度，供跟随模式使用；
-- 话题 4 `feeder/command`（1 字节）：`Stop`、`Single` 或 `Continuous`。底盘不回传拨弹状态。
+- 话题 4 `feeder/command`（1 字节）支持 `Stop`、`Single`、`Continuous`、`Burst50` 和 `BurstHold`。底盘不回传拨弹状态。
 
 `chassis::Init()` 在调度器启动前注册上述四个接收话题（仅当 `ENABLE_INTERBOARD` 为 true），任一注册失败时返回 false。
 `Task()` 以 1 kHz 运行，每周期检查：
@@ -69,12 +68,9 @@
 
 `feeder::Controller` 在底盘板本地闭环：
 
-- `Single`：由角度环控制拨盘转子转动 1000.8°；
-- `Continuous`：由速度环维持 6950 °/s；
-- 堵转反转：运动中转速低于 2000 °/s 且反馈电流原始值绝对值不低于 5000，并持续 100 ms 时，以 5560 °/s 反转 100 ms，
-  然后回到之前的状态。
-
-云台板当前只发布 `Stop` 和 `Single`，`Continuous` 没有遥控触发方式。
+- SWA 触发时重发 `Burst50` 50 ms，其余就绪时间发 `BurstHold`。只有空闲状态下从 Hold 切到 Burst50 才启动。Hold 不能启动或恢复运动。
+- 按 50 槽转子累计角度闭环，最后一槽减速，到达目标撤销输出。堵转 100 ms、8 秒超时、通信或反馈失效均中止，不自动重试。
+- VRB 手动连发仍用 `Continuous`，目标为转子 6670.9 RPM，连续模式保留堵转反转。旧 `Single` 仅保留协议兼容。
 
 ## UART7
 

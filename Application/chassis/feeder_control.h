@@ -14,6 +14,7 @@ namespace feeder
         Single,
         Continuous,
         Reversing,
+        Burst50,
     };
 
     // ---- 单位换算基准 ----
@@ -25,6 +26,8 @@ namespace feeder
     inline constexpr float kRotorDegPerSlot = 360.0F * kRotorPerDialRev / kDialSlots; // 约 4002.4
     inline constexpr float kRpmToDegPerSec  = 6.0F;                                   // 1 RPM = 6 转子°/s
     inline constexpr float kSlotRpm         = kRotorDegPerSlot / kRpmToDegPerSec;     // 约 667 RPM/(槽/秒)
+    inline constexpr unsigned kBurstSlots = 50U;
+    inline constexpr std::uint32_t kBurstTimeoutMs = 8000U;
     static_assert(kDialSlots > 0.0F && kRotorPerDialRev > 0.0F, "Feeder gearing must be positive");
 
     struct Config
@@ -91,7 +94,7 @@ namespace feeder
 
                 //todo:高度防御代码
                 if (trigger != Trigger::Stop && trigger != Trigger::Single &&
-                    trigger != Trigger::Continuous)
+                    trigger != Trigger::Continuous && trigger != Trigger::Burst50 && trigger != Trigger::BurstHold)
                 {
                     Reset();
                     return output;
@@ -116,7 +119,14 @@ namespace feeder
                     return output;
                 }
 
-                if (trigger == Trigger::Stop)
+                // 上板必须持续许可。完成、故障或撤销后不接受重复的启动帧。
+                const bool burstRequest = trigger == Trigger::Burst50 || trigger == Trigger::BurstHold;
+                if (state_ == State::Burst50 && (!burstRequest || now - burst_since_ >= kBurstTimeoutMs))
+                {
+                    Reset();
+                    return output;
+                }
+                if (trigger == Trigger::Stop || (trigger == Trigger::BurstHold && state_ != State::Burst50))
                 {
                     fire_armed_ = true;
                     if (state_ != State::Single)
@@ -134,7 +144,16 @@ namespace feeder
 
                 if (state_ != State::Reversing && fire_armed_)
                 {
-                    if (trigger == Trigger::Continuous)
+                    if (trigger == Trigger::Burst50 && previous_trigger_ == Trigger::BurstHold &&
+                        state_ == State::Idle)
+                    {
+                        target_angle_ = feedback.angle_deg + kBurstSlots * config_.shot_angle_deg;
+                        burst_since_ = now;
+                        state_ = State::Burst50;
+                        stall_tracking_ = false;
+                        fire_armed_ = false;
+                    }
+                    else if (trigger == Trigger::Continuous)
                     {
                         state_        = State::Continuous;
                         target_speed_ = speed_dps;
@@ -149,6 +168,18 @@ namespace feeder
                 }
                 previous_trigger_ = trigger;
 
+                if (state_ == State::Burst50)
+                {
+                    // 累计转子角度按净前进行程计数，最后一槽减速，不反推补偿越界。
+                    const float remaining = target_angle_ - feedback.angle_deg;
+                    if (remaining <= 0.0F)
+                    {
+                        Reset();
+                        return output;
+                    }
+                    target_speed_ = speed_dps * std::fmax(0.1F, std::fmin(1.0F, remaining / config_.shot_angle_deg));
+                }
+
                 if (state_ == State::Single &&
                     std::fabs(target_angle_ - feedback.angle_deg) <= config_.done_tolerance_deg &&
                     std::fabs(feedback.speed_dps) <= done_speed_dps)
@@ -157,7 +188,7 @@ namespace feeder
                     stall_tracking_ = false;
                 }
 
-                const bool moving = state_ == State::Continuous ||
+                const bool moving = state_ == State::Continuous || state_ == State::Burst50 ||
                                     (state_ == State::Single &&
                                      std::fabs(target_angle_ - feedback.angle_deg) > config_.done_tolerance_deg);
                 const bool stalled = moving &&
@@ -173,6 +204,11 @@ namespace feeder
                 }
                 if (stalled && now - stall_since_ >= config_.stall_hold_ms)
                 {
+                    if (state_ == State::Burst50)
+                    {
+                        Reset();
+                        return output;
+                    }
                     stall_tracking_ = false;
                     resume_state_   = state_;
                     reverse_since_  = now;
@@ -180,13 +216,13 @@ namespace feeder
                 }
 
                 output.state   = state_;
-                output.enabled = state_ == State::Single || state_ == State::Continuous ||
+                output.enabled = state_ == State::Single || state_ == State::Continuous || state_ == State::Burst50 ||
                                  state_ == State::Reversing;
                 output.position_mode = state_ == State::Single;
                 output.angle_deg     = target_angle_;
                 output.speed_dps     = state_ == State::Reversing
                                            ? -reverse_dps
-                                           : state_ == State::Continuous
+                                           : (state_ == State::Continuous || state_ == State::Burst50)
                                            ? target_speed_
                                            : 0.0F;
                 return output;
@@ -198,6 +234,7 @@ namespace feeder
             float         target_speed_{};
             std::uint32_t epoch_{};
             std::uint32_t stall_since_{}, reverse_since_{};
+            std::uint32_t burst_since_{};
             bool          epoch_valid_{}, fire_armed_{}, stall_tracking_{};
             Trigger       previous_trigger_{Trigger::Stop};
             State         state_{State::Idle}, resume_state_{State::Idle};

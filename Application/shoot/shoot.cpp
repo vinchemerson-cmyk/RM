@@ -1,5 +1,6 @@
 /** @file shoot.cpp @brief 将遥控拨杆与双摩擦轮速度闭环接入 DJI CAN。 */
 #include "shoot.h"
+#include "algorithm/angle_math.h"
 #include "cmsis_os2.h"
 #include "FreeRTOS.h"
 #include "main.h"
@@ -64,12 +65,16 @@ namespace
 				if (motors[i] != nullptr)
 					feedback[i] = motors[i]->feedback;
 			taskEXIT_CRITICAL();
+			const uint32_t sampleNow = osKernelGetTickCount();
+			const uint32_t frequency = osKernelGetTickFreq();
 			// CH5 高于低位阈值才激活摩擦轮；低位关闭。
 			const shoot::ControlInput input{
 				.allowed            = rc::IsOnline() && safety::ShouldOutput(),
 				.wheels_requested   = rc::AboveLowPosition(remote.channels[4]),
 				.left_speed_dps     = feedback[0].speed,
-			    .right_speed_dps    = feedback[1].speed,
+				.right_speed_dps    = feedback[1].speed,
+				.feedback_fresh     = angleMath::Fresh(sampleNow, feedback[0].last_update_tick, 30U, frequency) &&
+				                      angleMath::Fresh(sampleNow, feedback[1].last_update_tick, 30U, frequency),
 			};
 			const auto output = controller.Update(input, now, dt);
 		    //左摩擦使能
