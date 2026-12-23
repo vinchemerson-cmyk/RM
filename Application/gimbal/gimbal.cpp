@@ -1634,9 +1634,8 @@ namespace
         if (feederCommandPublisher != nullptr)
         {
             const bool allowed = outputEnabled && rc::AboveLowPosition(remote.channels[4]);
-            const bool vrbActive = rc::Normalize(remote.channels[5]) != 0.0F;
             feeder::Command feederCommand{
-                feederRequest.Update(allowed, shoot::WheelsReady(), vrbActive, remote.CH7_SWA_e, now, frequency)};
+                feederRequest.Update(allowed, shoot::WheelsReady(), remote.CH7_SWA_e, now, frequency)};
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);//发送开火命令
         }
         if (yawFollowPublisher != nullptr)

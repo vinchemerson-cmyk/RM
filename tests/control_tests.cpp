@@ -642,27 +642,41 @@ namespace
         shoot::ControlInput input{true, true, 6000, 6000, true};
         for (unsigned ms = 0; ms < 1250; ++ms) wheels.Update(input, ms, 0.001F);
         Check(wheels.Update(input, 1250, 0.001F).wheels_ready, "Both wheels have settled");
+        auto checkStop = [&](uint32_t now, const char* message) {
+            const auto out = wheels.Update(input, now, 0.001F);
+            Check(!out.wheels_enabled && !out.wheels_ready && out.wheel_speed_dps == 0, message);
+        };
         input.feedback_fresh = false;
-        Check(!wheels.Update(input, 1251, 0.001F).wheels_ready, "Stale speed invalidates readiness");
+        checkStop(1251, "Lost feedback stops both wheels");
         input.feedback_fresh = true;
-        Check(!wheels.Update(input, 1252, 0.001F).wheels_ready &&
-              wheels.Update(input, 1452, 0.001F).wheels_ready, "Feedback must settle again after dropout");
+        auto restarted = wheels.Update(input, 1252, 0.001F);
+        Check(restarted.wheels_enabled && !restarted.wheels_ready, "Recovery requires fresh spin-up");
+        Near(restarted.wheel_speed_dps, 6.0F, 0.00001F, "Recover from zero speed");
+        input.allowed = false;
+        checkStop(1253, "Safety withdrawal clears targets during spin-up");
+        input.allowed = true;
+        wheels.Update(input, 1254, 0.001F);
+        input.wheels_requested = false;
+        checkStop(1255, "CH5 low clears targets");
+        input.wheels_requested = true;
+        for (unsigned ms = 1260; ms < 2510; ++ms) wheels.Update(input, ms, 0.001F);
+        Check(wheels.Update(input, 2510, 0.001F).wheels_ready, "Requalify after ramp and dwell");
         shoot::FeederRequest request;
-        Check(request.Update(true, false, false, Switch::DOWN, 0, 1000) == Trigger::Stop,
+        Check(request.Update(true, false, Switch::DOWN, 0, 1000) == Trigger::Stop,
               "No burst while wheels spin up");
-        Check(request.Update(true, true, false, Switch::UP, 10, 1000) == Trigger::BurstHold,
+        Check(request.Update(true, true, Switch::UP, 10, 1000) == Trigger::BurstHold,
               "No startup or queued shot on readiness");
-        Check(request.Update(true, true, false, Switch::DOWN, 20, 1000) == Trigger::Burst50 &&
-              request.Update(true, true, false, Switch::DOWN, 60, 1000) == Trigger::Burst50 &&
-              request.Update(true, true, false, Switch::DOWN, 70, 1000) == Trigger::BurstHold,
+        Check(request.Update(true, true, Switch::DOWN, 20, 1000) == Trigger::Burst50 &&
+              request.Update(true, true, Switch::DOWN, 60, 1000) == Trigger::Burst50 &&
+              request.Update(true, true, Switch::DOWN, 70, 1000) == Trigger::BurstHold,
               "One SWA edge sends one 50 ms request window");
-        Check(request.Update(true, true, false, Switch::UP, 80, 1000) == Trigger::Burst50 &&
-              request.Update(true, false, false, Switch::UP, 90, 1000) == Trigger::Stop &&
-              request.Update(true, true, false, Switch::UP, 100, 1000) == Trigger::BurstHold,
+        Check(request.Update(true, true, Switch::UP, 80, 1000) == Trigger::Burst50 &&
+              request.Update(true, false, Switch::UP, 90, 1000) == Trigger::Stop &&
+              request.Update(true, true, Switch::UP, 100, 1000) == Trigger::BurstHold,
               "Reverse edge works, readiness loss cancels and recovery cannot resume");
-        Check(request.Update(true, true, true, Switch::DOWN, 110, 1000) == Trigger::Continuous &&
-              request.Update(false, true, true, Switch::DOWN, 120, 1000) == Trigger::Stop,
-              "VRB manual mode and disable");
+        Check(request.Update(false, true, Switch::DOWN, 110, 1000) == Trigger::Stop &&
+              request.Update(true, true, Switch::DOWN, 120, 1000) == Trigger::BurstHold,
+              "Disabled switch edges are discarded");
 
         feeder::Controller controller;
         feeder::Feedback fb{.angle_deg = -1345.0F};
@@ -705,8 +719,11 @@ namespace
         start(5800);
         Check(!step(Trigger::BurstHold, 5801 + feeder::kBurstTimeoutMs).enabled, "Bound stalled encoder duration");
         step(Trigger::Stop, 14000);
-        Check(step(Trigger::Continuous, 14010).enabled && !step(Trigger::BurstHold, 14020).enabled,
-              "VRB return to center stops manual feed");
+        static_assert(static_cast<unsigned>(Trigger::Continuous) == 2U);
+        Check(!step(Trigger::Continuous, 14010).enabled, "Reject old manual continuous request");
+        start(14100);
+        Check(!step(Trigger::Continuous, 14110).enabled && !step(Trigger::BurstHold, 14120).enabled,
+              "Legacy continuous request stops a running burst without resuming");
     }
 
     void Freshness()

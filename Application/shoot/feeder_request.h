@@ -8,18 +8,17 @@ namespace shoot
     class FeederRequest
     {
     public:
-        feeder::Trigger Update(bool allowed, bool ready, bool vrbActive, rc::CH_SW_Status_c swa,
+        feeder::Trigger Update(bool allowed, bool ready, rc::CH_SW_Status_c swa,
                                uint32_t now, uint32_t frequency)
         {
             using feeder::Trigger;
             const bool changed = armed_ && swa != previous_;
             previous_ = swa;
-            armed_ = allowed && ready && !vrbActive;
+            armed_ = allowed && ready;
             if (!armed_)
             {
                 pulse_ = false;
-                // 保留 VRB 原有手动连发入口，转动期间不缓存 SWA 事件。
-                return allowed && vrbActive ? Trigger::Continuous : Trigger::Stop;
+                return Trigger::Stop;
             }
             if (changed)
             {

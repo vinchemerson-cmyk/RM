@@ -41,6 +41,8 @@ namespace
 		if (motor == nullptr) return;
 		if (!enabled)
 		{
+			motor->motor_settings.speed = 0.0F;
+			motor->controller.pid_ref = 0.0F;
 			if (motor->enabled) DJI_Motor_Disable(motor);
 			return;
 		}
@@ -73,7 +75,8 @@ namespace
 				.wheels_requested   = rc::AboveLowPosition(remote.channels[4]),
 				.left_speed_dps     = feedback[0].speed,
 				.right_speed_dps    = feedback[1].speed,
-				.feedback_fresh     = angleMath::Fresh(sampleNow, feedback[0].last_update_tick, 30U, frequency) &&
+				.feedback_fresh     = feedback[0].angle_initialized && feedback[1].angle_initialized &&
+				                      angleMath::Fresh(sampleNow, feedback[0].last_update_tick, 30U, frequency) &&
 				                      angleMath::Fresh(sampleNow, feedback[1].last_update_tick, 30U, frequency),
 			};
 			const auto output = controller.Update(input, now, dt);

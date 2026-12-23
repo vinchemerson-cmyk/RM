@@ -52,7 +52,7 @@ namespace shoot
             ControlOutput Update(const ControlInput& input, uint32_t now, float dt_s)
             {
                 ControlOutput output{};
-                if (!input.allowed || !input.wheels_requested ||
+                if (!input.allowed || !input.wheels_requested || !input.feedback_fresh ||
                     !std::isfinite(dt_s) || dt_s <= 0.0F || dt_s > 0.05F ||
                     !std::isfinite(input.left_speed_dps) || !std::isfinite(input.right_speed_dps))
                 {
@@ -68,7 +68,7 @@ namespace shoot
                 output.wheel_speed_dps = wheel_speed_;
 
                 //速度是否达标
-                const bool speedReached = input.feedback_fresh && wheel_speed_ >= config_.wheel_speed_dps &&
+                const bool speedReached = wheel_speed_ >= config_.wheel_speed_dps &&
                                           std::fabs(input.left_speed_dps - config_.wheel_speed_dps) <= config_.
                                           wheel_ready_tolerance_dps &&
                                           std::fabs(input.right_speed_dps - config_.wheel_speed_dps) <= config_.

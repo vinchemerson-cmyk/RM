@@ -20,7 +20,7 @@
 - 话题 1 `chassis/command`（10 字节）：`vx`、`vy`（mm/s）、`yaw`（0.1 °/s）、模式、保留字节、序号；
 - 话题 2 `chassis/safety`（4 字节）：输出许可、遥控在线、急停、`SWD` 在 DOWN、运行请求五个标志位；
 - 话题 3 `gimbal/yaw_follow`（12 字节）：云台相对偏角和枪口航向角速度，供跟随模式使用；
-- 话题 4 `feeder/command`（1 字节）支持 `Stop`、`Single`、`Continuous`、`Burst50` 和 `BurstHold`。底盘不回传拨弹状态。
+- 话题 4 `feeder/command`（1 字节）支持 `Stop`、`Single`、`Burst50` 和 `BurstHold`。底盘不回传拨弹状态。
 
 `chassis::Init()` 在调度器启动前注册上述四个接收话题（仅当 `ENABLE_INTERBOARD` 为 true），任一注册失败时返回 false。
 `Task()` 以 1 kHz 运行，每周期检查：
@@ -70,7 +70,7 @@
 
 - SWA 触发时重发 `Burst50` 50 ms，其余就绪时间发 `BurstHold`。只有空闲状态下从 Hold 切到 Burst50 才启动。Hold 不能启动或恢复运动。
 - 按 50 槽转子累计角度闭环，最后一槽减速，到达目标撤销输出。堵转 100 ms、8 秒超时、通信或反馈失效均中止，不自动重试。
-- VRB 手动连发仍用 `Continuous`，目标为转子 6670.9 RPM，连续模式保留堵转反转。旧 `Single` 仅保留协议兼容。
+- 旧 `Continuous` 编号 2 保留，收到即撤销拨弹输出。旧 `Single` 仅保留协议兼容。
 
 ## UART7
 

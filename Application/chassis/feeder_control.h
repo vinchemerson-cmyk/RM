@@ -12,8 +12,7 @@ namespace feeder
     {
         Idle,
         Single,
-        Continuous,
-        Reversing,
+        Reversing = 3, // 保留原有状态编号，2 为已停用的持续连发。
         Burst50,
     };
 
@@ -92,9 +91,9 @@ namespace feeder
                     return output;
                 }
 
-                //todo:高度防御代码
+                // 旧版持续连发及未知指令均撤销输出，禁止沿用之前的目标。
                 if (trigger != Trigger::Stop && trigger != Trigger::Single &&
-                    trigger != Trigger::Continuous && trigger != Trigger::Burst50 && trigger != Trigger::BurstHold)
+                    trigger != Trigger::Burst50 && trigger != Trigger::BurstHold)
                 {
                     Reset();
                     return output;
@@ -153,11 +152,6 @@ namespace feeder
                         stall_tracking_ = false;
                         fire_armed_ = false;
                     }
-                    else if (trigger == Trigger::Continuous)
-                    {
-                        state_        = State::Continuous;
-                        target_speed_ = speed_dps;
-                    }
                     else if (trigger == Trigger::Single && previous_trigger_ != Trigger::Single &&
                              state_ != State::Single)
                     {
@@ -188,7 +182,7 @@ namespace feeder
                     stall_tracking_ = false;
                 }
 
-                const bool moving = state_ == State::Continuous || state_ == State::Burst50 ||
+                const bool moving = state_ == State::Burst50 ||
                                     (state_ == State::Single &&
                                      std::fabs(target_angle_ - feedback.angle_deg) > config_.done_tolerance_deg);
                 const bool stalled = moving &&
@@ -216,13 +210,13 @@ namespace feeder
                 }
 
                 output.state   = state_;
-                output.enabled = state_ == State::Single || state_ == State::Continuous || state_ == State::Burst50 ||
+                output.enabled = state_ == State::Single || state_ == State::Burst50 ||
                                  state_ == State::Reversing;
                 output.position_mode = state_ == State::Single;
                 output.angle_deg     = target_angle_;
                 output.speed_dps     = state_ == State::Reversing
                                            ? -reverse_dps
-                                           : (state_ == State::Continuous || state_ == State::Burst50)
+                                           : state_ == State::Burst50
                                            ? target_speed_
                                            : 0.0F;
                 return output;
