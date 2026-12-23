@@ -58,6 +58,25 @@ namespace chassis
         float yaw_acceleration_dps2{};         // 车体偏航角速度每秒最大变化量，°/s²。
     };
 
+    inline constexpr float kNormalScale = 0.70F;
+    inline constexpr float kStraightScale = 0.85F;
+    inline constexpr float kStraightAccelerationMps2 = 7.5F;
+
+    // 半杆以内沿用原映射，超过半杆后线性增加到直线峰值。
+    inline float TranslationStickScale(float magnitude, bool spin)
+    {
+        const float input = std::fmin(magnitude, 1.0F);
+        const float extra = spin ? 0.0F : (kStraightScale - kNormalScale) * std::fmax(0.0F, 2.0F * input - 1.0F);
+        return (kNormalScale * input + extra) / std::fmax(magnitude, 1.0e-6F);
+    }
+
+    // 同时考虑偏航请求和残余转速，出弯时等车身转速降下来再恢复提速。
+    inline float StraightWeight(float yawRequest, float yawRate)
+    {
+        const float rate = std::fmax(std::fabs(yawRequest), std::fabs(yawRate));
+        return std::fmin(1.0F, std::fmax(0.0F, (60.0F - rate) / 45.0F));
+    }
+
     // 以下周期换算函数目前被注释，保持调用方现状，本次不恢复或修改其逻辑。
     // 原设计：seconds为秒、frequency为每秒tick数，ticks通过引用返回整数调度周期。
     // seconds*frequency应接近整数；0.001 tick容差用于接受浮点表示误差，
@@ -186,7 +205,8 @@ namespace chassis
              * @param output 返回FL/FR/BL/BR的输出轴目标轮速，°/s；错误时整组清零。
              * @return true只表示目标计算成功，不代表电机已使能或CAN发送成功。
              */
-            bool Update(float vx, float vy, float yaw, float dt, std::array<float, kWheelCount>& output)
+            bool Update(float vx, float vy, float yaw, float dt, std::array<float, kWheelCount>& output,
+                        float straightWeight = 0.0F)
             {
                 output = {}; // 先清除调用方数组内上周期的目标，失败路径不能残留旧指令。
                 // 未配置、NaN/无穷大或非正dt都不能进入规划；Fail会清输出并复位斜坡。
@@ -206,7 +226,12 @@ namespace chassis
                 }
                 yaw                 = Limit(yaw, limits_.max_yaw_dps);            // 独立限制车体旋转速度，保留左右转符号。
                 const float delta   = std::hypot(vx - vx_, vy - vy_);             // 新目标相对上次已执行目标的速度矢量差，m/s。
-                const float step    = limits_.translation_acceleration_mps2 * dt; // 本周期允许的平移速度变化量，m/s。
+                // 仅同向提速使用较快斜坡。制动、反向和大幅改变平移方向沿用原限值。
+                const float prev = std::hypot(vx_, vy_);
+                float acceleration = limits_.translation_acceleration_mps2;
+                if (straightWeight > 0.0F && norm > prev && vx * vx_ + vy * vy_ >= 0.985F * norm * prev)
+                    acceleration += (kStraightAccelerationMps2 - acceleration) * std::fmin(1.0F, straightWeight);
+                const float step = acceleration * dt;
                 const float yawStep = limits_.yaw_acceleration_dps2 * dt;         // 本周期允许的偏航速度变化量，°/s。
                 // 输入虽有限，乘法/减法仍可能溢出；中间值异常时立即撤销本次目标。
                 if (!std::isfinite(delta) || !std::isfinite(step) || !std::isfinite(yawStep))

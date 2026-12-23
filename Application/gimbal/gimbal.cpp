@@ -1598,12 +1598,10 @@ namespace
             const auto forwardChannel = gimbalFrame ? kChassisFollowForwardChannel : kChassisForwardChannel;
             const auto leftChannel    = gimbalFrame ? kChassisFollowLeftChannel : kChassisLeftChannel;
 
-            // 先限制摇杆合幅，确保斜向满杆也只请求原平移速度的 70%。
-            constexpr float kTranslationScale = 0.70F;
             const float forward = CommandDeadband(rc::Normalize(remote.channels[forwardChannel])) * kChassisForwardSign;
             const float left = CommandDeadband(rc::Normalize(remote.channels[leftChannel])) * kChassisLeftSign;
-            const float speedScale = kTranslationScale * kChassisMotionLimits.max_translation_mps /
-                                     std::max(1.0F, std::hypot(forward, left));
+            const float speedScale = chassis::TranslationStickScale(std::hypot(forward, left),
+                publishedMode == chassis::Mode::Spin) * kChassisMotionLimits.max_translation_mps;
             vx = forward * speedScale;
             vy = left * speedScale;
             if (foldedDirectSteer)

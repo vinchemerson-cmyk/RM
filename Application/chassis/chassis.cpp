@@ -507,6 +507,7 @@ namespace
                 txFault = false;
 
             float      vx          = 0.0F, vy = 0.0F, yaw = 0.0F;
+            float straightWeight = 0.0F;
             const auto commandMode = static_cast<chassis::Mode>(lastCommand.mode);
             const bool gimbalAngleFollow = !kChassisWheelTestEnabled && commandMode == chassis::Mode::GimbalFrame;
             const bool spinMode = commandMode == chassis::Mode::Spin;
@@ -571,7 +572,7 @@ namespace
                         static_cast<uint32_t>(followAge) + chassis::kYawFollowTransportMarginMs <
                         chassis::kYawFollowEncoderTimeoutMs;
                     float measuredYawRateDps{};
-                    const bool wheelRateReady = allowed && gimbalAngleFollow &&
+                    const bool wheelRateReady = allowed && !spinMode &&
                         planner.EstimateYawRate(wheelRates, measuredYawRateDps, onlineWheels);
                     if (allowed && gimbalAngleFollow && followSeen &&
                         inertialFollow.Update(lastFollow, followAge, kChassisGimbalFrameYawSign,
@@ -580,8 +581,6 @@ namespace
                                               measuredYawRateDps))
                     {
                         yaw = inertialFollow.yaw_request_dps;
-                        vx *= inertialFollow.translation_scale;
-                        vy *= inertialFollow.translation_scale;
                         planner.ReframeTranslation(inertialFollow.rate_dps * dt);
                     }
                     else if (allowed && gimbalAngleFollow && worldHeadingReady && headingTargetFresh &&
@@ -590,6 +589,19 @@ namespace
                         const float targetDeg = static_cast<float>(lastFollow.target_world_yaw_cdeg) / 100.0F;
                         yaw = chassis::HeadingFollowRate(kChassisFollowConfig, targetDeg, worldHeadingDeg,
                                                          measuredYawRateDps);
+                    }
+                    if (allowed && !spinMode)
+                    {
+                        const bool inertial = gimbalAngleFollow && followSeen && inertialFollow.valid;
+                        const float rate = inertial ? inertialFollow.rate_dps : measuredYawRateDps;
+                        const float slipScale = inertial ? inertialFollow.translation_scale : 1.0F;
+                        if (wheelRateReady && onlineWheels == chassis::kAllWheelsMask && slipScale == 1.0F)
+                            straightWeight = chassis::StraightWeight(yaw, rate);
+                        const float peak = kChassisMotionLimits.max_translation_mps *
+                            (chassis::kNormalScale + straightWeight * (chassis::kStraightScale - chassis::kNormalScale));
+                        const float scale = slipScale * peak / std::max(peak, std::hypot(vx, vy));
+                        vx *= scale;
+                        vy *= scale;
                     }
                 }
 
@@ -630,7 +642,7 @@ namespace
                 {
                     if ((gimbalAngleFollow && translationIdle) || (spinMode && vx == 0.0F && vy == 0.0F))
                         planner.ResetTranslation();
-                    allowed = planner.Update(vx, vy, yaw, dt, target);
+                    allowed = planner.Update(vx, vy, yaw, dt, target, straightWeight);
                     // 跟随斜坡走到零速后，再进入静止时的轮速 PI 复位。
                     braking = allowed && gimbalAngleFollow && translationIdle && yaw == 0.0F &&
                               std::all_of(target.begin(), target.end(), [](float speed) { return speed == 0.0F; });
