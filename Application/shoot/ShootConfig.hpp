@@ -18,8 +18,8 @@ namespace shoot
 		.wheel_ready_tolerance_dps = 300.0F,
 	};
 	inline constexpr PID_Init_Config_s kWheelSpeedPid{
-		.kp           = 0.04F, .ki              = 0.05F, .kd = 0.0F,
-		.output_min   = -8000.0F, .output_max   = 8000.0F,
-		.integral_min = -4000.0F, .integral_max = 4000.0F,
+		.kp           = 1.80F, .ki              = 3.50F, .kd = 0.0F,
+		.output_min   = -10000.0F, .output_max   = 10000.0F,
+		.integral_min = -2000.0F, .integral_max = 2000.0F,
 	};
 }
