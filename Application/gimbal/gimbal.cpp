@@ -1635,7 +1635,7 @@ namespace
         {
             const bool allowed = outputEnabled && rc::AboveLowPosition(remote.channels[4]);
             feeder::Command feederCommand{
-                feederRequest.Update(allowed, shoot::WheelsReady(), remote.CH7_SWA_e, now, frequency)};
+                feederRequest.Update(allowed, shoot::FeedPermitted(), remote.CH7_SWA_e, now, frequency)};
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);//发送开火命令
         }
         if (yawFollowPublisher != nullptr)

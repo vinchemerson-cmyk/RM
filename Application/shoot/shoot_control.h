@@ -32,6 +32,7 @@ namespace shoot
         bool  wheels_enabled{};  //是否使能摩擦轮
         float wheel_speed_dps{}; //摩擦轮转速
         bool  wheels_ready{};    //是否准备好摩擦轮
+        bool  feed_permitted{};  // 首次达速后保持，正常掉速不撤销拨弹许可。
     };
 
     class Controller
@@ -46,6 +47,7 @@ namespace shoot
             {
                 wheel_speed_    = 0.0F;
                 ready_tracking_ = false;
+                qualified_ = false;
             }
 
             /** @brief 每个控制周期更新摩擦轮目标和就绪判定。 */
@@ -81,6 +83,11 @@ namespace shoot
                     ready_since_    = now;
                 }
                 output.wheels_ready = ready_tracking_ && now - ready_since_ >= config_.wheel_ready_hold_ms;
+                if (input.left_speed_dps <= 0.0F || input.right_speed_dps <= 0.0F)
+                    qualified_ = false;
+                else if (output.wheels_ready)
+                    qualified_ = true;
+                output.feed_permitted = qualified_;
                 return output;
             }
 
@@ -88,6 +95,7 @@ namespace shoot
             ControlConfig config_{};
             float         wheel_speed_{};
             bool          ready_tracking_{};
+            bool          qualified_{};
             uint32_t      ready_since_{};
     };
 }

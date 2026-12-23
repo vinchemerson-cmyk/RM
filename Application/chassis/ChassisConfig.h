@@ -24,11 +24,7 @@ inline constexpr FDCAN_HandleTypeDef* const kFeederCanHandle  = &hfdcan3; // 下
 inline constexpr uint32_t          kFeederFeedbackId = 0x203U; // 实测: 拨弹电调 ID = 3
 inline constexpr bool              kFeederReverse    = false;
 inline constexpr feeder::Config    kFeederControlConfig{};
-inline constexpr PID_Init_Config_s kFeederSpeedPid{
-    .kp           = 20.0F, .ki              = 5.0F, .kd = 0.0F,
-    .output_min   = -8000.0F, .output_max   = 8000.0F,
-    .integral_min = -3000.0F, .integral_max = 3000.0F,
-};
+inline constexpr auto kFeederSpeedPid = feeder::kSpeedPid;
 
 /*
  * //error

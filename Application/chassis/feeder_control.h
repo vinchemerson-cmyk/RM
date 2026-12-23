@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "RobotCommand.hpp"
+#include "algorithm/PID/pid.h"
 
 namespace feeder
 {
@@ -27,6 +28,12 @@ namespace feeder
     inline constexpr float kSlotRpm         = kRotorDegPerSlot / kRpmToDegPerSec;     // 约 667 RPM/(槽/秒)
     inline constexpr unsigned kBurstSlots = 50U;
     inline constexpr std::uint32_t kBurstTimeoutMs = 8000U;
+    // 转子 °/s -> 电流指令码。积分为零时，P 项在约 1333 RPM 误差处达到限幅。
+    inline constexpr PID_Init_Config_s kSpeedPid{
+        .kp = 1.0F, .ki = 5.0F, .kd = 0.0F,
+        .output_min = -8000.0F, .output_max = 8000.0F,
+        .integral_min = -3000.0F, .integral_max = 3000.0F,
+    };
     static_assert(kDialSlots > 0.0F && kRotorPerDialRev > 0.0F, "Feeder gearing must be positive");
 
     struct Config
@@ -42,6 +49,8 @@ namespace feeder
         std::uint32_t stall_hold_ms{100U};
         float         reverse_speed_rpm{933.9F};             // 反转退弹速度 (约 1.4 槽/秒)
         std::uint32_t reverse_duration_ms{100U};
+        float         burst_ramp_s{0.20F};     // 从静止到巡航的最短时间。
+        std::uint32_t settle_ms{100U};         // 位置和速度须同时稳定。
     };
 
     struct Feedback
@@ -75,8 +84,10 @@ namespace feeder
                 previous_trigger_ = Trigger::Stop;
                 fire_armed_       = false;
                 stall_tracking_   = false;
+                settling_         = false;
                 target_angle_     = 0.0F;
                 target_speed_     = 0.0F;
+                ramp_limit_       = 0.0F;
                 epoch_valid_      = false;
             }
 
@@ -147,6 +158,8 @@ namespace feeder
                         state_ == State::Idle)
                     {
                         target_angle_ = feedback.angle_deg + kBurstSlots * config_.shot_angle_deg;
+                        ramp_limit_ = 0.0F;
+                        settling_ = false;
                         burst_since_ = now;
                         state_ = State::Burst50;
                         stall_tracking_ = false;
@@ -164,14 +177,35 @@ namespace feeder
 
                 if (state_ == State::Burst50)
                 {
-                    // 累计转子角度按净前进行程计数，最后一槽减速，不反推补偿越界。
+                    // 位置 P 外环给出速度参考。剩余一槽时与巡航速度连续衔接，
+                    // 到位后允许小幅回调，速度 PI 在整个过程中保持闭环。
                     const float remaining = target_angle_ - feedback.angle_deg;
-                    if (remaining <= 0.0F)
+                    if (!(config_.shot_angle_deg > 0.0F) || !(config_.burst_ramp_s > 0.0F) ||
+                        !std::isfinite(remaining) || !(speed_dps > 0.0F) || !std::isfinite(speed_dps))
                     {
                         Reset();
                         return output;
                     }
-                    target_speed_ = speed_dps * std::fmax(0.1F, std::fmin(1.0F, remaining / config_.shot_angle_deg));
+                    const float positionSpeed = speed_dps * std::fmax(-0.1F,
+                        std::fmin(1.0F, remaining / config_.shot_angle_deg));
+                    const float rampStep = speed_dps * dt_s / config_.burst_ramp_s;
+                    // 起步斜坡只约束速度幅值，不能让上周期的反向指令跨过目标延续。
+                    ramp_limit_ = std::fmin(speed_dps, ramp_limit_ + rampStep);
+                    target_speed_ = std::fmax(-ramp_limit_, std::fmin(positionSpeed, ramp_limit_));
+
+                    if (std::fabs(remaining) > config_.done_tolerance_deg ||
+                        std::fabs(feedback.speed_dps) > done_speed_dps)
+                        settling_ = false;
+                    else if (!settling_)
+                    {
+                        settling_ = true;
+                        settle_since_ = now;
+                    }
+                    else if (now - settle_since_ >= config_.settle_ms)
+                    {
+                        Reset();
+                        return output;
+                    }
                 }
 
                 if (state_ == State::Single &&
@@ -226,9 +260,11 @@ namespace feeder
             Config        config_{};
             float         target_angle_{};
             float         target_speed_{};
+            float         ramp_limit_{};
             std::uint32_t epoch_{};
             std::uint32_t stall_since_{}, reverse_since_{};
-            std::uint32_t burst_since_{};
+            std::uint32_t burst_since_{}, settle_since_{};
+            bool          settling_{};
             bool          epoch_valid_{}, fire_armed_{}, stall_tracking_{};
             Trigger       previous_trigger_{Trigger::Stop};
             State         state_{State::Idle}, resume_state_{State::Idle};

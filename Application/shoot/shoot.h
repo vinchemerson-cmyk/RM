@@ -4,6 +4,8 @@ namespace shoot
 {
 	/** @brief 注册两台 M3508，创建 1ms 摩擦轮任务。 */
 	void Init();
-	/** @brief 返回最近一次摩擦轮就绪状态，供云台板发布拨弹触发意图。 */
+	/** @brief 双轮实时就绪状态，仅供诊断。 */
 	bool WheelsReady();
+	/** @brief 本次使能已完成起转，双轮仍在线、正转且输出允许。 */
+	bool FeedPermitted();
 }

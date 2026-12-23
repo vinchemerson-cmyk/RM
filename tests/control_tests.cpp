@@ -641,16 +641,18 @@ namespace
         shoot::Controller wheels({6000, 6000, 300, 200});
         shoot::ControlInput input{true, true, 6000, 6000, true};
         for (unsigned ms = 0; ms < 1250; ++ms) wheels.Update(input, ms, 0.001F);
-        Check(wheels.Update(input, 1250, 0.001F).wheels_ready, "Both wheels have settled");
+        const auto ready = wheels.Update(input, 1250, 0.001F);
+        Check(ready.wheels_ready && ready.feed_permitted, "Both wheels have settled");
         auto checkStop = [&](uint32_t now, const char* message) {
             const auto out = wheels.Update(input, now, 0.001F);
-            Check(!out.wheels_enabled && !out.wheels_ready && out.wheel_speed_dps == 0, message);
+            Check(!out.wheels_enabled && !out.wheels_ready && !out.feed_permitted && out.wheel_speed_dps == 0, message);
         };
         input.feedback_fresh = false;
         checkStop(1251, "Lost feedback stops both wheels");
         input.feedback_fresh = true;
         auto restarted = wheels.Update(input, 1252, 0.001F);
-        Check(restarted.wheels_enabled && !restarted.wheels_ready, "Recovery requires fresh spin-up");
+        Check(restarted.wheels_enabled && !restarted.wheels_ready && !restarted.feed_permitted,
+              "Recovery requires fresh spin-up");
         Near(restarted.wheel_speed_dps, 6.0F, 0.00001F, "Recover from zero speed");
         input.allowed = false;
         checkStop(1253, "Safety withdrawal clears targets during spin-up");
@@ -661,6 +663,13 @@ namespace
         input.wheels_requested = true;
         for (unsigned ms = 1260; ms < 2510; ++ms) wheels.Update(input, ms, 0.001F);
         Check(wheels.Update(input, 2510, 0.001F).wheels_ready, "Requalify after ramp and dwell");
+        input.left_speed_dps = 5000;
+        const auto dip = wheels.Update(input, 2511, 0.001F);
+        Check(!dip.wheels_ready && dip.feed_permitted, "Normal speed dip preserves permission");
+        input.right_speed_dps = 0;
+        Check(!wheels.Update(input, 2512, 0.001F).feed_permitted, "Stopped wheel revokes permission");
+        input.left_speed_dps = input.right_speed_dps = 6000;
+        Check(!wheels.Update(input, 2513, 0.001F).feed_permitted, "Wheel restart requires qualification");
         shoot::FeederRequest request;
         Check(request.Update(true, false, Switch::DOWN, 0, 1000) == Trigger::Stop,
               "No burst while wheels spin up");
@@ -668,12 +677,12 @@ namespace
               "No startup or queued shot on readiness");
         Check(request.Update(true, true, Switch::DOWN, 20, 1000) == Trigger::Burst50 &&
               request.Update(true, true, Switch::DOWN, 60, 1000) == Trigger::Burst50 &&
-              request.Update(true, true, Switch::DOWN, 70, 1000) == Trigger::BurstHold,
-              "One SWA edge sends one 50 ms request window");
+              request.Update(true, dip.feed_permitted, Switch::DOWN, 70, 1000) == Trigger::BurstHold,
+              "A wheel dip does not interrupt an active burst");
         Check(request.Update(true, true, Switch::UP, 80, 1000) == Trigger::Burst50 &&
               request.Update(true, false, Switch::UP, 90, 1000) == Trigger::Stop &&
               request.Update(true, true, Switch::UP, 100, 1000) == Trigger::BurstHold,
-              "Reverse edge works, readiness loss cancels and recovery cannot resume");
+              "Reverse edge works, permission loss cancels and recovery cannot resume");
         Check(request.Update(false, true, Switch::DOWN, 110, 1000) == Trigger::Stop &&
               request.Update(true, true, Switch::DOWN, 120, 1000) == Trigger::BurstHold,
               "Disabled switch edges are discarded");
@@ -692,16 +701,39 @@ namespace
         };
         Check(!step(Trigger::Burst50, 0).enabled, "Startup with trigger high cannot fire");
         const float end = start(10);
+        constexpr float cruise = feeder::Config{}.speed_rpm * feeder::kRpmToDegPerSec;
+        PIDInstance pi;
+        Check(pi.Configure(feeder::kSpeedPid), "Production feeder PI configures");
+        Near(pi.Update(600, 0, 0.001F), 603, 0.01F, "100 RPM error no longer saturates");
+        pi.Reset();
+        for (unsigned ms = 2; ms <= 201; ++ms)
+        {
+            const auto ramp = step(Trigger::BurstHold, 10 + ms);
+            Near(ramp.speed_dps, cruise * std::min(1.0F, ms / 200.0F), 0.2F, "Bounded speed ramp");
+            if (ms == 2)
+                Check(pi.Update(ramp.speed_dps, 0, 0.001F) < 500, "Startup avoids an immediate current step to limit");
+        }
         fb.angle_deg += 10 * feeder::kRotorDegPerSlot;
         Check(step(Trigger::BurstHold, 1000).enabled && step(Trigger::Burst50, 1010).angle_deg == end,
               "SWA while running cannot extend burst");
         fb.angle_deg = end - 0.5F * feeder::kRotorDegPerSlot;
         const auto last = step(Trigger::BurstHold, 5000);
-        Check(last.enabled && last.speed_dps > 0 && last.speed_dps < 0.6F * feeder::Config{}.speed_rpm * 6,
-              "Slow down within last slot");
+        Check(last.enabled, "Keep speed loop active through approach");
+        Near(last.speed_dps, 0.5F * cruise, 0.2F, "Proportional approach within last slot");
+        fb.angle_deg = end + 100.0F;
+        Check(step(Trigger::BurstHold, 5030).speed_dps < 0, "Correct overshoot");
         fb.angle_deg = end;
-        Check(!step(Trigger::Burst50, 5100).enabled && !step(Trigger::Burst50, 5110).enabled,
-              "Stop at target even with repeated start frames");
+        fb.speed_dps = 1000;
+        const auto crossing = step(Trigger::BurstHold, 5040);
+        Check(crossing.enabled && crossing.speed_dps == 0, "No residual reverse command at target");
+        fb.speed_dps = 0;
+        Check(step(Trigger::BurstHold, 5050).enabled, "Begin position hold");
+        fb.angle_deg = end - 80;
+        Check(step(Trigger::BurstHold, 5060).speed_dps > 0, "Displacement restarts dwell");
+        fb.angle_deg = end;
+        Check(step(Trigger::BurstHold, 5070).enabled && step(Trigger::BurstHold, 5169).enabled &&
+              !step(Trigger::Burst50, 5170).enabled && !step(Trigger::Burst50, 5180).enabled,
+              "Require 100 ms settled and ignore repeated start frames");
         start(5200);
         Check(!step(Trigger::Stop, 5300).enabled && !step(Trigger::BurstHold, 5310).enabled,
               "Stop cancels immediately");

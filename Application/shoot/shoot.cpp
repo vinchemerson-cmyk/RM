@@ -15,6 +15,7 @@ namespace
 	osThreadId_t             taskHandle = nullptr;
 	DJI_Motor_s*             motors[2]{}; // 左摩擦轮、右摩擦轮
 	volatile bool             wheelsReady = false;
+	volatile bool             feedPermitted = false;
 	shoot::Controller        controller{shoot::kControlConfig};
 	constexpr osThreadAttr_t taskAttrs{
 		.name = "ShootTask", .stack_size = 3072U, .priority = osPriorityHigh,
@@ -86,6 +87,7 @@ namespace
 			SetMotor(motors[1], output.wheels_enabled, output.wheel_speed_dps);
 
 			wheelsReady = output.wheels_ready;
+			feedPermitted = output.feed_permitted;
 			DJI_Motor_Control(motors, 2U, dt);
 			const uint32_t next = now + 1U;
 			if (static_cast<int32_t>(next - osKernelGetTickCount()) > 0)
@@ -111,4 +113,9 @@ void shoot::Init()
 bool shoot::WheelsReady()
 {
 	return wheelsReady;
+}
+
+bool shoot::FeedPermitted()
+{
+	return feedPermitted;
 }

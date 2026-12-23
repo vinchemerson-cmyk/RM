@@ -8,13 +8,13 @@ namespace shoot
     class FeederRequest
     {
     public:
-        feeder::Trigger Update(bool allowed, bool ready, rc::CH_SW_Status_c swa,
+        feeder::Trigger Update(bool allowed, bool feedPermitted, rc::CH_SW_Status_c swa,
                                uint32_t now, uint32_t frequency)
         {
             using feeder::Trigger;
             const bool changed = armed_ && swa != previous_;
             previous_ = swa;
-            armed_ = allowed && ready;
+            armed_ = allowed && feedPermitted;
             if (!armed_)
             {
                 pulse_ = false;
