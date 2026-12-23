@@ -13,7 +13,7 @@ add_executable(control_tests control_tests.cpp
     ../Modules/algorithm/PID/pid.cpp)
 target_include_directories(control_tests PRIVATE ../Application ../Modules ../BSP)
 target_compile_options(control_tests PRIVATE -Wall -Wextra -Werror)
-foreach(suite estimator target follow freshness remote coupled cardinal wheel_feedforward sbus examen platform_pitch encoder_telemetry aim_pitch_sysid sine_tracking feeder_burst)
+foreach(suite estimator target follow freshness remote coupled cardinal wheel_feedforward sbus examen platform_pitch encoder_telemetry aim_pitch_sysid sine_tracking feeder_continuous)
     add_test(NAME ${suite} COMMAND control_tests ${suite})
 endforeach()
 

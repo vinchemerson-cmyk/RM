@@ -1,6 +1,5 @@
 #pragma once
 #include "RobotCommand.hpp"
-#include "algorithm/angle_math.h"
 #include "rc/rc.h"
 
 namespace shoot
@@ -8,31 +7,24 @@ namespace shoot
     class FeederRequest
     {
     public:
-        feeder::Trigger Update(bool allowed, bool feedPermitted, rc::CH_SW_Status_c swa,
-                               uint32_t now, uint32_t frequency)
+        feeder::Trigger Update(bool allowed, bool feedPermitted, rc::CH_SW_Status_c swa)
         {
             using feeder::Trigger;
-            const bool changed = armed_ && swa != previous_;
-            previous_ = swa;
-            armed_ = allowed && feedPermitted;
-            if (!armed_)
+            using Switch = rc::CH_SW_Status_c;
+            if (!allowed || !feedPermitted || (swa != Switch::UP && swa != Switch::DOWN))
             {
-                pulse_ = false;
+                armed_ = false;
                 return Trigger::Stop;
             }
-            if (changed)
+            if (swa == Switch::UP)
             {
-                start_ = now;
-                pulse_ = true;
+                armed_ = true;
+                return Trigger::Ready;
             }
-            // 重发窗口只用于容忍丢帧，拨弹行程由下板编码器决定。
-            pulse_ = pulse_ && angleMath::Fresh(now, start_, 50U, frequency);
-            return pulse_ ? Trigger::Burst50 : Trigger::BurstHold;
+            return armed_ ? Trigger::Run : Trigger::Stop;
         }
 
     private:
-        rc::CH_SW_Status_c previous_{};
-        bool armed_{}, pulse_{};
-        uint32_t start_{};
+        bool armed_{};
     };
 }

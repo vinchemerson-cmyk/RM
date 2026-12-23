@@ -634,7 +634,7 @@ namespace
         Near(vx, 1, 0.00001F, "Gun left at -90 deg moves chassis forward");
     }
 
-    void FeederBurst()
+    void FeederContinuous()
     {
         using feeder::Trigger;
         using Switch = rc::CH_SW_Status_c;
@@ -671,21 +671,15 @@ namespace
         input.left_speed_dps = input.right_speed_dps = 6000;
         Check(!wheels.Update(input, 2513, 0.001F).feed_permitted, "Wheel restart requires qualification");
         shoot::FeederRequest request;
-        Check(request.Update(true, false, Switch::DOWN, 0, 1000) == Trigger::Stop,
-              "No burst while wheels spin up");
-        Check(request.Update(true, true, Switch::UP, 10, 1000) == Trigger::BurstHold,
-              "No startup or queued shot on readiness");
-        Check(request.Update(true, true, Switch::DOWN, 20, 1000) == Trigger::Burst50 &&
-              request.Update(true, true, Switch::DOWN, 60, 1000) == Trigger::Burst50 &&
-              request.Update(true, dip.feed_permitted, Switch::DOWN, 70, 1000) == Trigger::BurstHold,
-              "A wheel dip does not interrupt an active burst");
-        Check(request.Update(true, true, Switch::UP, 80, 1000) == Trigger::Burst50 &&
-              request.Update(true, false, Switch::UP, 90, 1000) == Trigger::Stop &&
-              request.Update(true, true, Switch::UP, 100, 1000) == Trigger::BurstHold,
-              "Reverse edge works, permission loss cancels and recovery cannot resume");
-        Check(request.Update(false, true, Switch::DOWN, 110, 1000) == Trigger::Stop &&
-              request.Update(true, true, Switch::DOWN, 120, 1000) == Trigger::BurstHold,
-              "Disabled switch edges are discarded");
+        Check(request.Update(true, false, Switch::DOWN) == Trigger::Stop &&
+              request.Update(true, true, Switch::DOWN) == Trigger::Stop, "No queued startup");
+        Check(request.Update(true, true, Switch::UP) == Trigger::Ready &&
+              request.Update(true, true, Switch::DOWN) == Trigger::Run &&
+              request.Update(true, dip.feed_permitted, Switch::DOWN) == Trigger::Run,
+              "DOWN runs through a qualified wheel dip");
+        Check(request.Update(true, true, Switch::UP) == Trigger::Ready &&
+              request.Update(false, true, Switch::DOWN) == Trigger::Stop &&
+              request.Update(true, true, Switch::DOWN) == Trigger::Stop, "Recovery needs UP");
 
         feeder::Controller controller;
         feeder::Feedback fb{.angle_deg = -1345.0F};
@@ -693,14 +687,12 @@ namespace
             return controller.Update(trigger, allowed, fb, ms, 0.001F);
         };
         auto start = [&](uint32_t ms) {
-            Check(!step(Trigger::BurstHold, ms).enabled, "Hold cannot start motion");
-            const auto out = step(Trigger::Burst50, ms + 1);
-            Check(out.enabled && !out.position_mode && out.speed_dps > 0, "Burst uses speed loop");
-            Near(out.angle_deg, fb.angle_deg + 50 * feeder::kRotorDegPerSlot, 0.05F, "Exactly 50 slots");
-            return out.angle_deg;
+            Check(!step(Trigger::Ready, ms).enabled, "UP cannot start motion");
+            const auto out = step(Trigger::Run, ms + 1);
+            Check(out.enabled && !out.position_mode && out.speed_dps > 0, "Run uses speed loop");
         };
-        Check(!step(Trigger::Burst50, 0).enabled, "Startup with trigger high cannot fire");
-        const float end = start(10);
+        Check(!step(Trigger::Run, 0).enabled, "Startup with trigger high cannot fire");
+        start(10);
         constexpr float cruise = feeder::Config{}.speed_rpm * feeder::kRpmToDegPerSec;
         PIDInstance pi;
         Check(pi.Configure(feeder::kSpeedPid), "Production feeder PI configures");
@@ -709,54 +701,29 @@ namespace
         pi.Reset();
         for (unsigned ms = 2; ms <= 201; ++ms)
         {
-            const auto ramp = step(Trigger::BurstHold, 10 + ms);
+            const auto ramp = step(Trigger::Run, 10 + ms);
             Near(ramp.speed_dps, cruise * std::min(1.0F, ms / 200.0F), 0.2F, "Bounded speed ramp");
             if (ms == 2)
                 Near(pi.Update(ramp.speed_dps, 0, 0.001F), ramp.speed_dps * 1.0005F, 0.01F, "Second ramp tick with V1 PI");
         }
-        fb.angle_deg += 10 * feeder::kRotorDegPerSlot;
-        Check(step(Trigger::BurstHold, 1000).enabled && step(Trigger::Burst50, 1010).angle_deg == end,
-              "SWA while running cannot extend burst");
-        fb.angle_deg = end - 0.5F * feeder::kRotorDegPerSlot;
-        const auto last = step(Trigger::BurstHold, 5000);
-        Check(last.enabled, "Keep speed loop active through approach");
-        Near(last.speed_dps, 0.5F * cruise, 0.2F, "Proportional approach within last slot");
-        fb.angle_deg = end + 100.0F;
-        Check(step(Trigger::BurstHold, 5030).speed_dps < 0, "Correct overshoot");
-        fb.angle_deg = end;
-        fb.speed_dps = 1000;
-        const auto crossing = step(Trigger::BurstHold, 5040);
-        Check(crossing.enabled && crossing.speed_dps == 0, "No residual reverse command at target");
-        fb.speed_dps = 0;
-        Check(step(Trigger::BurstHold, 5050).enabled, "Begin position hold");
-        fb.angle_deg = end - 80;
-        Check(step(Trigger::BurstHold, 5060).speed_dps > 0, "Displacement restarts dwell");
-        fb.angle_deg = end;
-        Check(step(Trigger::BurstHold, 5070).enabled && step(Trigger::BurstHold, 5169).enabled &&
-              !step(Trigger::Burst50, 5170).enabled && !step(Trigger::Burst50, 5180).enabled,
-              "Require 100 ms settled and ignore repeated start frames");
-        start(5200);
-        Check(!step(Trigger::Stop, 5300).enabled && !step(Trigger::BurstHold, 5310).enabled,
-              "Stop cancels immediately");
-        start(5400);
-        Check(!step(Trigger::BurstHold, 5410, false).enabled && !step(Trigger::Burst50, 5420).enabled,
-              "Lost permission disarms burst");
-        start(5500);
+        fb.angle_deg += 100 * feeder::kRotorDegPerSlot;
+        Near(step(Trigger::Run, 10010).speed_dps, cruise, 0.1F, "No slot or time cutoff");
+        Check(!step(Trigger::Ready, 10011).enabled && step(Trigger::Run, 10012).enabled, "UP stops and rearms");
+        Check(!step(Trigger::Run, 10013, false).enabled && !step(Trigger::Run, 10014).enabled,
+              "No automatic restart after lost permission");
+        start(10100);
         ++fb.angle_epoch;
-        Check(!step(Trigger::BurstHold, 5510).enabled, "Encoder reference change cancels burst");
-        start(5600);
-        fb.current_raw = 5100;
-        Check(step(Trigger::BurstHold, 5610).enabled && !step(Trigger::BurstHold, 5710).enabled,
-              "Stall aborts without automatic retry");
+        Check(!step(Trigger::Run, 10102).enabled && !step(Trigger::Run, 10103).enabled, "Encoder reset stops");
+        start(10200);
+        fb.current_raw = 6000;
+        Check(step(Trigger::Run, 10202).enabled && !step(Trigger::Run, 10302).enabled &&
+              !step(Trigger::Run, 10303).enabled, "Stall stops until UP");
         fb.current_raw = 0;
-        start(5800);
-        Check(!step(Trigger::BurstHold, 5801 + feeder::kBurstTimeoutMs).enabled, "Bound stalled encoder duration");
-        step(Trigger::Stop, 14000);
-        static_assert(static_cast<unsigned>(Trigger::Continuous) == 2U);
-        Check(!step(Trigger::Continuous, 14010).enabled, "Reject old manual continuous request");
-        start(14100);
-        Check(!step(Trigger::Continuous, 14110).enabled && !step(Trigger::BurstHold, 14120).enabled,
-              "Legacy continuous request stops a running burst without resuming");
+        for (auto old : {Trigger::Continuous, Trigger::Burst50, Trigger::BurstHold, Trigger::Stop})
+        {
+            start(10400);
+            Check(!step(old, 10402).enabled && !step(Trigger::Run, 10403).enabled, "Fail closed");
+        }
     }
 
     void Freshness()
@@ -1641,7 +1608,7 @@ int main(int argc, char** argv)
     else if (std::strcmp(argv[1], "target") == 0) Target();
     else if (std::strcmp(argv[1], "follow") == 0) Follow();
     else if (std::strcmp(argv[1], "freshness") == 0) Freshness();
-    else if (std::strcmp(argv[1], "feeder_burst") == 0) FeederBurst();
+    else if (std::strcmp(argv[1], "feeder_continuous") == 0) FeederContinuous();
     else if (std::strcmp(argv[1], "remote") == 0) Remote();
     else if (std::strcmp(argv[1], "coupled") == 0) Coupled();
     else if (std::strcmp(argv[1], "cardinal") == 0) CardinalWheelTest();

@@ -149,8 +149,10 @@ namespace feeder
         Stop = 0,
         Single,
         Continuous, // 保留旧线协议值 2，底盘收到后停机，禁止复用为其他动作。
-        Burst50,   // SWA 边沿请求，重复帧不累计。
-        BurstHold, // 仅维持已启动的定量拨弹，不能启动电机。
+        Burst50,   // 旧值 3、4 仅保留编号，收到即停。
+        BurstHold,
+        Ready = 5, // SWA UP，停机并允许下一次下拨。
+        Run = 6,   // SWA DOWN，须先收到 Ready。
     };
 
     struct Command
