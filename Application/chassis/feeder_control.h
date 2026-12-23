@@ -28,9 +28,9 @@ namespace feeder
     inline constexpr float kSlotRpm         = kRotorDegPerSlot / kRpmToDegPerSec;     // 约 667 RPM/(槽/秒)
     inline constexpr unsigned kBurstSlots = 50U;
     inline constexpr std::uint32_t kBurstTimeoutMs = 8000U;
-    // 转子 °/s -> 电流指令码。积分为零时，P 项在约 1333 RPM 误差处达到限幅。
+    // 转子 °/s -> 电流指令码。积分为零时，P 项在约 66.7 RPM 误差处达到限幅。
     inline constexpr PID_Init_Config_s kSpeedPid{
-        .kp = 1.0F, .ki = 5.0F, .kd = 0.0F,
+        .kp = 20.0F, .ki = 5.0F, .kd = 0.0F,
         .output_min = -8000.0F, .output_max = 8000.0F,
         .integral_min = -3000.0F, .integral_max = 3000.0F,
     };

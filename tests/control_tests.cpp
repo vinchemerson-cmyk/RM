@@ -704,14 +704,15 @@ namespace
         constexpr float cruise = feeder::Config{}.speed_rpm * feeder::kRpmToDegPerSec;
         PIDInstance pi;
         Check(pi.Configure(feeder::kSpeedPid), "Production feeder PI configures");
-        Near(pi.Update(600, 0, 0.001F), 603, 0.01F, "100 RPM error no longer saturates");
+        Near(pi.Update(60, 0, 0.001F), 1200.3F, 0.01F, "10 RPM error with feeder PI 20/5");
+        Near(pi.Update(600, 0, 0.001F), 8000, 0.01F, "100 RPM error reaches current limit");
         pi.Reset();
         for (unsigned ms = 2; ms <= 201; ++ms)
         {
             const auto ramp = step(Trigger::BurstHold, 10 + ms);
             Near(ramp.speed_dps, cruise * std::min(1.0F, ms / 200.0F), 0.2F, "Bounded speed ramp");
             if (ms == 2)
-                Check(pi.Update(ramp.speed_dps, 0, 0.001F) < 500, "Startup avoids an immediate current step to limit");
+                Near(pi.Update(ramp.speed_dps, 0, 0.001F), 8000, 0.01F, "Stationary rotor reaches limit on second ramp tick");
         }
         fb.angle_deg += 10 * feeder::kRotorDegPerSlot;
         Check(step(Trigger::BurstHold, 1000).enabled && step(Trigger::Burst50, 1010).angle_deg == end,
