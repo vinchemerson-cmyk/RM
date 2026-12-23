@@ -8,7 +8,7 @@ namespace shoot
 {
 	inline FDCAN_HandleTypeDef* const kCanHandle         = &hfdcan2;
 	inline constexpr uint32_t         kRightFeedbackId   = 0x201U;
-	inline constexpr uint32_t         kLeftFeedbackId    = 0x204U;
+	inline constexpr uint32_t         kLeftFeedbackId    = 0x202U;
 	inline constexpr bool             kRightReverse      = false;
 	inline constexpr bool             kLeftReverse       = true;
 	inline constexpr ControlConfig    kControlConfig{
