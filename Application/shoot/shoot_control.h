@@ -35,6 +35,41 @@ namespace shoot
         bool  feed_permitted{};  // 首次达速后保持，正常掉速不撤销拨弹许可。
     };
 
+    // 仅正常撤销运行请求时制动。两轮分别退出，反馈方向已由 DJI 驱动归一化。
+    class WheelBrake
+    {
+    public:
+        float Update(const ControlInput& input, bool running, float speed_dps, float dt)
+        {
+            constexpr float maxCurrentRaw = 800.0F;
+            constexpr float releaseDps = 300.0F; // 50 RPM
+            constexpr float taperDps = 6000.0F;
+            constexpr float timeoutS = 8.0F;
+            if (!input.allowed || !input.feedback_fresh || !std::isfinite(input.left_speed_dps) ||
+                !std::isfinite(input.right_speed_dps) || !std::isfinite(speed_dps) ||
+                !(dt > 0.0F && dt <= 0.05F))
+            {
+                remaining_ = 0.0F;
+                return 0.0F;
+            }
+            if (input.wheels_requested)
+            {
+                remaining_ = running ? timeoutS : 0.0F;
+                return 0.0F;
+            }
+            if (speed_dps <= releaseDps || remaining_ <= dt)
+            {
+                remaining_ = 0.0F;
+                return 0.0F;
+            }
+            remaining_ -= dt;
+            return -maxCurrentRaw * std::fmin(1.0F, (speed_dps - releaseDps) / (taperDps - releaseDps));
+        }
+
+    private:
+        float remaining_{};
+    };
+
     class Controller
     {
         public:

@@ -36,10 +36,23 @@ namespace
 		return config;
 	}
 
-	/** @brief 模式切换时复位 PID；停机后每周期仍发送零电流槽位。 */
-	void SetMotor(DJI_Motor_s* motor, bool enabled, float speed)
+	/** @brief 模式切换时复位 PID；正常停机短时制动，保护停机直接撤销电流。 */
+	void SetMotor(DJI_Motor_s* motor, bool enabled, float speed, float brakeCurrent)
 	{
 		if (motor == nullptr) return;
+		auto& setting = motor->motor_settings;
+		if (!enabled && brakeCurrent < 0.0F && motor->enabled)
+		{
+			if (setting.close_loop_type != CURRENT_LOOP)
+				motor->controller.speed_PID.Reset();
+			setting.close_loop_type = CURRENT_LOOP;
+			setting.speed = 0.0F;
+			setting.current = brakeCurrent;
+			motor->controller.pid_ref = 0.0F;
+			return;
+		}
+		setting.close_loop_type = SPEED_AND_CURRENT_LOOP;
+		setting.current = 0.0F;
 		if (!enabled)
 		{
 			motor->motor_settings.speed = 0.0F;
@@ -54,6 +67,7 @@ namespace
 
 	void Task(void*)
 	{
+		shoot::WheelBrake brakes[2]{};
 		uint32_t lastTick = osKernelGetTickCount();
 		for (;;)
 		{
@@ -81,10 +95,11 @@ namespace
 				                      angleMath::Fresh(sampleNow, feedback[1].last_update_tick, 30U, frequency),
 			};
 			const auto output = controller.Update(input, now, dt);
-		    //左摩擦使能
-			SetMotor(motors[0], output.wheels_enabled, output.wheel_speed_dps);
-		    //右摩擦使能
-			SetMotor(motors[1], output.wheels_enabled, output.wheel_speed_dps);
+			for (uint8_t i = 0; i < 2; ++i)
+			{
+				const float brake = brakes[i].Update(input, output.wheels_enabled, feedback[i].speed, dt);
+				SetMotor(motors[i], output.wheels_enabled, output.wheel_speed_dps, brake);
+			}
 
 			wheelsReady = output.wheels_ready;
 			feedPermitted = output.feed_permitted;

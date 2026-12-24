@@ -638,6 +638,32 @@ namespace
     {
         using feeder::Trigger;
         using Switch = rc::CH_SW_Status_c;
+        shoot::WheelBrake brake;
+        shoot::ControlInput stop{true, false, 36000, 36000, true};
+        auto coast = [&](float speed) { return brake.Update(stop, false, speed, 0.001F); };
+        auto arm = [&] {
+            stop.wheels_requested = true;
+            Check(brake.Update(stop, true, 36000, 0.001F) == 0, "No braking under power");
+            stop.wheels_requested = false;
+        };
+        Check(coast(36000) == 0, "No braking on boot");
+        arm();
+        Check(coast(36000) == -800 && coast(3000) > -800 && coast(3000) < 0, "Bounded brake tapers");
+        Check(coast(300) == 0 && coast(600) == 0, "No restart after release");
+        arm();
+        Check(coast(-600) == 0, "No reverse drive");
+        arm();
+        stop.allowed = false;
+        Check(coast(36000) == 0, "Emergency stop cancels braking");
+        stop.allowed = true;
+        Check(coast(36000) == 0, "No automatic rearm");
+        arm();
+        stop.feedback_fresh = false;
+        Check(coast(36000) == 0, "Feedback loss cancels braking");
+        stop.feedback_fresh = true;
+        arm();
+        for (int i = 0; i < 8100; ++i) coast(36000);
+        Check(coast(36000) == 0, "Brake timeout");
         shoot::Controller wheels({6000, 6000, 300, 200});
         shoot::ControlInput input{true, true, 6000, 6000, true};
         for (unsigned ms = 0; ms < 1250; ++ms) wheels.Update(input, ms, 0.001F);
