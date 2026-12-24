@@ -38,14 +38,14 @@ namespace feeder
     {
         // 转速统一使用转子 RPM; 角度使用转子度。控制器内部把 RPM 乘 kRpmToDegPerSec 后与反馈比较。
         // 括号内为对应的拨盘槽速/槽数, 仅供机械复核, 不参与计算。
-        float         speed_rpm{7000.8F};                    // 连发转速: 6670.9 RPM ≈ 10 槽/秒 (667 RPM ≈ 1 槽/秒)
+        float         speed_rpm{14000.8F};                    // 连发转速: 6670.9 RPM ≈ 10 槽/秒 (667 RPM ≈ 1 槽/秒)
         float         shot_angle_deg{1.0F * kRotorDegPerSlot}; // 单发推进角 (1 槽)
         float         done_tolerance_deg{50.0F};             // 到位角度容差 (约 0.0125 槽)
         float         done_speed_rpm{33.4F};                 // 到位速度容差 (约 0.05 槽/秒)
         float         stall_speed_rpm{333.5F};               // 堵转判据的速度上限 (约 0.5 槽/秒)
         std::int16_t  stall_current_raw{7500};               // 7.5 A 以上低速才计入堵转，避开正常压弹启动阻力
         std::uint32_t stall_hold_ms{180U};                   // 持续堵转判定时长
-        float         reverse_speed_rpm{9330.9F};             // 反转退弹速度 (约 1.4 槽/秒)
+        float         reverse_speed_rpm{10000.9F};             // 反转退弹速度 (约 1.4 槽/秒)
         std::uint32_t reverse_duration_ms{100U};
         std::uint8_t  max_stall_retries{2U};                 // 连发卡弹自动退弹重试上限；超限后停机待 SWA 回 UP
         float         ramp_s{0.15F};                         // 从静止到巡航的最短时间。

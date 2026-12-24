@@ -1645,7 +1645,15 @@ namespace
             }
             else
             {
-                trigger = feederRequest.Update(allowed, shoot::FeedPermitted(), remote.CH7_SWA_e);
+                // 手动模式：CH6 低档=单发，高档=连发，中位保持上一次模式；SWA 仍负责开火。
+                static bool singleShotMode = false;
+                const float fireModeStick  = rc::Normalize(remote.channels[5]);
+                if (fireModeStick < 0.0F)
+                    singleShotMode = true;
+                else if (fireModeStick > 0.0F)
+                    singleShotMode = false;
+
+                trigger = feederRequest.Update(allowed, shoot::FeedPermitted(), remote.CH7_SWA_e, singleShotMode);
             }
             feeder::Command feederCommand{trigger};
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);//发送开火命令

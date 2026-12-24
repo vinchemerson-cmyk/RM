@@ -7,27 +7,39 @@ namespace shoot
     class FeederRequest
     {
     public:
-        feeder::Trigger Update(bool allowed, bool feedPermitted, rc::CH_SW_Status_c swa)
+        /**
+         * @brief 手动模式：SWA 开火，CH6 选择单发/连发。
+         * @param singleShot true=单发（每次 SWA 下压只出一发），false=连发。
+         */
+        feeder::Trigger Update(bool allowed, bool feedPermitted, rc::CH_SW_Status_c swa, bool singleShot)
         {
             using feeder::Trigger;
             using Switch = rc::CH_SW_Status_c;
             visionArmed_ = false;
             if (!allowed || !feedPermitted)
             {
-                armed_   = false;
-                running_ = false;
+                armed_       = false;
+                running_     = false;
+                singleFired_ = false;
                 return Trigger::Stop;
             }
             if (swa == Switch::UP)
             {
-                armed_   = true;
-                running_ = false;
-                return Trigger::Ready;
+                armed_       = true;
+                running_     = false;
+                singleFired_ = false;
+                // 单发模式用 Stop 预置底盘 fire_armed_，同时保持停机；连发模式用 Ready 武装。
+                return singleShot ? Trigger::Stop : Trigger::Ready;
             }
             if (swa == Switch::DOWN)
             {
                 if (!armed_)
                     return Trigger::Stop;
+                if (singleShot)
+                {
+                    singleFired_ = true; // 同一次下压只触发一发，松开 SWA 后才允许下一发。
+                    return Trigger::Single;
+                }
                 running_ = true;
                 return Trigger::Run;
             }
@@ -36,10 +48,13 @@ namespace shoot
                 // 二档开关拨动途中采样落入中间阈值带时保持当前状态，避免误清武装或打断启动斜坡。
                 if (!armed_)
                     return Trigger::Stop;
+                if (singleShot)
+                    return singleFired_ ? Trigger::Single : Trigger::Stop;
                 return running_ ? Trigger::Run : Trigger::Ready;
             }
-            armed_   = false;
-            running_ = false;
+            armed_       = false;
+            running_     = false;
+            singleFired_ = false;
             return Trigger::Stop;
         }
 
@@ -67,5 +82,6 @@ namespace shoot
         bool armed_{};
         bool running_{};
         bool visionArmed_{};
+        bool singleFired_{};
     };
 }

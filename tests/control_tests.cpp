@@ -697,19 +697,30 @@ namespace
         input.left_speed_dps = input.right_speed_dps = 6000;
         Check(!wheels.Update(input, 2513, 0.001F).feed_permitted, "Wheel restart requires qualification");
         shoot::FeederRequest request;
-        Check(request.Update(true, false, Switch::DOWN) == Trigger::Stop &&
-              request.Update(true, true, Switch::MIDDLE) == Trigger::Stop &&
-              request.Update(true, true, Switch::DOWN) == Trigger::Stop, "No queued startup");
-        Check(request.Update(true, true, Switch::UP) == Trigger::Ready &&
-              request.Update(true, true, Switch::MIDDLE) == Trigger::Ready &&
-              request.Update(true, true, Switch::DOWN) == Trigger::Run &&
-              request.Update(true, true, Switch::MIDDLE) == Trigger::Run &&
-              request.Update(true, dip.feed_permitted, Switch::DOWN) == Trigger::Run,
+        Check(request.Update(true, false, Switch::DOWN, false) == Trigger::Stop &&
+              request.Update(true, true, Switch::MIDDLE, false) == Trigger::Stop &&
+              request.Update(true, true, Switch::DOWN, false) == Trigger::Stop, "No queued startup");
+        Check(request.Update(true, true, Switch::UP, false) == Trigger::Ready &&
+              request.Update(true, true, Switch::MIDDLE, false) == Trigger::Ready &&
+              request.Update(true, true, Switch::DOWN, false) == Trigger::Run &&
+              request.Update(true, true, Switch::MIDDLE, false) == Trigger::Run &&
+              request.Update(true, dip.feed_permitted, Switch::DOWN, false) == Trigger::Run,
               "SWA hysteresis preserves arming and run across transitional MIDDLE frames");
-        Check(request.Update(true, true, Switch::UP) == Trigger::Ready &&
-              request.Update(false, true, Switch::DOWN) == Trigger::Stop &&
-              request.Update(true, true, Switch::MIDDLE) == Trigger::Stop &&
-              request.Update(true, true, Switch::DOWN) == Trigger::Stop, "Recovery needs UP");
+        Check(request.Update(true, true, Switch::UP, false) == Trigger::Ready &&
+              request.Update(false, true, Switch::DOWN, false) == Trigger::Stop &&
+              request.Update(true, true, Switch::MIDDLE, false) == Trigger::Stop &&
+              request.Update(true, true, Switch::DOWN, false) == Trigger::Stop, "Recovery needs UP");
+
+        shoot::FeederRequest single;
+        Check(single.Update(true, true, Switch::UP, true) == Trigger::Stop &&
+              single.Update(true, true, Switch::DOWN, true) == Trigger::Single &&
+              single.Update(true, true, Switch::MIDDLE, true) == Trigger::Single &&
+              single.Update(true, true, Switch::DOWN, true) == Trigger::Single,
+              "Single mode fires once per SWA press");
+        Check(single.Update(true, true, Switch::UP, true) == Trigger::Stop &&
+              single.Update(true, true, Switch::DOWN, true) == Trigger::Single,
+              "Single mode requires SWA release before the next shot");
+        Check(single.Update(false, true, Switch::DOWN, true) == Trigger::Stop, "Single mode stops on lost permission");
 
         feeder::Controller controller;
         feeder::Feedback fb{.angle_deg = -1345.0F};
@@ -723,6 +734,12 @@ namespace
         };
         Check(!step(Trigger::Run, 0).enabled, "Startup with trigger high cannot fire");
         Check(!step(Trigger::Stop, 1).enabled && !step(Trigger::Run, 2).enabled, "Stop cannot arm Run without Ready");
+        feeder::Controller singleController;
+        feeder::Feedback singleFb{.angle_deg = 0.0F};
+        Check(!singleController.Update(Trigger::Stop, true, singleFb, 0, 0.001F).enabled,
+              "Stop arms a queued single shot");
+        const auto singleOut = singleController.Update(Trigger::Single, true, singleFb, 1, 0.001F);
+        Check(singleOut.enabled && singleOut.position_mode, "Single drives one position move");
         start(10);
         constexpr float cruise = feeder::Config{}.speed_rpm * feeder::kRpmToDegPerSec;
         PIDInstance pi;
