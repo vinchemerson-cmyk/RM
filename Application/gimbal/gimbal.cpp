@@ -1566,7 +1566,7 @@ namespace
     }
 
     /** @brief 发布底盘状态，底盘只接收车体指令和实测云台状态。 */
-    void PublishChassisState(const rc::RC_Data_s& remote, bool outputAllowed)
+    void PublishChassisState(const rc::RC_Data_s& remote, bool outputAllowed, bool visionAimAllowed)
     {
         const uint32_t now       = osKernelGetTickCount();
         const uint32_t frequency = osKernelGetTickFreq();
@@ -1633,9 +1633,21 @@ namespace
         }
         if (feederCommandPublisher != nullptr)
         {
-            const bool allowed = outputEnabled && rc::AboveLowPosition(remote.channels[4]);
-            feeder::Command feederCommand{
-                feederRequest.Update(allowed, shoot::FeedPermitted(), remote.CH7_SWA_e)};
+            const bool    allowed = outputEnabled && rc::AboveLowPosition(remote.channels[4]);
+            feeder::Trigger trigger = feeder::Trigger::Stop;
+            if (visionAimAllowed)
+            {
+                // 自瞄模式：拨弹盘由视觉 0x10 帧的 fire_flag 控制；视觉失效立即停止。
+                const auto visionState = vision::LatestAimState();
+                trigger = feederRequest.UpdateVision(
+                    allowed && visionState.gimbal_fresh && visionState.track_active,
+                    shoot::FeedPermitted(), visionState.fire_flag);
+            }
+            else
+            {
+                trigger = feederRequest.Update(allowed, shoot::FeedPermitted(), remote.CH7_SWA_e);
+            }
+            feeder::Command feederCommand{trigger};
             (void)PubPushMessageAt(feederCommandPublisher, &feederCommand, now);//发送开火命令
         }
         if (yawFollowPublisher != nullptr)
@@ -1870,7 +1882,7 @@ namespace
                 }
             }
             if constexpr (InfantryInitialization::ENABLE_INTERBOARD)
-                PublishChassisState(remote, outputAllowed);
+                PublishChassisState(remote, outputAllowed, visionAimAllowed);
             PublishYawControlSnapshot();
             PublishAimPitchControlSnapshot();
             PublishFoldingPitchControlSnapshot();

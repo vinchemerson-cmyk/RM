@@ -11,6 +11,7 @@ namespace shoot
         {
             using feeder::Trigger;
             using Switch = rc::CH_SW_Status_c;
+            visionArmed_ = false;
             if (!allowed || !feedPermitted)
             {
                 armed_   = false;
@@ -42,8 +43,29 @@ namespace shoot
             return Trigger::Stop;
         }
 
+        /**
+         * @brief 自瞄模式下由视觉 0x10 帧的 fire_flag 驱动拨弹盘。
+         * @note 首次先发 Ready 完成底盘武装；fire 撤销或链路失效时发 Stop/Ready，底盘立即停机。
+         */
+        feeder::Trigger UpdateVision(bool allowed, bool feedPermitted, bool fire)
+        {
+            using feeder::Trigger;
+            armed_   = false;
+            running_ = false;
+            if (!allowed || !feedPermitted)
+            {
+                visionArmed_ = false;
+                return Trigger::Stop;
+            }
+            if (fire && visionArmed_)
+                return Trigger::Run;
+            visionArmed_ = true;
+            return Trigger::Ready;
+        }
+
     private:
         bool armed_{};
         bool running_{};
+        bool visionArmed_{};
     };
 }

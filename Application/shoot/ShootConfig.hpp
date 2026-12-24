@@ -13,13 +13,13 @@ namespace shoot
 	inline constexpr bool             kRightReverse      = false;
 	inline constexpr bool             kLeftReverse       = true;
 	inline constexpr ControlConfig    kControlConfig{
-		.wheel_speed_dps           = 36000.0F, // 转子 6000 RPM。
-		.wheel_acceleration_dps2   = 26000.0F, // 约 4333 RPM/s。
+		.wheel_speed_dps           = 36000.0F, // 三电机联调：转子 1000 RPM，不使用发射用 6000 RPM。
+		.wheel_acceleration_dps2   = 26000.0F, // 1000 RPM/s。
 		.wheel_ready_tolerance_dps = 300.0F,
 	};
 	inline constexpr PID_Init_Config_s kWheelSpeedPid{
-		.kp           = 1.80F, .ki              = 3.50F, .kd = 0.0F,
-		.output_min   = -10000.0F, .output_max   = 10000.0F,
-		.integral_min = -2000.0F, .integral_max = 2000.0F,
+		.kp           = 1.0F, .ki              = 0.0F, .kd = 0.0F,
+		.output_min   = -8000.0F, .output_max   = 8000.0F,
+		.integral_min = -4000.0F, .integral_max = 4000.0F,
 	};
 }
