@@ -64,7 +64,6 @@ inline constexpr float kC620CurrentCommandPerAmp = 16384.0F / 20.0F;
 // 四个条目都必须填实物数据；当前空条目会值初始化为NONE/0/false/0，不是自动分配电调ID。
 inline constexpr std::array<ChassisWheelHardware, chassis::kWheelCount>
 kChassisWheels{
-    //todo:
     {
         {
             //FL左前
