@@ -14,7 +14,7 @@ namespace shoot
 	inline constexpr bool             kLeftReverse       = true;
 	inline constexpr ControlConfig    kControlConfig{
 		.wheel_speed_dps           = 36000.0F, // 三电机联调：转子 1000 RPM，不使用发射用 6000 RPM。
-		.wheel_acceleration_dps2   = 26000.0F, // 1000 RPM/s。
+		.wheel_acceleration_dps2   = 20000.0F, // 1000 RPM/s。
 		.wheel_ready_tolerance_dps = 300.0F,
 	};
 	inline constexpr PID_Init_Config_s kWheelSpeedPid{

@@ -739,7 +739,13 @@ namespace
         Check(!singleController.Update(Trigger::Stop, true, singleFb, 0, 0.001F).enabled,
               "Stop arms a queued single shot");
         const auto singleOut = singleController.Update(Trigger::Single, true, singleFb, 1, 0.001F);
-        Check(singleOut.enabled && singleOut.position_mode, "Single drives one position move");
+        Check(singleOut.enabled && !singleOut.position_mode && singleOut.speed_dps > 0.0F,
+              "Single drives a fixed-speed move");
+        singleFb.angle_deg += feeder::Config{}.shot_angle_deg;
+        singleFb.speed_dps = 0.0F;
+        const auto singleDone = singleController.Update(Trigger::Single, true, singleFb, 2, 0.001F);
+        Check(!singleDone.enabled && singleDone.state == feeder::State::Idle,
+              "Single completes within tolerance");
         start(10);
         constexpr float cruise = feeder::Config{}.speed_rpm * feeder::kRpmToDegPerSec;
         PIDInstance pi;

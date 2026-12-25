@@ -49,6 +49,8 @@ namespace feeder
         std::uint32_t reverse_duration_ms{100U};
         std::uint8_t  max_stall_retries{2U};                 // 连发卡弹自动退弹重试上限；超限后停机待 SWA 回 UP
         float         ramp_s{0.15F};                         // 从静止到巡航的最短时间。
+        float         single_speed_rpm{3335.0F};             // 单发巡航转速: 转子半速, 约 5 槽/秒。
+        float         single_approach_s{0.06F};              // 单发末段位置误差转速度的时间常数。
     };
 
     struct Feedback
@@ -94,7 +96,8 @@ namespace feeder
             {
                 Output output{};
                 if (!allowed || !std::isfinite(dt_s) || dt_s <= 0.0F || dt_s > 0.1F ||
-                    !std::isfinite(feedback.speed_dps) || !std::isfinite(feedback.angle_deg))
+                    !std::isfinite(feedback.speed_dps) || !std::isfinite(feedback.angle_deg) ||
+                    !(config_.single_speed_rpm > 0.0F) || !(config_.single_approach_s > 0.0F))
                 {
                     Reset();
                     return output;
@@ -195,17 +198,25 @@ namespace feeder
                 }
                 previous_trigger_ = trigger;
 
+                if (state_ == State::Single)
+                {
+                    // 固定巡航速度推进一槽，末段按剩余角线性收敛，避免位置环增益过低导致爬行。
+                    const float remaining = target_angle_ - feedback.angle_deg;
+                    target_speed_ = std::fmin(config_.single_speed_rpm * kRpmToDegPerSec,
+                                              std::fmax(0.0F, remaining / config_.single_approach_s));
+                }
+
                 if (state_ == State::Single &&
-                    std::fabs(target_angle_ - feedback.angle_deg) <= config_.done_tolerance_deg &&
+                    target_angle_ - feedback.angle_deg <= config_.done_tolerance_deg &&
                     std::fabs(feedback.speed_dps) <= done_speed_dps)
                 {
                     state_          = State::Idle;
+                    target_speed_   = 0.0F;
                     stall_tracking_ = false;
                 }
 
                 const bool moving = state_ == State::Continuous ||
-                                    (state_ == State::Single &&
-                                     std::fabs(target_angle_ - feedback.angle_deg) > config_.done_tolerance_deg);
+                                    (state_ == State::Single && target_speed_ > stall_speed_dps);
                 const bool stalled = moving &&
                                      std::fabs(feedback.speed_dps) < stall_speed_dps &&
                                      std::abs(static_cast<std::int32_t>(feedback.current_raw)) >= config_.
@@ -238,11 +249,11 @@ namespace feeder
                 output.state   = state_;
                 output.enabled = state_ == State::Single || state_ == State::Continuous ||
                                  state_ == State::Reversing;
-                output.position_mode = state_ == State::Single;
+                output.position_mode = false;
                 output.angle_deg     = target_angle_;
                 output.speed_dps     = state_ == State::Reversing
                                            ? -reverse_dps
-                                           : state_ == State::Continuous
+                                           : (state_ == State::Continuous || state_ == State::Single)
                                            ? target_speed_
                                            : 0.0F;
                 return output;
