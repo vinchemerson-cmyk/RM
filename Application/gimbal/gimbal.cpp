@@ -1222,8 +1222,13 @@ namespace
                                                  ? (levelGravityDeg + kAimPitchUnfoldedMaxDeg)
                                                  : 30.0F;
                         const float clampedImuDeg = std::clamp(visionState.pitch_deg, minImu, maxImu);
-                        float desiredMotorDeg = feedback.total_angle_deg +
-                                                (clampedImuDeg - sample.pitch_deg) *
+                        // 视觉 pitch 直接作为绝对对地目标：展开位(raw=kAimPitchUnfoldedRaw)为 0° 水平基准，
+                        // 不再与当前 IMU 实测俯仰 sample.pitch_deg 做差。
+                        const float unfoldedOffsetDeg =
+                            static_cast<float>(MotorEncoderDelta(kAimPitchUnfoldedRaw, feedback.raw_angle)) *
+                            gimbal::kPitchCountToDeg * (reverse ? -1.0F : 1.0F);
+                        float desiredMotorDeg = feedback.total_angle_deg - unfoldedOffsetDeg +
+                                                (clampedImuDeg - levelGravityDeg) *
                                                     static_cast<float>(kPlatformMotorToPitchSign) *
                                                     kAimPitchMotorDegPerImuDeg;
                         if (imuMotorTargetBounds.has_value())
