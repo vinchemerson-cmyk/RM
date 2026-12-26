@@ -427,7 +427,9 @@ namespace gimbal::sysid
                         {
                             if (!ladrc.IsConfigured())
                                 return Abort(AbortReason::Config, lqi, ladrc);
-                            torqueNm     = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm);
+                            const float mitKdPerDps = std::fmax(0.0F, cfg.mit_kd) * 0.01745329252F;
+                            torqueNm     = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm,
+                                                        mitKdPerDps, speed_dps);
                             targetVelDps = ladrc.TrackingVelocity();
                         }
                         else
@@ -495,17 +497,20 @@ namespace gimbal::sysid
                         {
                             if (!ladrc.IsConfigured())
                                 return Abort(AbortReason::Config, lqi, ladrc);
+                            const float mitKdPerDps = std::fmax(0.0F, cfg.mit_kd) * 0.01745329252F;
                             if (cfg.sine_use_feedforward != 0U)
                             {
                                 // 已知重力 + 摩擦补偿走 gravity 通道，避免 ESO 重复估计已抵消的阻力矩。
                                 torqueNm = ladrc.UpdateTrajectory(
                                     targetDeg, ctrlRef.vel_dps, scaledAccel,
-                                    angle_deg, dt_s, 0.0F, gravityNm + fricFfNm);
+                                    angle_deg, dt_s, 0.0F, gravityNm + fricFfNm,
+                                    mitKdPerDps, speed_dps);
                                 targetVelDps = ctrlRef.vel_dps;
                             }
                             else
                             {
-                                torqueNm     = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm);
+                                torqueNm     = ladrc.Update(targetDeg, angle_deg, dt_s, 0.0F, gravityNm,
+                                                            mitKdPerDps, speed_dps);
                                 targetVelDps = ladrc.TrackingVelocity();
                             }
                         }

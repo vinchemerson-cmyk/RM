@@ -95,7 +95,7 @@ void InfantryInit()
     }
 
     if constexpr (InfantryInitialization::ENABLE_EXAMEN_IMU)
-        imu::examen::CreateTask(InfantryInitialization::kBoardRole == InfantryInitialization::BoardRole::Chassis);
+        imu::examen::CreateTask(true);
 
     // 云台任务运行时每周期查询遥控和急停状态。
     if constexpr (InfantryInitialization::ENABLE_GIMBAL)

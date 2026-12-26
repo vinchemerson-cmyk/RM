@@ -79,7 +79,7 @@ inline constexpr bool kYawUseExamenInGimbalFrame = InfantryInitialization::ENABL
 // 视觉自瞄 0x10 接管云台 Yaw / 小 Pitch 跟踪总开关（不影响摩擦轮/发射机构）。
 inline constexpr bool  kEnableVisionGimbalControl          = InfantryInitialization::ENABLE_VISION_COMM;
 inline constexpr float kYawVisionAccelFeedforwardNmPerDps2 = 0.0010F;
-inline constexpr float kAimPitchVisionAccelScale           = 0.20F;
+inline constexpr float kAimPitchVisionAccelScale           = 1.00F;
 inline constexpr float kAimPitchVisionCoulombNm            = 0.04F;
 inline constexpr float kAimPitchVisionViscousNmPerDps      = 0.0060F;
 inline constexpr bool kAimPitchPositionMode     = true;  // 当前使用 LQI 位置目标；松杆保持。
@@ -255,13 +255,13 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
 inline constexpr float kYawMitKd                  = 2.50F; // Yaw 退化为编码器/里程计闭环时的 20 kHz 电机端阻尼 N·m/(rad/s)
-inline constexpr float kYawInertialMitKd          = 0.40F; // Yaw EXAMEN 惯性闭环下的轻电机阻尼（兼顾高频裕度并解耦底盘 4.8 Hz 晃动）
-inline constexpr float kYawInertialSpeedGainNmPerDps = 0.048F; // Yaw EXAMEN 惯性“天钩”对地速度阻尼 N·m/(°/s)，压制 4.8 Hz 晃动与甩杆超速
+inline constexpr float kYawInertialMitKd          = 0.45F; // Yaw EXAMEN 惯性闭环下的轻电机阻尼（兼顾高频裕度并解耦底盘 4.8 Hz 晃动）
+inline constexpr float kYawInertialSpeedGainNmPerDps = 0.062F; // Yaw EXAMEN A2 原生陀螺对地天钩阻尼 N·m/(°/s)，压制 9.6 Hz 余振与 4.8 Hz 晃动
 inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
 inline constexpr float kAimPitchPresetMitKd         = 0.65F; // 小 Pitch 折叠/展开与端点调平电机端 20 kHz 无源阻尼 N·m/(rad/s)
 inline constexpr float kFoldingPitchTorqueLimitNm   = 25.0F; // 大 Pitch DM4340 峰值限幅（驱动器 TMAX 已设为 ±28 N·m）
-inline constexpr float kFoldingPitchMitKd           = 0.80F; // 电机端 20 kHz 阻尼 N·m/(rad/s)
+inline constexpr float kFoldingPitchMitKd           = 1.60F; // 电机端 20 kHz 零延迟抗冲击阻尼 N·m/(rad/s)
 static_assert(kGimbalTorqueLimitNm > 0.0F && kGimbalTorqueLimitNm <= 10.0F &&
               kYawMitKd >= 0.0F && kYawMitKd <= 5.0F &&
               kYawInertialMitKd >= 0.0F && kYawInertialMitKd <= 5.0F &&
@@ -279,15 +279,15 @@ static_assert(kAimPitchHorizontalTorqueNm > -kAimPitchTorqueLimitNm &&
               kAimPitchGravitySineTorqueNm > -kAimPitchTorqueLimitNm &&
               kAimPitchGravitySineTorqueNm < kAimPitchTorqueLimitNm);
 
-/** @brief 小 Pitch LADRC 默认参数（真实 1:1 角度单位：高刚度 + TD 整形 + 电机端 20 kHz 无源阻尼，等效刚度 2.15 N·m/deg，全 10.0 N·m 峰值抗扰）。 */
+/** @brief 小 Pitch LADRC 默认参数（真实 1:1 角度单位：实测 b0≈5000 °/(s²·N·m)，等效刚度 1.81 N·m/deg，高频阻尼由 20 kHz 电机端 mit_kd=1.25 承担并回灌观测器）。 */
 inline constexpr bool  kAimPitchUseLadrcByDefault     = true;
-inline constexpr float kAimPitchLadrcOmegaCRadS       = 36.0F;
-inline constexpr float kAimPitchLadrcOmegaORadS       = 64.0F;
-inline constexpr float kAimPitchLadrcB0               = 603.0F;
-inline constexpr float kAimPitchLadrcDisturbanceLimit = 6030.0F;
+inline constexpr float kAimPitchLadrcOmegaCRadS       = 95.0F;
+inline constexpr float kAimPitchLadrcOmegaORadS       = 100.0F;
+inline constexpr float kAimPitchLadrcB0               = 5000.0F;
+inline constexpr float kAimPitchLadrcDisturbanceLimit = 6000.0F; // ±1.2 N·m 等效扰动抗饱和限幅，消除残差并杜绝强冲击积分反扑。
 inline constexpr float kAimPitchLadrcTdMaxSpeedDps    = 330.0F;
 inline constexpr float kAimPitchLadrcTdMaxAccelDps2   = 4000.0F; // 约 66% 峰值力矩，满杆松手 ~75 ms 干脆刹停且无超调。
-inline constexpr float kAimPitchLadrcMitKd             = 0.45F;
+inline constexpr float kAimPitchLadrcMitKd             = 1.25F;
 static_assert(kAimPitchLadrcOmegaCRadS > 0.0F && kAimPitchLadrcOmegaORadS > 0.0F &&
               kAimPitchLadrcOmegaORadS * kGimbalControlPeriodS <= 0.25F &&
               kAimPitchLadrcB0 > 0.0F && kAimPitchLadrcDisturbanceLimit > 0.0F &&
@@ -346,9 +346,9 @@ inline constexpr LQI_Init_Config_s kAimPitchLqiConfig{
 };
 
 inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
-    .k_angle            = 1.20F,
-    .k_speed            = 0.075F,
-    .k_integral         = 0.40F,
+    .k_angle            = 2.20F,
+    .k_speed            = 0.050F,
+    .k_integral         = 0.90F,
     .q_angle            = 0.04F,
     .q_speed            = 0.000278F,
     .q_integral         = 0.01F,
@@ -356,14 +356,14 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .sample_period_s    = kGimbalControlPeriodS,
     .output_min_a       = -kFoldingPitchTorqueLimitNm,
     .output_max_a       = kFoldingPitchTorqueLimitNm,
-    .integral_min_deg_s = -10.0F,
-    .integral_max_deg_s = 10.0F
+    .integral_min_deg_s = -4.0F,
+    .integral_max_deg_s = 4.0F
 };
 
-// yaw 配置（EXAMEN 惯性闭环时主阻尼由对地天钩阻尼 kYawInertialSpeedGainNmPerDps = 0.048 + 轻电机阻尼 kYawInertialMitKd = 0.40 承担，
+// yaw 配置（EXAMEN A2 惯性闭环时主阻尼由对地天钩阻尼 kYawInertialSpeedGainNmPerDps = 0.062 + 轻电机阻尼 kYawInertialMitKd = 0.45 承担，
 // 退化为编码器/里程计闭环时保持 k_speed = 0.012 + kYawMitKd = 2.50 避开 25 Hz 抖振；小幅抗饱和积分最大 ±0.6 N·m 消除静摩擦静差）；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
-    .k_angle            = 0.90F,
+    .k_angle            = 1.00F,
     .k_speed            = 0.012F,
     .k_integral         = 0.20F,
     .q_angle            = 0.12F,

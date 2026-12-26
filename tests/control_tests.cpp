@@ -1481,6 +1481,46 @@ namespace
         Check(peakReturnDps < 600.0F, "Release from prolonged push keeps return speed bounded");
         Check(maxOvershootDeg < 10.0F, "Release from -80 deg push does not slingshot past initial target");
         Near(pushAngle, 0.0F, 0.25F, "Release from prolonged push settles cleanly at 0 deg");
+
+        // Verify ESO-aware MIT Kd damping + tuned b0=5000 rejects a 6 Nm shock without rebound or 23.7 Hz flutter.
+        LADRCInstance shockLadrc;
+        Check(shockLadrc.Configure({
+                  .omega_o_rad_s     = 100.0F,
+                  .omega_c_rad_s     = 95.0F,
+                  .b0                = 5000.0F,
+                  .sample_period_s   = 0.001F,
+                  .output_min        = -10.0F,
+                  .output_max        = 10.0F,
+                  .disturbance_limit = 6000.0F,
+                  .td_max_speed      = 330.0F,
+                  .td_max_accel      = 4000.0F,
+              }),
+              "Configure AimPitch b0=5000 LADRC for shock test");
+        constexpr float kNewMitKdPerDps = 1.25F * 0.01745329252F;
+        float shockDeg = 0.0F, shockDps = 0.0F, minAfterPeak = 1e9F;
+        for (int ms = 0; ms < 600; ++ms)
+        {
+            const float u = shockLadrc.Update(0.0F, shockDeg, 0.001F, 0.0F, 0.0F, kNewMitKdPerDps, shockDps);
+            const float dExt = (ms >= 50 && ms < 80) ? 6.0F : 0.0F;
+            const float netTq = std::clamp(u - kNewMitKdPerDps * shockDps, -10.0F, 10.0F) + dExt + 0.35F;
+            shockDps += 5300.0F * netTq * 0.001F;
+            shockDeg += shockDps * 0.001F;
+            if (ms > 100)
+                minAfterPeak = std::min(minAfterPeak, shockDeg);
+        }
+        Check(minAfterPeak > -0.10F, "ESO-aware MIT Kd eliminates negative rebound after 6 Nm shock");
+        Near(shockDeg, 0.0F, 0.02F, "ESO rejects 0.35 Nm steady bias with zero tail oscillation");
+
+        // Verify InertialYawRateResolver uses ZYX A2 gyro rate and falls back safely if polarity mismatches.
+        gimbal::InertialYawRateResolver yawResolver;
+        const float tiltedRate = yawResolver.Resolve(true, 10U, 0.0F, 30.0F, 0.0F, 86.60254F, 98.0F, 1.0F);
+        Near(tiltedRate, 100.0F, 0.05F, "ZYX world yaw rate divides body Z rate by cos(30 deg)");
+        for (std::uint32_t tick = 20U; tick < 24U; ++tick)
+            (void)yawResolver.Resolve(true, tick, 0.0F, 0.0F, 0.0F, -60.0F, 60.0F, 1.0F);
+        Check(yawResolver.GyroRejected(), "Sustained opposite-polarity A2 gyro latches safe fallback");
+        Near(yawResolver.Resolve(true, 30U, 0.0F, 0.0F, 0.0F, -60.0F, 42.0F, 1.0F), 42.0F, 1e-4F,
+             "Latched fallback returns A3 Euler rate");
+
     }
 
     void SineTracking()

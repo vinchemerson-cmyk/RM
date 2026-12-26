@@ -27,6 +27,77 @@ namespace gimbal
         return {.heading_deg = angleMath::Wrap180(bodyDeg + relativeDeg), .rate_dps = bodyRateDps + relativeRateDps};
     }
 
+    /** @brief ZYX 欧拉运动学：将随枪管俯仰/横滚的 IMU 本体系角速度 (deg/s) 投影为世界系航向导数 (deg/s)。 */
+    inline bool WorldYawRateFromBodyGyroDps(float rollDeg, float pitchDeg, float bodyRateYDps, float bodyRateZDps,
+                                            float& worldYawRateDps)
+    {
+        if (!std::isfinite(rollDeg) || !std::isfinite(pitchDeg) ||
+            !std::isfinite(bodyRateYDps) || !std::isfinite(bodyRateZDps) ||
+            std::fabs(pitchDeg) >= 85.0F)
+        {
+            return false;
+        }
+        const float rollRad  = rollDeg * angleMath::kDegToRad;
+        const float pitchRad = pitchDeg * angleMath::kDegToRad;
+        const float cosPitch = std::cos(pitchRad);
+        if (std::fabs(cosPitch) < 1e-3F)
+            return false;
+        worldYawRateDps = (std::sin(rollRad) * bodyRateYDps + std::cos(rollRad) * bodyRateZDps) / cosPitch;
+        return std::isfinite(worldYawRateDps) && std::fabs(worldYawRateDps) <= 3600.0F;
+    }
+
+    /**
+     * @brief 优先使用 EXAMEN A2 原生陀螺仪解算低延迟对地偏航角速度；若 A2 离线或极性持续异常则平滑回退至 A3 差分。
+     */
+    class InertialYawRateResolver
+    {
+    public:
+        void Reset()
+        {
+            mismatch_frames_  = 0U;
+            last_gyro_tick_   = 0U;
+            gyro_rejected_    = false;
+        }
+
+        float Resolve(bool gyroFresh, uint32_t gyroTick, float rollDeg, float pitchDeg,
+                      float bodyRateYDps, float bodyRateZDps, float eulerRateDps, float yawToHeadingSign)
+        {
+            if (!gyroFresh || gyro_rejected_)
+                return eulerRateDps;
+            float rawGyroWorldDps = 0.0F;
+            if (!WorldYawRateFromBodyGyroDps(rollDeg, pitchDeg, bodyRateYDps, bodyRateZDps, rawGyroWorldDps))
+                return eulerRateDps;
+            const float signedGyroDps = yawToHeadingSign * rawGyroWorldDps;
+            if (gyroTick != last_gyro_tick_)
+            {
+                last_gyro_tick_ = gyroTick;
+                if (std::fabs(eulerRateDps) >= 25.0F && std::fabs(signedGyroDps) >= 25.0F)
+                {
+                    if (signedGyroDps * eulerRateDps < 0.0F)
+                    {
+                        if (++mismatch_frames_ >= 4U)
+                        {
+                            gyro_rejected_ = true;
+                            return eulerRateDps;
+                        }
+                    }
+                    else
+                    {
+                        mismatch_frames_ = 0U;
+                    }
+                }
+            }
+            return signedGyroDps;
+        }
+
+        [[nodiscard]] bool GyroRejected() const { return gyro_rejected_; }
+
+    private:
+        uint32_t mismatch_frames_{};
+        uint32_t last_gyro_tick_{};
+        bool     gyro_rejected_{};
+    };
+
     /** @brief 将惯性/世界系航向目标投影到底盘轮式里程计坐标系，保持跟随目标对齐且不受单轴扰动误触发。 */
     inline float ProjectOdometryFollowTargetDeg(float odometryWorldHeadingDeg, float targetHeadingDeg,
                                                 float actualHeadingDeg)

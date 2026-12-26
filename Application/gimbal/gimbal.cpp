@@ -128,8 +128,10 @@ namespace
     struct YawAttitude : imu::examen::EulerSample
     {
         bool heading_valid{};
+        bool using_gyro_rate{};
     };
-    YawAttitude yawControlAttitude{};
+    YawAttitude                    yawControlAttitude{};
+    gimbal::InertialYawRateResolver yawRateResolver{};
     gimbal::YawFeedbackSource yawFeedbackSource{gimbal::YawFeedbackSource::MotorEncoder};
     uint32_t                  yawReferenceEpoch{};
     uint16_t                  yawOdometryEpoch{};
@@ -410,22 +412,32 @@ namespace
         const bool gimbalFrameMode = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::GimbalFrame;
         const bool worldFrameMode  = !homing && !kChassisWheelTestEnabled && mode == chassis::Mode::WorldFrame;
         const bool compensateChassisYaw = spinMode || gimbalFrameMode;
+        const uint32_t now              = osKernelGetTickCount();
+        const uint32_t frequency        = osKernelGetTickFreq();
         imu::examen::EulerSample euler{};
+        imu::examen::AngularRateSample angularRate{};
         const bool wantExamenAttitude = (kYawUseExamenDuringSpin && spinMode) ||
                                         (kYawUseExamenInGimbalFrame && (gimbalFrameMode || worldFrameMode));
         const bool attitudeAvailable  = wantExamenAttitude && imu::examen::LatestEuler(euler);
+        const bool gyroAvailable      = attitudeAvailable && imu::examen::LatestAngularRate(angularRate) &&
+                                        angleMath::Fresh(now, angularRate.tick, kYawAttitudeTimeoutMs, frequency);
         if (attitudeAvailable)
         {
+            const float eulerRateDps            = kExamenYawToHeadingSign * euler.heading_rate_dps;
+            const float resolvedRateDps         = yawRateResolver.Resolve(
+                gyroAvailable, angularRate.tick, euler.roll_deg, euler.pitch_deg,
+                angularRate.body_dps[1], angularRate.body_dps[2], eulerRateDps, kExamenYawToHeadingSign);
             yawControlAttitude                  = {};
             yawControlAttitude.roll_deg         = euler.roll_deg;
             yawControlAttitude.pitch_deg        = euler.pitch_deg;
             yawControlAttitude.yaw_deg          = kExamenYawToHeadingSign * euler.yaw_deg;
             yawControlAttitude.heading_deg      = kExamenYawToHeadingSign * euler.heading_deg;
-            yawControlAttitude.heading_rate_dps = kExamenYawToHeadingSign * euler.heading_rate_dps;
+            yawControlAttitude.heading_rate_dps = resolvedRateDps;
             yawControlAttitude.reference_epoch  = euler.reference_epoch;
             yawControlAttitude.tick             = euler.tick;
             yawControlAttitude.valid            = true;
             yawControlAttitude.heading_valid    = std::fabs(euler.pitch_deg) < 85.0F;
+            yawControlAttitude.using_gyro_rate  = gyroAvailable && !yawRateResolver.GyroRejected();
         }
         else
         {
@@ -433,8 +445,6 @@ namespace
         }
         const auto feedback         = FeedbackSnapshot(*yawMotor);
         yawControlFeedback          = feedback;
-        const uint32_t now          = osKernelGetTickCount();
-        const uint32_t frequency    = osKernelGetTickFreq();
         const bool     encoderFresh = feedback.angle_initialized &&
                                       angleMath::Fresh(now, feedback.last_update_tick, kYawEncoderTimeoutMs,
                                                        frequency) &&
@@ -810,18 +820,19 @@ namespace
                                         ? kYawTargetSpeedFeedforwardNmPerDps * yawControlTargetSpeedDps
                                         : (motor == aimpitchMotor ? pitchGravityNm : 0.0F);
         const bool useAimLadrc = motor == aimpitchMotor && aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
-        const float torqueNm = useAimLadrc
-                                   ? aim_pitchLadrc.Update(targetAngleDeg, feedback.total_angle_deg,
-                                                           dt_s, 0.0F, pitchGravityNm)
-                                   : lqi.Update(targetAngleDeg, feedback.total_angle_deg,
-                                                feedback.speed_dps, dt_s, feedforwardNm);
+        const float aimMitKd   = useAimLadrc ? std::fmax(0.0F, ReadSysIdConfig().mit_kd) : 0.0F;
+        const float torqueNm   = useAimLadrc
+                                     ? aim_pitchLadrc.Update(targetAngleDeg, feedback.total_angle_deg,
+                                                             dt_s, 0.0F, pitchGravityNm,
+                                                             aimMitKd * angleMath::kDegToRad, feedback.speed_dps)
+                                     : lqi.Update(targetAngleDeg, feedback.total_angle_deg,
+                                                  feedback.speed_dps, dt_s, feedforwardNm);
         if (motor == aimpitchMotor)
         {
-            const float mitKd = useAimLadrc ? std::fmax(0.0F, ReadSysIdConfig().mit_kd) : 0.0F;
             const float mitSpeedRadS = useAimLadrc
                                            ? aim_pitchLadrc.TrackingVelocity() * angleMath::kDegToRad
                                            : 0.0F;
-            DMMotorSetMITDamping(motor, mitKd);
+            DMMotorSetMITDamping(motor, aimMitKd);
             DMMotorSetMITSpeed(motor, mitSpeedRadS);
         }
         else if (motor == foldingpitchMotor)
@@ -1259,12 +1270,13 @@ namespace
                         return PlatformPitchStatus::Limited;
                     }
                     aimControlTargetSpeedDps = traj.vel_dps;
+                    const float mitKd = std::fmax(0.0F, ReadSysIdConfig().mit_kd);
                     const float frictionFfNm = gimbal::sine::FrictionFeedforwardNm(
                         traj.vel_dps, kAimPitchVisionCoulombNm, kAimPitchVisionViscousNmPerDps);
                     const float torqueNm = aim_pitchLadrc.UpdateTrajectory(
                         aim_pitchTarget.Target(), traj.vel_dps, traj.accel_dps2 * kAimPitchVisionAccelScale,
-                        feedback.total_angle_deg, dt_s, frictionFfNm, gravityNm);
-                    const float mitKd = std::fmax(0.0F, ReadSysIdConfig().mit_kd);
+                        feedback.total_angle_deg, dt_s, frictionFfNm, gravityNm,
+                        mitKd * angleMath::kDegToRad, feedback.speed_dps);
                     DMMotorSetMITDamping(&motor, mitKd);
                     DMMotorSetMITSpeed(&motor, traj.vel_dps * angleMath::kDegToRad);
                     DMMotorSetMITTorque(&motor, torqueNm);

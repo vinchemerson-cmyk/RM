@@ -110,10 +110,12 @@ float LADRCInstance::BrakingStopTarget() const
 	return td_r1_;
 }
 
-float LADRCInstance::Update(float target, float measurement, float dt_s, float feedforward, float gravity)
+float LADRCInstance::Update(float target, float measurement, float dt_s, float feedforward, float gravity,
+							float external_damping_u_per_vel, float measured_vel)
 {
 	const bool inputsValid = configured_ && Finite(target) && Finite(measurement) &&
 							 Finite(feedforward) && Finite(gravity) &&
+							 Finite(external_damping_u_per_vel) && Finite(measured_vel) &&
 							 Finite(dt_s) && dt_s > 0.0F &&
 							 dt_s <= config_.sample_period_s * kMaxDtRatio &&
 							 config_.omega_o_rad_s * dt_s <= kMaxObserverBandwidthProduct;
@@ -146,15 +148,18 @@ float LADRCInstance::Update(float target, float measurement, float dt_s, float f
 		td_r2_ = 0.0F;
 	}
 
-	return StepObserverAndControl(td_r1_, td_r2_, tdAccel, useTd, measurement, dt_s, feedforward, gravity);
+	return StepObserverAndControl(td_r1_, td_r2_, tdAccel, useTd, measurement, dt_s, feedforward, gravity,
+								  external_damping_u_per_vel, measured_vel);
 }
 
 float LADRCInstance::UpdateTrajectory(float target_pos, float target_vel, float target_accel,
-									  float measurement, float dt_s, float feedforward, float gravity)
+									  float measurement, float dt_s, float feedforward, float gravity,
+									  float external_damping_u_per_vel, float measured_vel)
 {
 	const bool inputsValid = configured_ && Finite(target_pos) && Finite(target_vel) &&
 							 Finite(target_accel) && Finite(measurement) &&
 							 Finite(feedforward) && Finite(gravity) &&
+							 Finite(external_damping_u_per_vel) && Finite(measured_vel) &&
 							 Finite(dt_s) && dt_s > 0.0F &&
 							 dt_s <= config_.sample_period_s * kMaxDtRatio &&
 							 config_.omega_o_rad_s * dt_s <= kMaxObserverBandwidthProduct;
@@ -174,11 +179,13 @@ float LADRCInstance::UpdateTrajectory(float target_pos, float target_vel, float 
 	td_r1_ = target_pos;
 	td_r2_ = target_vel;
 	const bool capPosVel = config_.td_max_speed > 0.0F;
-	return StepObserverAndControl(td_r1_, td_r2_, target_accel, capPosVel, measurement, dt_s, feedforward, gravity);
+	return StepObserverAndControl(td_r1_, td_r2_, target_accel, capPosVel, measurement, dt_s, feedforward, gravity,
+								  external_damping_u_per_vel, measured_vel);
 }
 
 float LADRCInstance::StepObserverAndControl(float ref_pos, float ref_vel, float ref_accel, bool cap_pos_vel,
-											float measurement, float dt_s, float feedforward, float gravity)
+											float measurement, float dt_s, float feedforward, float gravity,
+											float external_damping_u_per_vel, float measured_vel)
 {
 	const float error = z1_ - measurement;
 	const float dz1   = z2_ - beta1_ * error;
@@ -217,8 +224,12 @@ float LADRCInstance::StepObserverAndControl(float ref_pos, float ref_vel, float 
 	}
 	u = Clamp(u, config_.output_min, config_.output_max);
 
-	// 饱和后必须把"真正施加的净控制输出"回灌给观测器，并扣除已建模重力项，避免 z3 重复补偿。
-	u_previous_     = u - gravity;
+	// 饱和后必须把"真正施加的净控制输出"（含驱动器侧已知 20 kHz MIT 速度阻尼力矩）回灌给观测器，
+	// 并扣除已建模重力项，避免 z3 与电机端 MIT Kd 互搏或重复补偿重力。
+	const float extDampingU = external_damping_u_per_vel > 0.0F
+								  ? external_damping_u_per_vel * (ref_vel - measured_vel)
+								  : 0.0F;
+	u_previous_     = Clamp(u + extDampingU, config_.output_min, config_.output_max) - gravity;
 	output_         = u;
 	observer_error_ = error;
 	return u;
