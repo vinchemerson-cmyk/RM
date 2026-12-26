@@ -157,8 +157,8 @@ static_assert(kAimPitchUnfoldedMinDeg < 0.0F && kAimPitchUnfoldedMaxDeg > 0.0F &
               kAimPitchMotorDegPerImuDeg > 0.0F);
 
 // 折叠轴的两个目标使用遥测的单圈编码器值（0..8191）。
-inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 7559U;
-inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 5757U;
+inline constexpr std::optional<uint16_t> kFoldingPitchFoldedRaw   = 1379U;
+inline constexpr std::optional<uint16_t> kFoldingPitchUnfoldedRaw = 7671U;
 
 // 与位置环使用同一套相对零位的有符号角度。折叠和展开的计数顺序不固定。
 // 断电后折叠轴可能在重力下朝任意一侧倒下，外扩足够恢复余量（仍远离 ±180° 单圈跳变点）以支持重新上电自动回位展开。
