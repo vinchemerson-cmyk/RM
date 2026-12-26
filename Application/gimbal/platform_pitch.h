@@ -256,6 +256,59 @@ namespace gimbal
         float    zero_total_deg_{};
     };
 
+    /**
+     * @brief 估计自瞄绝对对地俯仰对应的电机连续角水平零位基准 b_horizon = motor_deg - signed_gear * (imu_deg - level_deg)。
+     * @note 首帧直接对齐真实 IMU 水平零位，消除固定编码器零点误差与车体坡度静差；
+     *       运行期按电机转速自适应展宽低通时间常数，抑制快速机动时 200 Hz IMU 延迟 (~10-15 ms) 造成的瞬态重影超调。
+     */
+    class VisionPitchHorizonEstimator
+    {
+    public:
+        void Reset()
+        {
+            initialized_       = false;
+            epoch_             = 0U;
+            horizon_motor_deg_ = 0.0F;
+        }
+
+        float Update(bool valid, uint32_t angleEpoch, float motorTotalDeg, float motorSpeedDps,
+                     float imuPitchDeg, float levelImuDeg, int motorToPitchSign, float motorDegPerImuDeg,
+                     float dtS, float baseTauS = 0.12F, float speedDeadbandDps = 15.0F,
+                     float speedTauGainSPerDps = 0.0045F)
+        {
+            if (!valid || motorToPitchSign == 0 || !std::isfinite(motorTotalDeg) ||
+                !std::isfinite(motorSpeedDps) || !std::isfinite(imuPitchDeg) ||
+                !std::isfinite(levelImuDeg) || !std::isfinite(motorDegPerImuDeg) ||
+                motorDegPerImuDeg <= 0.0F || !std::isfinite(dtS) || dtS <= 0.0F)
+            {
+                Reset();
+                return 0.0F;
+            }
+            const float signedGear     = (motorToPitchSign > 0 ? 1.0F : -1.0F) * motorDegPerImuDeg;
+            const float instHorizonDeg = motorTotalDeg - (imuPitchDeg - levelImuDeg) * signedGear;
+            if (!initialized_ || epoch_ != angleEpoch)
+            {
+                horizon_motor_deg_ = instHorizonDeg;
+                epoch_             = angleEpoch;
+                initialized_       = true;
+                return horizon_motor_deg_;
+            }
+            const float excessSpeedDps = std::fmax(0.0F, std::fabs(motorSpeedDps) - std::fmax(0.0F, speedDeadbandDps));
+            const float effectiveTauS  = std::fmax(0.01F, baseTauS) + std::fmax(0.0F, speedTauGainSPerDps) * excessSpeedDps;
+            const float alpha          = dtS / (effectiveTauS + dtS);
+            horizon_motor_deg_        += alpha * (instHorizonDeg - horizon_motor_deg_);
+            return horizon_motor_deg_;
+        }
+
+        [[nodiscard]] bool  Ready() const { return initialized_; }
+        [[nodiscard]] float HorizonMotorDeg() const { return horizon_motor_deg_; }
+
+    private:
+        bool     initialized_{};
+        uint32_t epoch_{};
+        float    horizon_motor_deg_{};
+    };
+
     inline constexpr float kPitchCountToDeg = 360.0F / 8192.0F;
 
     // 把单圈角的跳变点放在预设行程外，让两个端点始终位于同一段连续角上。

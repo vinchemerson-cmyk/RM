@@ -171,6 +171,7 @@ namespace
     uint32_t                             lastVisionYawSeq{};
     uint32_t                             lastVisionYawTick{};
     gimbal::sine::VisionTargetInterpolator pitchVisionInterp{};
+    gimbal::VisionPitchHorizonEstimator  visionPitchHorizon{};
     uint32_t                             lastVisionPitchSeq{};
     uint32_t                             lastVisionPitchTick{};
 
@@ -943,13 +944,14 @@ namespace
         const auto feedback = FeedbackSnapshot(motor);
         aimControlFeedback = feedback;
         aimControlTargetSpeedDps = 0.0F;
-        visionAimActivePitch = false;
         const auto stop = [&motor, command](bool clearPresetReference)
         {
+            visionAimActivePitch = false;
             if (clearPresetReference)
             {
                 presetReferenceDeg.reset();
                 presetReferenceEpoch = 0U;
+                visionPitchHorizon.Reset();
             }
             presetActive = false;
             manualStickActive = false;
@@ -991,7 +993,8 @@ namespace
         const bool havePitchSample = (kGimbalUseExamenFeedback || levelRequested || gravityEnabled ||
                                       unfoldedImuLimitActive || sysIdCfg.mode != 0U ||
                                       (InfantryInitialization::ENABLE_EXAMEN_IMU &&
-                                       (command == gimbal::FoldCommand::Fold ||
+                                       (visionAimAllowed ||
+                                        command == gimbal::FoldCommand::Fold ||
                                         command == gimbal::FoldCommand::Unfold))) &&
                                      imu::examen::LatestPitch(sample) && std::fabs(sample.pitch_deg) < 85.0F;
         const float gravityNm = gimbal::PitchGravityNm(horizGravityNm, levelGravityDeg,
@@ -1016,6 +1019,7 @@ namespace
         }
         if (sysIdRes.active)
         {
+            visionAimActivePitch = false;
             aimSysIdActive = true;
             aimSysIdTargetDeg = sysIdRes.target_deg;
             const bool useLadrcDamping = sysIdCfg.use_ladrc != 0U &&
@@ -1043,6 +1047,8 @@ namespace
 
         if (command == gimbal::FoldCommand::Fold || command == gimbal::FoldCommand::Unfold)
         {
+            visionAimActivePitch = false;
+            visionPitchHorizon.Reset();
             manualStickActive = false;
             constexpr uint16_t arcMidpoint = gimbal::DecreasingPitchArcMidpoint(kAimPitchFoldedRaw,
                                                                                kAimPitchUnfoldedRaw);
@@ -1144,6 +1150,7 @@ namespace
         if (presetActive)
         {
             presetActive = false;
+            visionPitchHorizon.Reset();
             if (resumeAimAfterUnfold)
             {
                 encoderFallbackActive = !pitchOuterValid;
@@ -1183,7 +1190,11 @@ namespace
                     sample.pitch_deg, levelGravityDeg, kAimPitchUnfoldedLimitCfg,
                     kPlatformMotorToPitchSign, kAimPitchMotorDegPerImuDeg);
                 const bool usingAimLadrc = aimSysIdUseLadrc && aim_pitchLadrc.IsConfigured();
-                const auto visionState = (visionAimAllowed && havePitchSample && usingAimLadrc)
+                const float horizonMotorDeg = visionPitchHorizon.Update(
+                    havePitchSample, feedback.angle_epoch, feedback.total_angle_deg, feedback.speed_dps,
+                    sample.pitch_deg, levelGravityDeg, kPlatformMotorToPitchSign, kAimPitchMotorDegPerImuDeg, dt_s);
+                const auto visionState = (visionAimAllowed && havePitchSample && usingAimLadrc &&
+                                          visionPitchHorizon.Ready())
                                              ? vision::LatestAimState()
                                              : vision::AimState{};
                 const bool useVisionPitch = visionState.track_active;
@@ -1222,12 +1233,9 @@ namespace
                                                  ? (levelGravityDeg + kAimPitchUnfoldedMaxDeg)
                                                  : 30.0F;
                         const float clampedImuDeg = std::clamp(visionState.pitch_deg, minImu, maxImu);
-                        // 视觉 pitch 直接作为绝对对地目标：展开位(raw=kAimPitchUnfoldedRaw)为 0° 水平基准，
-                        // 不再与当前 IMU 实测俯仰 sample.pitch_deg 做差。
-                        const float unfoldedOffsetDeg =
-                            static_cast<float>(MotorEncoderDelta(kAimPitchUnfoldedRaw, feedback.raw_angle)) *
-                            gimbal::kPitchCountToDeg * (reverse ? -1.0F : 1.0F);
-                        float desiredMotorDeg = feedback.total_angle_deg - unfoldedOffsetDeg +
+                        // 使用自适应低通的对地水平电机角基准 horizonMotorDeg 映射绝对对地目标：
+                        // 消除固定编码器零点误差与车体坡度静差，同时抑制快速机动时 200 Hz IMU 延迟引起的重影超调。
+                        float desiredMotorDeg = horizonMotorDeg +
                                                 (clampedImuDeg - levelGravityDeg) *
                                                     static_cast<float>(kPlatformMotorToPitchSign) *
                                                     kAimPitchMotorDegPerImuDeg;

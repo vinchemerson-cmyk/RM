@@ -347,6 +347,37 @@ namespace
         Check(align.locked, "Mid-unfold keeps Yaw locked until unfolded endpoint settles");
         align.Select(FoldCommand::Unfold, false, true);
         Check(!align.locked && !align.aligned, "Settled unfold unlocks Yaw");
+
+        // VisionPitchHorizonEstimator: eliminates preset encoder zero offset & chassis slope while rejecting 15 ms IMU lag spikes.
+        {
+            gimbal::VisionPitchHorizonEstimator horizon;
+            const float b0 = horizon.Update(true, 1U, 117.734F, 0.0F, -2.450F, 0.0F, +1, 1.0F, 0.001F);
+            Check(horizon.Ready(), "Horizon estimator initializes immediately on first valid sample");
+            Near(b0, 120.184F, 0.001F, "First sample aligns directly to true world IMU 0 deg motor angle");
+            Near(b0 + (-3.583F), 116.601F, 0.001F, "Vision -3.583 deg maps to exact -3.583 deg world pitch instead of -2.450 deg");
+
+            float motorDeg = 117.734F;
+            std::array<float, 16> delayLine{};
+            delayLine.fill(motorDeg - 120.184F);
+            float maxHorizonDrift = 0.0F;
+            for (int ms = 0; ms < 60; ++ms)
+            {
+                motorDeg += 250.0F * 0.001F;
+                const float trueImuNow = motorDeg - 120.184F;
+                const float delayedImu = delayLine[ms % 15];
+                delayLine[ms % 15]     = trueImuNow;
+                const float b          = horizon.Update(true, 1U, motorDeg, 250.0F, delayedImu, 0.0F, +1, 1.0F, 0.001F);
+                maxHorizonDrift        = std::max(maxHorizonDrift, std::fabs(b - 120.184F));
+            }
+            Check(maxHorizonDrift < 0.30F, "Adaptive tau suppresses >90% of 3.75 deg 200Hz IMU lag spike during fast slew");
+
+            for (int ms = 0; ms < 800; ++ms)
+            {
+                const float trueImuOnSlope = motorDeg - 112.184F;
+                (void)horizon.Update(true, 1U, motorDeg, 0.0F, trueImuOnSlope, 0.0F, +1, 1.0F, 0.001F);
+            }
+            Near(horizon.HorizonMotorDeg(), 112.184F, 0.02F, "Horizon estimator tracks +8 deg chassis slope to zero steady-state error");
+        }
     }
 
     std::array<std::uint8_t, rc::sbus::kFrameLength> MakeSbusFrame(
