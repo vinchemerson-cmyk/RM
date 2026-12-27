@@ -618,7 +618,8 @@ namespace
                       angle,
                       YawFoldHeadingErrorDeg(feedback.raw_angle, kChassisGimbalFrameOffsetDeg, kChassisGimbalFrameYawSign),
                       epoch, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS)
-                : yawPositionTarget.Update(angle, epoch, headingStick, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS);
+                : yawPositionTarget.Update(angle, epoch, headingStick, kYawTargetRateDps, kYawMaxTargetLeadDeg, dtS,
+                                           kYawStickAccelDps2);
         }
         if (!targetValid)
         {

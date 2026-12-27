@@ -228,7 +228,8 @@ inline constexpr float kYawStickToHeadingSign  = 1.0F;
 // EXAMEN 航向角到俯视逆时针航向的符号，取决于传感器安装方向。
 inline constexpr float kExamenYawToHeadingSign = 1.0F;
 inline constexpr float kYawMaxTargetLeadDeg    = 45.0F; // 放宽至 ±45°，防止强外力冲击拖偏 Yaw 目标零位。
-inline constexpr float kYawBrakeAccelDps2      = 5000.0F; // 松杆瞬时硬刹目标规划减速度 (°/s²)，消除残留超前滑行且避免反向回弹。
+inline constexpr float kYawStickAccelDps2      = 2600.0F; // 推杆/变向目标角速度斜坡加速度上限 (°/s²)，消除阶跃力矩激励 13.5 Hz 悬臂折叠臂。
+inline constexpr float kYawBrakeAccelDps2      = 2600.0F; // 松杆平滑刹停目标规划减速度 (°/s²)，兼顾干脆刹停与 13.5 Hz 折叠臂防抽振。
 
 /**
  * @brief 是否要求 EXAMEN 姿态在线；台架未接 IMU 时置 false。
@@ -245,7 +246,8 @@ inline constexpr uint32_t kYawStartupRetryMs    = 500U; // 等待首帧反馈期
 static_assert(kYawMotorToHeadingSign == 1.0F || kYawMotorToHeadingSign == -1.0F);
 static_assert(kYawStickToHeadingSign == 1.0F || kYawStickToHeadingSign == -1.0F);
 static_assert(kExamenYawToHeadingSign == 1.0F || kExamenYawToHeadingSign == -1.0F);
-static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTargetLeadDeg < 180.0F);
+static_assert(kYawZeroRaw < 8192U && kYawMaxTargetLeadDeg > 0.0F && kYawMaxTargetLeadDeg < 180.0F &&
+              kYawStickAccelDps2 > 0.0F && kYawBrakeAccelDps2 > 0.0F);
 
 /** @brief 备用 yaw 速度测试参数；当前位置模式不使用这两个参数。 */
 inline constexpr float kYawSpeedTestMaxDps        = 60.0F;

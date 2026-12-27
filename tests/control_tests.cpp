@@ -1521,6 +1521,18 @@ namespace
         Near(yawResolver.Resolve(true, 30U, 0.0F, 0.0F, 0.0F, -60.0F, 42.0F, 1.0F), 42.0F, 1e-4F,
              "Latched fallback returns A3 Euler rate");
 
+        // Verify InertialYawTarget stick acceleration shaping ramps smoothly without step jumps.
+        gimbal::InertialYawTarget shapedYaw;
+        Check(shapedYaw.Update(10.0F, 1U, 0.0F, 360.0F, 45.0F, 0.001F, 2600.0F), "Anchor shaped yaw target");
+        Check(shapedYaw.Update(10.0F, 1U, 1.0F, 360.0F, 45.0F, 0.001F, 2600.0F), "First full-stick tick");
+        Near(shapedYaw.Rate(), 2.6F, 0.01F, "First millisecond ramps rate by 2.6 dps instead of 360 dps step");
+        for (int ms = 0; ms < 160; ++ms)
+            (void)shapedYaw.Update(shapedYaw.Target(), 1U, 1.0F, 360.0F, 45.0F, 0.001F, 2600.0F);
+        Near(shapedYaw.Rate(), 360.0F, 0.01F, "Ramp reaches full 360 dps within ~140 ms");
+        (void)shapedYaw.Update(shapedYaw.Target(), 1U, 0.0F, 360.0F, 45.0F, 0.001F, 2600.0F);
+        Near(shapedYaw.Rate(), 0.0F, 1e-4F, "Stick release immediately clears target rate feedforward");
+
+
     }
 
     void SineTracking()

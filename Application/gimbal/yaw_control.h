@@ -115,11 +115,12 @@ namespace gimbal
             }
 
             bool Update(float headingDeg, uint32_t referenceEpoch, float stick, float maxRateDps,
-                        float maxLeadDeg, float    dtS)
+                        float maxLeadDeg, float dtS, float maxAccelDps2 = 0.0F)
             {
                 if (!std::isfinite(headingDeg) || !std::isfinite(stick) || !std::isfinite(maxRateDps) ||
-                    !std::isfinite(maxLeadDeg) || !std::isfinite(dtS) || referenceEpoch == 0U ||
-                    maxRateDps < 0.0F || maxLeadDeg <= 0.0F || maxLeadDeg >= 180.0F || dtS <= 0.0F || dtS > 0.05F)
+                    !std::isfinite(maxLeadDeg) || !std::isfinite(dtS) || !std::isfinite(maxAccelDps2) ||
+                    referenceEpoch == 0U || maxRateDps < 0.0F || maxAccelDps2 < 0.0F ||
+                    maxLeadDeg <= 0.0F || maxLeadDeg >= 180.0F || dtS <= 0.0F || dtS > 0.05F)
                 {
                     Reset();
                     return false;
@@ -132,7 +133,16 @@ namespace gimbal
                     ready_      = true;
                     return true;
                 }
-                rate_dps_         = std::clamp(stick, -1.0F, 1.0F) * maxRateDps;
+                const float desiredRate = std::clamp(stick, -1.0F, 1.0F) * maxRateDps;
+                if (stick == 0.0F || maxAccelDps2 == 0.0F)
+                {
+                    rate_dps_ = desiredRate;
+                }
+                else
+                {
+                    const float maxDeltaRate = maxAccelDps2 * dtS;
+                    rate_dps_ += std::clamp(desiredRate - rate_dps_, -maxDeltaRate, maxDeltaRate);
+                }
                 const float error = angleMath::Wrap180(target_deg_ - headingDeg) + rate_dps_ * dtS;
                 target_deg_       = headingDeg + std::clamp(error, -maxLeadDeg, maxLeadDeg);
                 return true;
