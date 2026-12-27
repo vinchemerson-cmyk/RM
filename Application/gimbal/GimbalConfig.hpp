@@ -257,8 +257,8 @@ inline constexpr float kYawSpeedTestTorqueLimitNm = 2.0F;
 inline constexpr float kGimbalControlPeriodS      = 0.001F;
 inline constexpr float kGimbalTorqueLimitNm       = 10.0F; // Yaw DM4310 短时峰值 / MIT 协议量程 ±10 N·m
 inline constexpr float kYawMitKd                  = 2.50F; // Yaw 退化为编码器/里程计闭环时的 20 kHz 电机端阻尼 N·m/(rad/s)
-inline constexpr float kYawInertialMitKd          = 0.45F; // Yaw EXAMEN 惯性闭环下的轻电机阻尼（兼顾高频裕度并解耦底盘 4.8 Hz 晃动）
-inline constexpr float kYawInertialSpeedGainNmPerDps = 0.062F; // Yaw EXAMEN A2 原生陀螺对地天钩阻尼 N·m/(°/s)，压制 9.6 Hz 余振与 4.8 Hz 晃动
+inline constexpr float kYawInertialMitKd          = 0.80F; // Yaw 同位 20 kHz 电机端无源阻尼（直接耗散 13.5 Hz 折叠大臂双质量扭转模态且保持 4.8 Hz 底盘解耦）
+inline constexpr float kYawInertialSpeedGainNmPerDps = 0.035F; // Yaw EXAMEN A2 陀螺非同位天钩阻尼 N·m/(°/s)（提供 0~6 Hz 对地阻尼并避开 13.5 Hz 非同位正反馈区）
 inline constexpr float kAimPitchTorqueLimitNm     = 10.0F; // 小 Pitch DM4310 手控/自瞄峰值 ±10 N·m
 inline constexpr float kAimPitchPresetTorqueLimitNm = 4.0F;  // 小 Pitch 折叠/展开预设过程安全转矩上限
 inline constexpr float kAimPitchPresetMitKd         = 0.65F; // 小 Pitch 折叠/展开与端点调平电机端 20 kHz 无源阻尼 N·m/(rad/s)
@@ -362,10 +362,10 @@ inline constexpr LQI_Init_Config_s kFoldingPitchLqiConfig{
     .integral_max_deg_s = 4.0F
 };
 
-// yaw 配置（EXAMEN A2 惯性闭环时主阻尼由对地天钩阻尼 kYawInertialSpeedGainNmPerDps = 0.062 + 轻电机阻尼 kYawInertialMitKd = 0.45 承担，
+// yaw 配置（针对 13.5 Hz 悬臂折叠臂双质量辨识模型：同位阻尼 kYawInertialMitKd = 0.80 + 适度非同位天钩阻尼 0.035 + k_angle = 0.80，
 // 退化为编码器/里程计闭环时保持 k_speed = 0.012 + kYawMitKd = 2.50 避开 25 Hz 抖振；小幅抗饱和积分最大 ±0.6 N·m 消除静摩擦静差）；
 inline constexpr LQI_Init_Config_s kYawLqiConfig{
-    .k_angle            = 1.00F,
+    .k_angle            = 0.80F,
     .k_speed            = 0.012F,
     .k_integral         = 0.20F,
     .q_angle            = 0.12F,
